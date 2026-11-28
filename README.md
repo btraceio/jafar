@@ -197,9 +197,16 @@ when your code compiles instead of at runtime.
 
 #### 1. Add the Annotation Processor
 
-`jafar-processor` is not published to Maven Central, so build the jar from this repository first:
+`jafar-processor` is not published to Maven Central, so build the jar from this repository, from
+the same version as the parser you depend on. The code it generates uses that version's parser
+API: a processor built from `main` does not compile against an older release (against 0.29.0, the
+generated factory fails with `method does not override or implement a method from a supertype`).
+
+For a release, build at its tag (`vX.Y.Z` up to 0.29.0; later parser releases are tagged
+`core/vX.Y.Z`). At `v0.29.0` the jar is `jafar-processor/build/libs/jafar-processor.jar`:
 
 ```bash
+git checkout v0.29.0
 ./gradlew :jafar-processor:jar
 ```
 
@@ -208,8 +215,19 @@ when your code compiles instead of at runtime.
 dependencies {
     implementation 'io.btrace:jafar-parser:0.29.0'
     annotationProcessor 'io.btrace:jafar-parser:0.29.0'
-    annotationProcessor files('/path/to/jafar/jafar-processor/build/libs/jafar-processor-<version>.jar')
+    annotationProcessor files('/path/to/jafar/jafar-processor/build/libs/jafar-processor.jar')
 }
+```
+
+For the repository's current code (`@GenerateJfrType` below needs it), publish the parser from the
+same checkout and depend on the repository's version (e.g. `0.29.0-SNAPSHOT`, as in the jar's
+name) with `mavenLocal()`, as the
+[Typed API tutorial](doc/parser/TypedAPITutorial.md#generating-the-interface-from-your-event-class)
+shows:
+
+```bash
+./gradlew :parser-core:publishToMavenLocal :parser-codegen:publishToMavenLocal \
+          :parser:publishToMavenLocal :jafar-processor:jar
 ```
 
 #### 2. Define Event Interfaces (Top-Level Only)
@@ -296,6 +314,10 @@ Rebuild them with the processor of the same Jafar version.
 An event class you already commit can be read back without declaring its fields a second time
 (#89). Annotate it `@GenerateJfrType`, and the processor writes the `@JfrType` interface (and,
 as for any interface, its handler):
+
+`@GenerateJfrType` is not in release 0.29.0 or earlier (with those coordinates it does not
+compile: `cannot find symbol: class GenerateJfrType`); use the repository's current code, as
+described under [1. Add the Annotation Processor](#1-add-the-annotation-processor).
 
 ```java
 @GenerateJfrType

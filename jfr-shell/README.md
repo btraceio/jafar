@@ -16,7 +16,12 @@ An interactive CLI for exploring and analyzing Java Flight Recorder (JFR) files 
 - **Shebang support**: make scripts directly executable
 - **Multiple output formats**: table (default) and JSON
 - **Multi-session support**: work with multiple recordings simultaneously
-- **Non-interactive mode**: execute queries from command line for scripting/CI
+- **Non-interactive mode**: execute queries from command line for scripting/CI; `--json` gives
+  one JSON result on stdout ([details](../doc/cli/Usage.md#one-json-result---json))
+- **Live event streaming**: `connect`/`tail` a running JVM's events, with live aggregation
+  (`tail <pid> "events/X | groupBy(...)"`, [details](../doc/cli/Usage.md#live-aggregation))
+- **Offline mode**: `--offline` keeps the plugin system off the network
+  ([details](../doc/cli/Backends.md#offline-mode))
 - **Fast streaming parser**: efficient memory usage, handles large recordings
 
 ## Quick Start
@@ -668,6 +673,14 @@ See [doc/JFRPath.md](../doc/cli/JFRPath.md) for complete reference.
 - `elif <condition>` - Else-if branch
 - `else` - Else branch
 - `endif` - End conditional block
+
+### Live Streaming
+- `connect [<pid>] [--alias NAME] [--repository <dir>]` - List local JVMs, or attach to one's JFR event repository
+- `tail [filter] [--limit N] [--format table|json] [--every D] [--max-rows N]` - Stream its events; a filter with
+  `count()`, `groupBy()`, `top()`, ... aggregates and prints the result every `--every` (default 5s)
+- One-shot: `jfr-shell ps`, `jfr-shell tail <pid> [filter] [options]`
+
+See [Live aggregation](../doc/cli/Usage.md#live-aggregation).
 
 ### Scripting
 - `script list` - List available scripts in `~/.jfr-shell/scripts`

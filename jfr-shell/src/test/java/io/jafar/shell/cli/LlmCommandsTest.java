@@ -157,6 +157,27 @@ class LlmCommandsTest {
   }
 
   @Test
+  void offlineTheRemedyDoesNotPointAtTheCatalog() {
+    String saved = System.getProperty(io.jafar.shell.plugin.NetworkPolicy.PROPERTY);
+    System.setProperty(io.jafar.shell.plugin.NetworkPolicy.PROPERTY, "true");
+    try {
+      FakeHost host = new FakeHost();
+      new LlmCommands(host).asQuery("why slow?");
+      String text = host.text();
+      assertTrue(text.contains("No LLM backend is installed."), text);
+      assertTrue(text.contains("Offline mode does not install them"), text);
+      assertTrue(text.contains("--install-plugin <jar>"), text);
+      assertFalse(text.contains("on first explicit use"), text);
+    } finally {
+      if (saved == null) {
+        System.clearProperty(io.jafar.shell.plugin.NetworkPolicy.PROPERTY);
+      } else {
+        System.setProperty(io.jafar.shell.plugin.NetworkPolicy.PROPERTY, saved);
+      }
+    }
+  }
+
+  @Test
   void theShellArtifactBundlesNoLlmBackends() {
     // The release jar slimmed: NO LLM backend ships with the shell — the Anthropic and the
     // OpenAI-compatible ones install from the plugin catalog on first explicit use. If a backend
@@ -184,6 +205,26 @@ class LlmCommandsTest {
     assertTrue(text.contains("Configuration"));
     assertTrue(text.contains("none installed"), text);
     assertTrue(text.contains("set llm.backend"), text);
+  }
+
+  @Test
+  void offlineStatusDoesNotPointAtTheCatalog() {
+    String saved = System.getProperty(io.jafar.shell.plugin.NetworkPolicy.PROPERTY);
+    System.setProperty(io.jafar.shell.plugin.NetworkPolicy.PROPERTY, "true");
+    try {
+      FakeHost host = new FakeHost();
+      new LlmCommands(host).status();
+      String text = host.text();
+      assertTrue(text.contains("none installed"), text);
+      assertTrue(text.contains("--install-plugin <jar>"), text);
+      assertFalse(text.contains("installs from the plugin catalog on first use"), text);
+    } finally {
+      if (saved == null) {
+        System.clearProperty(io.jafar.shell.plugin.NetworkPolicy.PROPERTY);
+      } else {
+        System.setProperty(io.jafar.shell.plugin.NetworkPolicy.PROPERTY, saved);
+      }
+    }
   }
 
   @Test

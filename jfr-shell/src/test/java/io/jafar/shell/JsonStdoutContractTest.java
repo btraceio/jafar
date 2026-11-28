@@ -173,6 +173,14 @@ class JsonStdoutContractTest {
   }
 
   @Test
+  void aMissingFieldIsNullInBothJsonForms() throws IOException {
+    String q = "metadata/jdk.ExecutionSample/nosuchfield";
+    assertTrue(show(q).get("result").isJsonNull());
+    assertEquals(0, run("show", JFR.toString(), q, "--format", "json"));
+    assertTrue(document().isJsonNull(), stdout());
+  }
+
+  @Test
   void formatJsonWithoutTheFlagIsUnchanged() throws IOException {
     assertEquals(
         0, run("show", JFR.toString(), "events/jdk.ExecutionSample | count()", "--format", "json"));

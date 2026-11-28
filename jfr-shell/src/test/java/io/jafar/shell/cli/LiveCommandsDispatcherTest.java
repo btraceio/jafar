@@ -317,6 +317,26 @@ class LiveCommandsDispatcherTest {
   }
 
   @Test
+  void tailTakesTheFilterInQuotesAsTheDocsWriteIt() {
+    attachFirst();
+    assertTrue(
+        dispatcher.dispatch(
+            "tail \"events/io.jafar.shell.cli.LiveCommandsDispatcherTest$ProbeEvent | count()\""));
+    assertFalse(io.text().contains("Invalid tail filter"), io.text());
+    assertTrue(io.text().contains("200 events aggregated"), io.text());
+  }
+
+  @Test
+  void tailTakesTheFilterInSingleQuotes() {
+    attachFirst();
+    assertTrue(
+        dispatcher.dispatch(
+            "tail 'events/io.jafar.shell.cli.LiveCommandsDispatcherTest$ProbeEvent | count()'"));
+    assertFalse(io.text().contains("Invalid tail filter"), io.text());
+    assertTrue(io.text().contains("200 events aggregated"), io.text());
+  }
+
+  @Test
   void tailRefusesAnOperatorThatCannotRunLive() {
     attachFirst();
     assertTrue(

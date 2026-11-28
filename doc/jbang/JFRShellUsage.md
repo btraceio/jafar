@@ -121,6 +121,11 @@ jbang jfr-shell@btraceio show recording.jfr \
   --format json | jq '.[] | select(.count > 1000)'
 ```
 
+After 0.29.0, `--json` (in place of `--format json`) makes stdout one JSON object,
+`{"result", "truncated", "limit"}` or `{"error"}`, also when the command fails; see
+[One JSON result](../cli/Usage.md#one-json-result---json). The catalog alias runs the latest
+release, so it works there once a release after 0.29.0 is out.
+
 ### Metadata Exploration
 
 ```bash
@@ -368,6 +373,15 @@ jbang jfr-shell@btraceio recording.jfr
 
 ```bash
 jbang --offline jfr-shell@btraceio recording.jfr
+```
+
+`jbang --offline` keeps jbang itself off the network. jfr-shell may still download its JFR
+backend on first use; its own `--offline`, after the script name, stops that too (see
+[Offline mode](../cli/Backends.md#offline-mode)). It is new since 0.29.0: the catalog alias runs
+the latest release, so this works once a release after 0.29.0 is out:
+
+```bash
+jbang --offline jfr-shell@btraceio --offline show recording.jfr "events/jdk.ExecutionSample | count()"
 ```
 
 ## Comparison with Other Installation Methods

@@ -208,7 +208,11 @@ try (TypedJafarParser parser = ctx.newTypedParser(jfrFile)) {
 
 ## Annotation Processor Configuration
 
-`jafar-processor` is not published to Maven Central, so build the jar from this repository first:
+`jafar-processor` is not published to Maven Central, so build the jar from this repository first,
+at the tag of the parser release `X.Y.Z` you depend on (`git checkout core/vX.Y.Z`; for 0.29.0
+and earlier, `vX.Y.Z`): the generated code
+uses that version's parser API, and a processor built from another version may not compile against
+it. See [Add the Annotation Processor](../../README.md#1-add-the-annotation-processor).
 
 ```bash
 ./gradlew :jafar-processor:jar

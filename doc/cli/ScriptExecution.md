@@ -228,6 +228,52 @@ Executed 4/5 commands successfully.
 - **Fail-fast (default)**: Critical analysis where all steps must succeed
 - **Continue-on-error**: Exploratory analysis, optional event types, unknown recordings
 
+## Reading a Script's Results From a Program (`--json`)
+
+With `--json`, a script prints one JSON object on stdout and nothing else: one entry per `show`
+it ran, in order. `echo` lines and errors go to stderr. Create `summary.jfrs`:
+
+```
+open $1
+show events/jdk.ExecutionSample | count()
+show events/jdk.InitialSystemProperty/key --limit 2
+```
+
+```bash
+$ jfr-shell script summary.jfrs /tmp/app.jfr --json
+{
+  "results": [
+    {
+      "command": "show events/jdk.ExecutionSample | count()",
+      "result": [
+        {
+          "count": 8000
+        }
+      ],
+      "truncated": false,
+      "limit": null
+    },
+    {
+      "command": "show events/jdk.InitialSystemProperty/key --limit 2",
+      "result": [
+        "java.home",
+        "java.vm.version"
+      ],
+      "truncated": true,
+      "limit": 2
+    }
+  ]
+}
+
+$ jfr-shell script summary.jfrs /tmp/app.jfr --json | jq -c '.results[] | {command, truncated}'
+{"command":"show events/jdk.ExecutionSample | count()","truncated":false}
+{"command":"show events/jdk.InitialSystemProperty/key --limit 2","truncated":true}
+```
+
+When a line fails, the exit status is 1 and the object has an `"error"` (`Line <n>: <error>` per
+failed line) next to the `"results"` of the lines that ran. See
+[One JSON result](Usage.md#one-json-result---json).
+
 ## Creating Reusable Templates
 
 Let's create a comprehensive analysis template you can reuse.

@@ -154,6 +154,103 @@ Raw access is useful when:
 - You want to avoid deserialization overhead for complex types
 - You're building custom constant pool analysis tools
 
+### Generating the Interface From Your Event Class
+
+If you write the events yourself as `jdk.jfr.Event` subclasses, the build-time processor can write
+the `@JfrType` interface for you, so the fields are declared once. Annotate the class
+`@GenerateJfrType`:
+
+```java
+package com.example;
+
+import io.jafar.parser.api.GenerateJfrType;
+import jdk.jfr.Label;
+import jdk.jfr.Name;
+
+@GenerateJfrType
+@Name("com.example.Request")
+public class RequestEvent extends jdk.jfr.Event {
+    @Label("Request ID") String requestId;
+    long bytes;
+}
+```
+
+Compiling it with `jafar-processor` on the processor path generates `com.example.RequestEventJfr`
+(`startTime()`, `duration()`, `eventThread()`, `requestId()`, `bytes()`), a `JfrThread` interface
+for `eventThread()`, and their handlers. This program records three events and reads them back
+through the generated interface:
+
+```java
+package com.example;
+
+import io.jafar.parser.api.JafarParser;
+import io.jafar.parser.api.TypedJafarParser;
+import java.nio.file.Path;
+import jdk.jfr.Recording;
+
+public class Main {
+    public static void main(String[] args) throws Exception {
+        Path jfr = Path.of("request.jfr");
+        try (Recording r = new Recording()) {
+            r.enable(RequestEvent.class);
+            r.start();
+            for (int i = 0; i < 3; i++) {
+                RequestEvent e = new RequestEvent();
+                e.requestId = "req-" + i;
+                e.bytes = 100L * i;
+                e.commit();
+            }
+            r.stop();
+            r.dump(jfr);
+        }
+        try (TypedJafarParser parser = JafarParser.newTypedParser(jfr)) {
+            parser.handle(RequestEventJfr.class, (e, ctl) -> System.out.println(e.requestId() + " " + e.bytes()));
+            parser.run();
+        }
+    }
+}
+```
+
+`@GenerateJfrType` is not in release 0.29.0 or earlier, and `jafar-processor` is not published, so
+build both from this repository:
+
+```bash
+./gradlew :parser-core:publishToMavenLocal :parser-codegen:publishToMavenLocal \
+          :parser:publishToMavenLocal :jafar-processor:jar
+```
+
+Then, in your project's `build.gradle` (`<version>` is the repository's version, e.g.
+`0.29.0-SNAPSHOT`, as in the jar's file name):
+
+```gradle
+plugins { id 'application' }
+repositories { mavenLocal(); mavenCentral() }
+dependencies {
+    implementation 'io.btrace:jafar-parser:<version>'
+    annotationProcessor 'io.btrace:jafar-parser:<version>'
+    annotationProcessor files('/path/to/jafar/jafar-processor/build/libs/jafar-processor-<version>.jar')
+}
+application { mainClass = 'com.example.Main' }
+```
+
+`gradle run` prints:
+
+```
+Note: Generated ServiceLoader registration for 2 factories
+req-0 0
+req-1 100
+req-2 200
+```
+
+With plain `javac`, put `parser-core` on both paths:
+`javac -cp parser-core-<version>.jar -processorpath jafar-processor-<version>.jar:parser-core-<version>.jar ...`.
+Running then needs `parser-core` and `slf4j-api` on the class path.
+
+Which fields become accessors, how the interface is named, and when the processor refuses a class
+are listed under
+[Or: Generate the Interface From Your `jdk.jfr.Event` Class](../../README.md#or-generate-the-interface-from-your-jdkjfrevent-class)
+in the README.
+
 ## Parsing Events
 
 ### Basic Parsing
