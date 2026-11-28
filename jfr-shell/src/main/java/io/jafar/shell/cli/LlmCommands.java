@@ -503,8 +503,13 @@ public final class LlmCommands {
     host.println("--------");
     if (backends.isEmpty() && discovery.failures().isEmpty()) {
       host.println(
-          "  none installed — select one (set llm.backend = anthropic | openai | ollama) and it"
-              + " installs from the plugin catalog on first use; see doc/cli/LlmSetup.md");
+          io.jafar.shell.plugin.NetworkPolicy.offline()
+              ? "  none installed — offline mode does not install them from the plugin catalog:"
+                  + " restart with one installed from its jar (--install-plugin <jar>), or"
+                  + " without offline mode; see doc/cli/LlmSetup.md"
+              : "  none installed — select one (set llm.backend = anthropic | openai | ollama)"
+                  + " and it installs from the plugin catalog on first use; see"
+                  + " doc/cli/LlmSetup.md");
       return;
     }
     if (backends.isEmpty()) {

@@ -1405,6 +1405,14 @@ public class CommandDispatcher {
     }
     if (!filterParts.isEmpty()) {
       String expr = String.join(" ", filterParts);
+      // The documented form quotes the filter, as the one-shot CLI needs ('tail "events/X |
+      // count()"'); the words are split on spaces here, so one pair of quotes around the whole
+      // filter is the filter's, not part of it
+      if (expr.length() >= 2
+          && (expr.charAt(0) == '"' || expr.charAt(0) == '\'')
+          && expr.charAt(expr.length() - 1) == expr.charAt(0)) {
+        expr = expr.substring(1, expr.length() - 1).trim();
+      }
       try {
         filter = TailRunner.parseFilter(expr);
       } catch (IllegalArgumentException e) {
@@ -1887,6 +1895,9 @@ public class CommandDispatcher {
       if (fm == null) {
         if (showSink != null) {
           emitJson(fullLine, null, limit);
+        } else if ("json".equalsIgnoreCase(format)) {
+          // JSON output stays JSON (#234): the field the path names does not exist
+          printJson(null, io);
         } else {
           io.println("(no rows)");
         }

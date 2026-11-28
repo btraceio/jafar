@@ -75,9 +75,15 @@ public final class LlmService {
         }
         return Result.failure(
             "No LLM backend is installed.",
-            "The backends install from the plugin catalog on first explicit use — set"
-                + " llm.backend = anthropic | openai | ollama, then ask again. See"
-                + " doc/cli/LlmSetup.md.");
+            io.jafar.shell.plugin.NetworkPolicy.offline()
+                // Offline mode installs nothing from the catalog (#235): name what does work
+                ? "Offline mode does not install them from the plugin catalog: restart the shell"
+                    + " with one installed from its jar (--install-plugin <jar>; for"
+                    + " llm-anthropic the self-contained -all jar), or without offline mode."
+                    + " See doc/cli/LlmSetup.md."
+                : "The backends install from the plugin catalog on first explicit use — set"
+                    + " llm.backend = anthropic | openai | ollama, then ask again. See"
+                    + " doc/cli/LlmSetup.md.");
       }
       // Distinguishing these two matters: a typo in llm.backend and a missing module need
       // completely different fixes, and reporting both as "not installed" sends the user hunting

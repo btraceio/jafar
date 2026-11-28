@@ -475,8 +475,8 @@ touch anything else: an installed LLM backend still talks to its endpoint (see
 # Any one of these
 java -jar jfr-shell.jar --offline show recording.jfr 'events/jdk.ExecutionSample | count()'
 java -jar jfr-shell.jar show recording.jfr 'events/jdk.ExecutionSample | count()' --offline
-java -Djfr.shell.offline=true -jar jfr-shell.jar show recording.jfr '...'
-JFRSHELL_OFFLINE=true java -jar jfr-shell.jar show recording.jfr '...'
+java -Djfr.shell.offline=true -jar jfr-shell.jar show recording.jfr 'events/jdk.ExecutionSample | count()'
+JFRSHELL_OFFLINE=true java -jar jfr-shell.jar show recording.jfr 'events/jdk.ExecutionSample | count()'
 ```
 
 - `--offline` may stand anywhere on the command line before a `--`, but not as another option's
@@ -498,10 +498,17 @@ JFRSHELL_OFFLINE=true java -jar jfr-shell.jar show recording.jfr '...'
   ```
 
 - `--backend <id>` naming a backend that is not installed but is in the bundled catalog fails the
-  same way, in both shells; any other id is reported with the list of installed backends, as
-  without offline mode.
+  same way:
+
+  ```
+  Error: Backend not found: jdk
+  Error: offline mode (--offline, -Djfr.shell.offline or JFRSHELL_OFFLINE) forbids downloading backend 'jdk'. ...
+  ```
+
+  Any other id is reported with the list of installed backends, as without offline mode
+  (`Error: Backend not found: nosuch` / `Available backends: jafar`).
 - An LLM backend named in the LLM configuration but not installed is not downloaded either, in
-  both shells (see [LLM setup](LlmSetup.md)).
+  both shells (see [LLM setup](LlmSetup.md)); the `ask` says so and names `--install-plugin`.
 - `--install-plugin <jar>` still works: it reads only the local jar.
 - No Maven resolution runs: a released backend found only in `~/.m2/repository` is not installed
   from there (give its jar to `--install-plugin`). SNAPSHOT backends in `~/.m2` are still loaded,

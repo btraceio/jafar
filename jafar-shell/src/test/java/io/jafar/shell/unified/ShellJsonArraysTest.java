@@ -58,6 +58,21 @@ class ShellJsonArraysTest {
     assertTrue(frames.getAsJsonArray().get(0).getAsJsonObject().has("method"), output);
   }
 
+  @Test
+  void aMissingFieldIsJsonNull() throws Exception {
+    run("open " + RECORDING);
+
+    for (String path :
+        new String[] {"metadata/datadog.ExecutionSample/nosuchfield", "metadata/no.Such/x"}) {
+      String output = run("show " + path + " --format json");
+
+      JsonReader reader = new JsonReader(new StringReader(output));
+      reader.setLenient(false);
+      JsonElement json = new Gson().getAdapter(JsonElement.class).read(reader);
+      assertTrue(json.isJsonNull(), path + ": " + output);
+    }
+  }
+
   private String run(String line) {
     out.reset();
     shell.handleLine(line);

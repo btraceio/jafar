@@ -848,6 +848,9 @@ EOF
 
 # Redirect from file
 jfr-shell script - /tmp/app.jfr < analysis.jfrs
+
+# One JSON object on stdout, one entry per show (see Usage.md, "One JSON result")
+jfr-shell script analysis.jfrs /tmp/app.jfr --json
 ```
 
 `jafar-shell script` takes the same arguments and runs the script in the unified shell, where it

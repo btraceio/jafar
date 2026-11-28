@@ -1269,7 +1269,8 @@ public final class Shell implements AutoCloseable {
       // As jfr-shell prints it: the field's map itself in JSON, a one-row table otherwise
       Map<String, Object> field = ShowShape.fieldMetadata(eval, session, q);
       if (field == null) {
-        out.println("(no rows)");
+        // JSON output stays JSON: the type or the field the path names does not exist
+        out.println("json".equalsIgnoreCase(format) ? "null" : "(no rows)");
         flush();
         return;
       }

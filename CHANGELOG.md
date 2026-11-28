@@ -231,6 +231,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keep their symbol. A script that matches `method` values against slashed names must change
 
 ### Fixed
+- **`tail` with its filter in quotes found no event type.** `tail "events/test.Busy | count()"`,
+  as the docs write it, kept the quotes in the path and failed. One surrounding pair of `"` or
+  `'` is now removed.
+- **`--format json` printed `(no rows)` for a missing field.** `show
+  metadata/<type>/<field> --format json`, when the type or the field does not exist, now prints
+  `null`, as `--json` does, in jfr-shell and jafar-shell.
+- **Offline mode: the missing-LLM-backend messages pointed at the plugin catalog.** With
+  `--offline`, `ask`/`as-query` and `llm status` now say to install a backend from its jar
+  (`--install-plugin <jar>`) or restart without offline mode.
+- **Docs: `jafar-processor` must be built from the parser's own version.** The README paired the
+  0.29.0 parser with a processor built from `main`, whose generated factories do not compile
+  against 0.29.0; it now builds the processor at the release tag, or publishes the parser from
+  the same checkout. `@GenerateJfrType`, which 0.29.0 lacks, has a reproducible walk-through in
+  the [Typed API tutorial](doc/parser/TypedAPITutorial.md#generating-the-interface-from-your-event-class).
 - **JfrPath negative numbers did not parse (#304).** `[gcId > -1]` failed with "Expected literal",
   and in a function `[between(gcId, -1, 5)]` the bound was read as a field named `-1` and failed
   with 'For input string: "null"'. Negative integers and decimals (`-1`, `-0.5`, `-.5`) are now

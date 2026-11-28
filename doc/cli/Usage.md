@@ -110,13 +110,33 @@ format it opens; see [Scripting in jafar-shell](Scripting.md#in-jafar-shell) for
 ### Interactive Mode (Default)
 
 ```bash
-Usage: jfr-shell [-hqV] [-f=<jfrFile>]
+Usage: jfr-shell [-hqV] [--offline] [--tui] [-b=<backend>] [-f=<jfrFile>]
+                 [--install-plugin=<installPlugin>] [--plugin-dir=<pluginDir>]
+                 [<jfrFilePositional>] [COMMAND]
 JFR analysis tool with interactive and non-interactive modes
-  -f, --file=<jfrFile>   JFR file to open immediately (interactive mode)
-  -h, --help             Show this help message and exit
-  -q, --quiet            Suppress banner (interactive mode)
-  -V, --version          Print version information and exit
+      [<jfrFilePositional>] JFR file to open immediately (interactive mode)
+  -b, --backend=<backend>   JFR backend to use (default: auto-select by
+                              priority)
+  -f, --file=<jfrFile>      JFR file to open immediately (interactive mode)
+  -h, --help                Show this help message and exit.
+      --install-plugin=<installPlugin>
+                            Install a backend plugin from a local JAR file and
+                              exit
+      --offline             Never use the network for plugins: no registry
+                              fetch, no download, no update check; a command
+                              needing a backend that is not installed fails
+                              (also -Djfr.shell.offline=true or
+                              JFRSHELL_OFFLINE=true)
+      --plugin-dir=<pluginDir>
+                            Custom plugin directory (default: ~/.
+                              jfr-shell/plugins)
+  -q, --quiet               Suppress banner (interactive mode)
+      --tui                 Launch full-screen TUI mode instead of readline REPL
+  -V, --version             Print version information and exit.
 ```
+
+`--offline` may also come after the command (`jfr-shell show f.jfr q --offline`); see
+[Offline mode](Backends.md#offline-mode) for what it turns off and what fails instead.
 
 ### Non-Interactive Mode
 
@@ -347,8 +367,8 @@ $ jfr-shell show recording.jfr "events/jdk.InitialSystemProperty" --limit 2 --js
 ```
 
 - `show`: `{"result": <value>, "truncated": <bool>, "limit": <n or null>}`. `result` is the value
-  `--format json` prints, or `null` where that prints `(no rows)` (a metadata path that names no
-  type or field). `truncated` is `true` when `--limit` left rows out, and `false` when there were
+  `--format json` prints: `null` for `metadata/<type>/<field>` when the type or the field does not
+  exist, an empty array for `metadata/<type>` naming a type the recording does not have. `truncated` is `true` when `--limit` left rows out, and `false` when there were
   no more: a limit of exactly the number of rows is not truncated.
 - `script`: `{"results": [...]}`, one entry per `show` the script ran, in order, each
   `{"command": <the line>, "result", "truncated", "limit"}`. The `Script executed successfully`
@@ -616,10 +636,35 @@ event since the tail started, and is printed again every `--every` (default `5s`
 ends: on Ctrl-C, when the target exits, at `--limit` or `--max-rows`, or when the heap is nearly
 full.
 
-For example, against a test program that commits a `test.Busy` event (field `group`: `g0`, `g1`
-or `g2` in turn) every 10 ms, stopped with Ctrl-C:
+For example, with this program as the target: it commits a `test.Busy` event every 10 ms, with
+`group` `g0`, `g1` or `g2` in turn.
+
+```java
+// Busy.java
+public class Busy {
+  @jdk.jfr.Name("test.Busy")
+  static class BusyEvent extends jdk.jfr.Event {
+    String group;
+    int n;
+  }
+
+  public static void main(String[] args) throws Exception {
+    for (int i = 0; ; i++) {
+      BusyEvent e = new BusyEvent();
+      e.group = "g" + (i % 3);
+      e.n = i;
+      e.commit();
+      Thread.sleep(10);
+    }
+  }
+}
+```
+
+Run it with a disk-backed recording, find its pid with `jfr-shell ps`, and tail it; Ctrl-C ends
+the tail. The counts, and the order of the groups, depend on how long it runs:
 
 ```bash
+$ java -XX:StartFlightRecording=disk=true Busy.java &
 $ jfr-shell tail 12345 "events/test.Busy | groupBy(group)" --every 1s
 ...
 result at 10:42:32.057 over 395 events (0 dropped by the live session):
@@ -638,10 +683,15 @@ final result at 10:42:32.457 over 395 events (0 dropped by the live session):
 tail finished (interrupted): 395 events aggregated, 36 filtered, 0 dropped by the live session
 
 $ jfr-shell tail 12345 "events/test.Busy | count()" --every 1s --format json
-{"type":"aggregate","final":false,"events":100,"rows":100,"dropped":0,"result":[{"count":100}]}
+{"type":"aggregate","final":false,"events":104,"rows":104,"dropped":0,"result":[{"count":104}]}
+{"type":"aggregate","final":false,"events":198,"rows":198,"dropped":0,"result":[{"count":198}]}
 ...
-{"type":"aggregate","final":true,"events":493,"rows":493,"dropped":0,"result":[{"count":493}]}
+{"type":"aggregate","final":true,"events":394,"rows":394,"dropped":0,"result":[{"count":394}]}
+tail finished (interrupted): 394 events aggregated, 36 filtered, 0 dropped by the live session
 ```
+
+As for any `tail --format json`, the closing `tail finished` line is plain text on stdout after
+the JSON lines; read only the lines that start with `{`.
 
 - Each result says how many events it covers and how many the live session dropped: a dropped
   event is in no result. In `--format json` each result is one line, `"final": true` on the last;

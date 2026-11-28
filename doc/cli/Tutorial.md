@@ -889,8 +889,8 @@ jfr> connect 12345 --alias prod
 Connected to PID 12345 (repository: /tmp/2026_11_09_10_00_00_12345) as 'prod'; use 'tail' to stream events, 'close' to detach
 
 jfr> tail "events/jdk.FileRead | filter(bytesRead > 100000)" --limit 20
-10:00:01.123 jdk.FileRead eventThread={...javaName=main...} path=/data/export.csv bytesRead=250000
-10:00:02.001 jdk.FileRead eventThread={...javaName=pool-2-thread-1...} path=/data/export2.csv bytesRead=1048576
+10:00:01.123 jdk.FileRead eventThread=map(size=6) stackTrace=map(size=2) path=/data/export.csv bytesRead=250000 endOfFile=false
+10:00:02.001 jdk.FileRead eventThread=map(size=6) stackTrace=map(size=2) path=/data/export2.csv bytesRead=1048576 endOfFile=false
 ^C tail finished (interrupted): 2 events shown, 871 filtered, 0 dropped by the live session
 ```
 
@@ -901,7 +901,25 @@ transforms) every matching event is printed. With an aggregation (`count()`, `gr
 
 ```bash
 jfr> tail "events/jdk.FileRead | groupBy(path, agg=sum, value=bytesRead)" --every 10s
+aggregating: 1533 events, 912 filtered, 0 dropped
+...
+result at 18:01:16.897 over 2026 events (0 dropped by the live session):
+| key   | sum      |
++-------+----------+
+| a.txt | 671744.0 |
+| b.txt | 412672.0 |
+...
+^C final result at 18:01:22.719 over 2595 events (0 dropped by the live session):
+| key   | sum      |
++-------+----------+
+| a.txt | 913408.0 |
+| b.txt | 514048.0 |
+tail finished (interrupted): 2595 events aggregated, 1548 filtered, 0 dropped by the live session
+jfr>
 ```
+
+(The JDK records `jdk.FileRead` only for reads that take 20 ms or more by default; to see every
+read, start the target with `-XX:StartFlightRecording=disk=true,jdk.FileRead#threshold=0ms`.)
 
 See [Live aggregation](Usage.md#live-aggregation) for the details and the `--max-rows` bound.
 
@@ -926,8 +944,8 @@ What to know:
 - While the live session is current, file-bound commands (`show`, `metadata`, `chunks`, `cp`)
   are rejected with a pointer to `tail`; `sessions` / `use` / `close` work as usual. Switching
   away with `use` and back restores full access.
-- One-shot form for scripting: `jfr-shell ps` and `jfr-shell tail <pid> [filter] [--limit N]`
-  (Ctrl-C exits 0; the target JVM exiting ends the stream cleanly).
+- One-shot form for scripting: `jfr-shell ps` and `jfr-shell tail <pid> [filter] [--limit N]
+  [--every D] [--max-rows N]` (Ctrl-C exits 0; the target JVM exiting ends the stream cleanly).
 
 ## Non-Interactive Mode
 
@@ -963,6 +981,36 @@ $ jfr-shell show recording.jfr "events/jdk.FileRead | top(5, by=bytesRead)" --fo
 "/data/large.bin"
 ```
 
+### One JSON Result (`--json`)
+
+For a program that reads the output, `--json` makes stdout exactly one JSON object, also when the
+command fails; everything else goes to stderr. It also says whether `--limit` left rows out:
+
+```bash
+$ jfr-shell show recording.jfr "events/jdk.InitialSystemProperty/key" --limit 2 --json
+{
+  "result": [
+    "java.home",
+    "java.vm.version"
+  ],
+  "truncated": true,
+  "limit": 2
+}
+
+$ jfr-shell show recording.jfr "events/jdk.ExecutionSample | count()" --json | jq '.result[0].count'
+8000
+
+$ jfr-shell show recording.jfr "events/jdk.Nope" --json
+{
+  "error": "Event type 'jdk.Nope' not found"
+}
+$ echo $?
+1
+```
+
+`jfr-shell script analysis.jfrs --json` gives one object for the whole script, with one entry per
+`show`. See [One JSON result](Usage.md#one-json-result---json) for the exact shapes.
+
 ### Scripting
 
 ```bash
@@ -982,6 +1030,30 @@ jfr-shell show "$RECORDING" "events/jdk.FileRead | groupBy(path, agg=sum, value=
 
 # Exit code 0 for success, 1 for errors
 ```
+
+### Offline Use
+
+A command that finds no JFR backend installed downloads the default one from Maven Central. On a
+machine without network access, or where nothing may be downloaded, add `--offline` (or set
+`JFRSHELL_OFFLINE=true`): nothing in the plugin system then uses the network, and a missing
+backend is an error instead of a download.
+
+```bash
+# Once, with the backend jar at hand: install it from the file
+$ jfr-shell --offline --install-plugin jfr-shell-jafar-<version>.jar
+Plugin installed successfully from: jfr-shell-jafar-<version>.jar
+Restart jfr-shell to use the new plugin.
+
+# From then on
+$ jfr-shell --offline show recording.jfr "events/jdk.ExecutionSample | count()"
+| count |
++-------+
+| 8000  |
+```
+
+Without a backend installed, the same `show` exits 1 with `No backends installed; offline mode
+... forbids installing the default backend from Maven`, naming the alternatives. See
+[Offline mode](Backends.md#offline-mode).
 
 ### Metadata Queries
 
