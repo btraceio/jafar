@@ -5,6 +5,7 @@ import io.jafar.mcp.jfr.JfrAnalysisTools;
 import io.jafar.mcp.jfr.JfrCompareTools;
 import io.jafar.mcp.jfr.JfrHelpProvider;
 import io.jafar.mcp.jfr.JfrSessionTools;
+import io.jafar.mcp.jfr.JfrStreamTools;
 import io.jafar.mcp.jfr.ProfileCompareTools;
 import io.jafar.mcp.lifecycle.BearerAuthFilter;
 import io.jafar.mcp.lifecycle.HealthServlet;
@@ -23,6 +24,7 @@ import io.jafar.mcp.resource.JafarResources;
 import io.jafar.mcp.result.McpResultFactory;
 import io.jafar.mcp.result.ResultLimiter;
 import io.jafar.mcp.session.HeapSessionRegistry;
+import io.jafar.mcp.session.LiveStreamRegistry;
 import io.jafar.mcp.session.MappedFileRelease;
 import io.jafar.mcp.session.McpCrossSessionContext;
 import io.jafar.mcp.session.OtlpSessionRegistry;
@@ -178,6 +180,8 @@ public final class JafarMcpServer {
   private final PprofSessionRegistry pprofSessionRegistry;
   private final OtlpSessionRegistry otlpSessionRegistry;
   private final JfrSessionTools jfrSessionTools;
+  private final LiveStreamRegistry liveStreamRegistry = new LiveStreamRegistry();
+  private final JfrStreamTools jfrStreamTools;
   private final JfrAnalysisTools jfrAnalysisTools;
   private final JfrCompareTools jfrCompareTools;
   private final ProfileCompareTools profileCompareTools;
@@ -238,6 +242,12 @@ public final class JafarMcpServer {
     this.jfrSessionTools =
         new JfrSessionTools(
             sessionRegistry, evaluator, queryParser, resultFactory, jfrHelpProvider);
+    this.jfrStreamTools =
+        new JfrStreamTools(
+            liveStreamRegistry,
+            resultFactory,
+            io.jafar.shell.live.DefaultLiveStreams.INSTANCE,
+            System::getenv);
     this.jfrAnalysisTools =
         new JfrAnalysisTools(
             sessionRegistry, evaluator, queryParser, resultFactory, progressReporter);
@@ -336,6 +346,7 @@ public final class JafarMcpServer {
                     heapSessionRegistry.shutdown();
                     pprofSessionRegistry.shutdown();
                     otlpSessionRegistry.shutdown();
+                    liveStreamRegistry.shutdown();
                     mcpServer.close();
                   }));
 
@@ -392,6 +403,7 @@ public final class JafarMcpServer {
     heapSessionRegistry.retainScopes(liveScopes);
     pprofSessionRegistry.retainScopes(liveScopes);
     otlpSessionRegistry.retainScopes(liveScopes);
+    liveStreamRegistry.retainScopes(liveScopes);
     if (sessionRegistry.size() + heapSessionRegistry.size() < mapped) {
       MappedFileRelease.afterClose();
     }
@@ -535,6 +547,7 @@ public final class JafarMcpServer {
                     heapSessionRegistry.shutdown();
                     pprofSessionRegistry.shutdown();
                     otlpSessionRegistry.shutdown();
+                    liveStreamRegistry.shutdown();
                     mcpServer.close();
                     try {
                       jettyServer.stop();
@@ -760,13 +773,15 @@ public final class JafarMcpServer {
   }
 
   /**
-   * Creates all tool specifications: 14 JFR tools, 6 heap dump tools, 9 pprof tools, and 7 otlp
-   * tools.
+   * Creates all tool specifications: the JFR tools, 3 live stream tools, 6 heap dump tools, 9 pprof
+   * tools, and 7 otlp tools.
    *
    * <p>JFR tools: jfr_open, jfr_query, jfr_list_types, jfr_close, jfr_help, jfr_flamegraph,
    * jfr_callgraph, jfr_exceptions, jfr_summary, jfr_hotmethods, jfr_use, jfr_tsa, jfr_diagnose,
    * jfr_stackprofile, jfr_compare; and profile_compare, which compares a JFR recording, a pprof or
    * an OTLP profile against any of them.
+   *
+   * <p>Live stream tools (#186): jfr_stream_open, jfr_stream_next, jfr_stream_close.
    *
    * <p>Heap dump tools: hdump_open, hdump_close, hdump_query, hdump_summary, hdump_report,
    * hdump_help.
@@ -795,6 +810,9 @@ public final class JafarMcpServer {
     tools.add(withActivityTracking(jfrAnalysisTools.createJfrStackprofileTool()));
     tools.add(withActivityTracking(jfrCompareTools.createJfrCompareTool()));
     tools.add(withActivityTracking(profileCompareTools.createProfileCompareTool()));
+    tools.add(withActivityTracking(jfrStreamTools.createJfrStreamOpenTool()));
+    tools.add(withActivityTracking(jfrStreamTools.createJfrStreamNextTool()));
+    tools.add(withActivityTracking(jfrStreamTools.createJfrStreamCloseTool()));
     tools.add(withActivityTracking(hdumpTools.createHdumpOpenTool()));
     tools.add(withActivityTracking(hdumpTools.createHdumpCloseTool()));
     tools.add(withActivityTracking(hdumpTools.createHdumpQueryTool()));

@@ -7,6 +7,8 @@ The `jfr-mcp` module exposes analysis capabilities as an MCP (Model Context Prot
 
 JFR tools: `jfr_open`, `jfr_close`, `jfr_list_types`, `jfr_query`, `jfr_help`, `jfr_summary`, `jfr_diagnose`, `jfr_compare`, `jfr_flamegraph`, `jfr_callgraph`, `jfr_hotmethods`, `jfr_exceptions`, `jfr_use`, `jfr_tsa`, `jfr_stackprofile`.
 
+Live stream tools (a running JVM, #186): `jfr_stream_open`, `jfr_stream_next`, `jfr_stream_close`.
+
 Cross-format tools: `profile_compare` (a JFR recording, a pprof or an OTLP profile against any of them).
 
 Heap dump tools: `hdump_open`, `hdump_close`, `hdump_query`, `hdump_summary`, `hdump_report`, `hdump_help`.

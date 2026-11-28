@@ -88,6 +88,18 @@ same time, which is what makes cross-format correlation possible.
 | `jfr_use` | USE Method analysis (Utilization, Saturation, Errors) |
 | `jfr_tsa` | Thread State Analysis |
 
+### Live streams (a running JVM)
+
+| Tool | Description |
+|------|-------------|
+| `jfr_stream_open` | Open a live stream of a running JVM's events: `pid` on the server's machine, or `jmx` (`host:port` of its JMX agent), with an optional tail filter. Returns a `streamId` |
+| `jfr_stream_next` | The events that arrived since the last call (up to `maxEvents`, waiting up to `waitMs` for the first), or, for an aggregating filter, the aggregate over every matching event so far; with the drop count and whether the stream ended |
+| `jfr_stream_close` | Close the stream and detach; returns the final counts and aggregate |
+
+MCP has no push for tool results, so a stream is read by calling `jfr_stream_next` again; between
+calls the server keeps the newest 1024 events. See
+[Live streams](../doc/mcp/Tutorial.md#live-streams-jfr_stream_open-jfr_stream_next-jfr_stream_close).
+
 ### Heap dumps (HPROF)
 
 | Tool | Description |
