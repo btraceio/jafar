@@ -36,6 +36,7 @@ import io.jafar.shell.jfrpath.JfrPath;
 import io.jafar.shell.jfrpath.JfrPathEvaluator;
 import io.jafar.shell.jfrpath.JfrPathParser;
 import io.jafar.shell.live.DefaultLiveStreams;
+import io.jafar.shell.live.JmxTarget;
 import io.jafar.shell.live.JvmProcess;
 import io.jafar.shell.live.JvmProcesses;
 import io.jafar.shell.live.LiveStreamView;
@@ -107,6 +108,7 @@ public class CommandDispatcher {
 
   // Live streaming (issue #92): injectable so tests drive connect/tail with fakes.
   private LiveStreams liveStreams = DefaultLiveStreams.INSTANCE;
+  private JmxPasswords jmxPasswords = CommandDispatcher::defaultJmxPassword;
   // Host shells that do not ship live streaming (the unified jafar-shell) flag it off; jfr-shell
   // hosts never call the setter (default true).
   private boolean liveStreaming = true;
@@ -459,6 +461,54 @@ public class CommandDispatcher {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Where {@code connect --jmx ... --user NAME} gets the password (issue #186): returns it, or null
+   * when there is none to read, with the message to show.
+   */
+  @FunctionalInterface
+  public interface JmxPasswords {
+    char[] read(String user, JmxTarget target, boolean tui);
+  }
+
+  /** The environment variable {@code connect --jmx --user} reads the password from. */
+  public static final String JMX_PASSWORD_ENV = "JFRSHELL_JMX_PASSWORD";
+
+  /**
+   * {@value #JMX_PASSWORD_ENV}, else a prompt on the console without echo; none in the TUI, which
+   * owns the terminal, or without a console.
+   */
+  private static char[] defaultJmxPassword(String user, JmxTarget target, boolean tui) {
+    return tui ? passwordFromEnv() : readJmxPassword(user, target);
+  }
+
+  private static char[] passwordFromEnv() {
+    String fromEnv = System.getenv(JMX_PASSWORD_ENV);
+    return fromEnv == null ? null : fromEnv.toCharArray();
+  }
+
+  /**
+   * {@value #JMX_PASSWORD_ENV}, else a prompt on the console without echo; null without either (the
+   * one-shot {@code tail --jmx} reads it here too).
+   */
+  public static char[] readJmxPassword(String user, JmxTarget target) {
+    char[] fromEnv = passwordFromEnv();
+    if (fromEnv != null) {
+      return fromEnv;
+    }
+    java.io.Console console = System.console();
+    if (console == null) {
+      return null;
+    }
+    console.writer().print("JMX password for " + user + " at " + target + ": ");
+    console.flush();
+    return console.readPassword();
+  }
+
+  /** Replaces where {@code connect --jmx --user} reads the password (tests inject one). */
+  public void setJmxPasswords(JmxPasswords jmxPasswords) {
+    this.jmxPasswords = java.util.Objects.requireNonNull(jmxPasswords, "jmxPasswords");
   }
 
   /** Replaces the live-discovery seam (tests inject fakes here). */
@@ -1219,11 +1269,20 @@ public class CommandDispatcher {
     }
   }
 
+  private static final String CONNECT_USAGE =
+      "Usage: connect | connect <pid> [--alias NAME] [--repository <dir>]"
+          + " | connect --jmx <host:port> [--user NAME] [--alias NAME]";
+
   /**
    * {@code connect} — no args: list local JVMs; {@code connect <pid> [--alias NAME] [--repository
-   * DIR]}: attach a live session to the target's JFR event repository and make it current.
+   * DIR]}: attach a live session to the target's JFR event repository and make it current; {@code
+   * connect --jmx host:port [--user NAME] [--alias NAME]}: the same over a remote JVM's JMX agent.
    */
   private void cmdConnect(List<String> args) {
+    if (args.contains("--jmx")) {
+      cmdConnectJmx(args);
+      return;
+    }
     if (args.isEmpty() || args.get(0).startsWith("--")) {
       cmdConnectList();
       return;
@@ -1234,7 +1293,7 @@ public class CommandDispatcher {
       pid = Integer.parseInt(pidArg);
       if (pid <= 0) throw new NumberFormatException();
     } catch (NumberFormatException e) {
-      io.error("Usage: connect | connect <pid> [--alias NAME] [--repository <dir>]");
+      io.error(CONNECT_USAGE);
       return;
     }
     String alias = null;
@@ -1299,6 +1358,100 @@ public class CommandDispatcher {
             + "; use 'tail' to stream events, 'close' to detach");
   }
 
+  private void cmdConnectJmx(List<String> args) {
+    JmxTarget target = null;
+    String user = null;
+    String alias = null;
+    for (int i = 0; i < args.size(); i++) {
+      String option = args.get(i);
+      switch (option) {
+        case "--jmx", "--user", "--alias" -> {
+          if (i + 1 >= args.size() || args.get(i + 1).startsWith("--")) {
+            io.error(option + " requires a value; " + CONNECT_USAGE);
+            return;
+          }
+          String value = args.get(++i);
+          if (option.equals("--jmx")) {
+            try {
+              target = JmxTarget.parse(value);
+            } catch (IllegalArgumentException e) {
+              io.error(e.getMessage());
+              return;
+            }
+          } else if (option.equals("--user")) {
+            user = value;
+          } else {
+            alias = value;
+          }
+        }
+        case "--repository" -> {
+          io.error("--repository is for a JVM on this machine; --jmx streams over JMX");
+          return;
+        }
+        default -> {
+          io.error(
+              (option.startsWith("--") ? "Unknown connect option: " : "Unexpected argument: ")
+                  + option
+                  + "; "
+                  + CONNECT_USAGE);
+          return;
+        }
+      }
+    }
+    char[] password = null;
+    if (user != null) {
+      password = jmxPasswords.read(user, target, io instanceof TuiOutput);
+      if (password == null) {
+        io.error(
+            "connect failed: no password for JMX user '"
+                + user
+                + "': set "
+                + JMX_PASSWORD_ENV
+                + (io instanceof TuiOutput
+                    ? " before starting the shell (the TUI does not prompt)"
+                    : ", or type it at the prompt (there is none without a console)"));
+        return;
+      }
+    }
+    LiveStreamView session;
+    try {
+      session = liveStreams.attachJmx(target, user, password);
+    } catch (Exception e) {
+      io.error("connect failed: " + e.getMessage());
+      return;
+    } catch (LinkageError e) {
+      io.error(
+          "connect failed: this Java runtime lacks the modules JFR over JMX needs"
+              + " (jdk.management.jfr, java.management.rmi): "
+              + e);
+      return;
+    } finally {
+      if (password != null) {
+        java.util.Arrays.fill(password, '\0');
+      }
+    }
+    try {
+      sessions.register(session, alias);
+    } catch (RuntimeException e) {
+      try {
+        session.close();
+      } catch (Exception ignored) {
+        // the session is discarded either way; report the registration failure
+      }
+      io.error("connect failed: " + e.getMessage());
+      return;
+    }
+    Object pid = session.getStatistics().get("pid");
+    io.println(
+        "Connected to "
+            + target
+            + " over JMX (PID "
+            + pid
+            + ")"
+            + (alias != null ? " as '" + alias + "'" : "")
+            + "; use 'tail' to stream events, 'close' to detach");
+  }
+
   private void cmdConnectList() {
     List<JvmProcess> processes;
     try {
@@ -1328,7 +1481,7 @@ public class CommandDispatcher {
   private void cmdTail(List<String> args) {
     LiveStreamView session = currentLiveSession();
     if (session == null) {
-      io.error("No live session open (use 'connect <pid>' first)");
+      io.error("No live session open (use 'connect <pid>' or 'connect --jmx host:port' first)");
       return;
     }
     long limit = -1;
@@ -2078,7 +2231,9 @@ public class CommandDispatcher {
       io.println("");
       io.println("Session commands:");
       io.println("  open      - Open a file");
-      io.println("  connect   - List local JVMs / attach a live JFR session (connect <pid>)");
+      io.println(
+          "  connect   - List local JVMs / attach a live JFR session (connect <pid>,"
+              + " connect --jmx host:port)");
       io.println("  tail      - Stream events from a live session (tail [filter] [--limit N])");
       io.println("  close     - Close session");
       io.println("  sessions  - List open sessions");
@@ -2135,18 +2290,27 @@ public class CommandDispatcher {
       return;
     }
     if ("connect".equals(sub)) {
-      io.println("Usage: connect | connect <pid> [--alias NAME] [--repository <dir>]");
+      io.println(CONNECT_USAGE);
       io.println("List local JVMs, or attach to a running JVM's JFR event repository");
-      io.println("(JEP-349 style live streaming, no attach API, local machine only).");
+      io.println("(JEP-349 style live streaming, no attach API), or to a remote JVM's");
+      io.println("JMX agent (--jmx).");
       io.println("");
       io.println("Options:");
       io.println("  --alias NAME       Name the live session (for 'use NAME')");
       io.println("  --repository DIR   Use this JFR repository directory instead of discovery");
+      io.println("  --jmx HOST:PORT    Stream over the JMX agent at this address (the target's");
+      io.println("                     -Dcom.sun.management.jmxremote.port)");
+      io.println("  --user NAME        JMX user; the password is read from " + JMX_PASSWORD_ENV);
+      io.println("                     or prompted for (not in the TUI)");
       io.println("");
       io.println("Notes:");
-      io.println("  - The target needs a DISK-backed recording (e.g.");
+      io.println("  - A local target needs a DISK-backed recording (e.g.");
       io.println("    -XX:StartFlightRecording=disk=true); in-memory recordings only");
       io.println("    reach the repository at rotation/dump.");
+      io.println("  - Over JMX the shell starts a recording of its own on the target, with no");
+      io.println("    settings: events enabled by default (your own jdk.jfr.Event classes) and");
+      io.println("    those the target's recordings enable stream. It ends when the session");
+      io.println("    closes.");
       io.println("  - While a live session is current, file-bound commands (show, metadata,");
       io.println("    chunks, cp) are not available - use 'tail' to stream events.");
       io.println("  - 'close' detaches. The target JVM is never modified.");
@@ -2155,8 +2319,9 @@ public class CommandDispatcher {
     if ("tail".equals(sub)) {
       io.println(
           "Usage: tail [filter] [--limit N] [--format table|json] [--every D] [--max-rows N]");
-      io.println("Stream events from the current live session until Ctrl-C, the target");
-      io.println("JVM exits, or the limit is reached. Filter is a JfrPath expression. With a");
+      io.println("Stream events from the current live session (connect <pid> or connect --jmx");
+      io.println("host:port) until Ctrl-C, the target JVM exits or its connection is lost, or");
+      io.println("the limit is reached. Filter is a JfrPath expression. With a");
       io.println("row-set operator (count()/groupBy()/top()/...) the tail aggregates every");
       io.println("matching event and prints the result every --every (default 5s) and at");
       io.println("the end; --max-rows (default 100000) bounds the events it keeps.");

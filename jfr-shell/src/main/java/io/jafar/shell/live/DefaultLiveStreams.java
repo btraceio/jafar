@@ -1,12 +1,26 @@
 package io.jafar.shell.live;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.lang.management.RuntimeMXBean;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import javax.management.MBeanServerConnection;
+import javax.management.remote.JMXConnectionNotification;
+import javax.management.remote.JMXConnector;
+import javax.management.remote.JMXConnectorFactory;
+import javax.management.remote.JMXServiceURL;
 import jdk.jfr.consumer.EventStream;
+import jdk.management.jfr.RemoteRecordingStream;
 
 /**
- * Production {@link LiveStreams}: hsperfdata discovery + {@link EventStream#openRepository(Path)}.
+ * Production {@link LiveStreams}: hsperfdata discovery + {@link EventStream#openRepository(Path)}
+ * on this machine, {@link RemoteRecordingStream} over JMX for a remote JVM.
  */
 public final class DefaultLiveStreams implements LiveStreams {
 
@@ -45,6 +59,153 @@ public final class DefaultLiveStreams implements LiveStreams {
         new LiveJfrSession(pid, repository, "jfr-live", EventStream::openRepository);
     session.start();
     return session;
+  }
+
+  /** How often a remote session checks that its target answers, and how long it waits. */
+  static final Duration PING_PERIOD = Duration.ofSeconds(2);
+
+  static final Duration PING_TIMEOUT = Duration.ofSeconds(10);
+
+  /** How long {@code connect --jmx} waits for the agent (a firewalled port never answers). */
+  static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
+
+  @Override
+  public LiveStreamView attachJmx(JmxTarget target, String user, char[] password)
+      throws IOException {
+    Map<String, Object> env = new HashMap<>();
+    if (user != null) {
+      // The JMX API takes the password as a String, and the connector keeps it for reconnects
+      env.put(
+          JMXConnector.CREDENTIALS,
+          new String[] {user, password == null ? "" : new String(password)});
+    }
+    String unreachable = "cannot reach a JMX agent at " + target + ": ";
+    JMXServiceURL url = new JMXServiceURL(target.serviceUrl());
+    JMXConnector connector;
+    try {
+      connector = JmxWatchdog.open(() -> JMXConnectorFactory.connect(url, env), CONNECT_TIMEOUT);
+    } catch (java.util.concurrent.TimeoutException e) {
+      throw new IOException(
+          unreachable + "no answer within " + CONNECT_TIMEOUT.toSeconds() + "s", e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IOException(unreachable + "interrupted", e);
+    } catch (SecurityException e) {
+      throw new IOException(
+          user == null
+              ? "JMX agent at " + target + " requires credentials: give --user NAME"
+              : "JMX agent at " + target + " refused the credentials",
+          e);
+    } catch (IOException e) {
+      String reason = rootMessage(e);
+      if (reason.contains("non-JRMP server")) {
+        // the agent's RMI registry speaks TLS (com.sun.management.jmxremote.registry.ssl=true)
+        reason += " (an RMI registry over TLS, jmxremote.registry.ssl=true, is not supported)";
+      }
+      throw new IOException(unreachable + reason, e);
+    }
+    // Listening from here on: a connection lost before the session exists fails the attach
+    AtomicReference<LiveJfrSession> holder = new AtomicReference<>();
+    AtomicReference<String> lostEarly = new AtomicReference<>();
+    String lost = "connection to " + target + " lost";
+    Consumer<String> onLost =
+        reason -> {
+          LiveJfrSession session = holder.get();
+          if (session != null) {
+            session.connectionLost(reason);
+          } else {
+            lostEarly.compareAndSet(null, reason);
+          }
+        };
+    // CLOSED when the agent closed the connection, FAILED when the connector gave up on it (and
+    // CLOSED when this session closed it: connectionLost then returns, the session is closed)
+    connector.addConnectionNotificationListener(
+        (notification, handback) -> {
+          if (JMXConnectionNotification.FAILED.equals(notification.getType())
+              || JMXConnectionNotification.CLOSED.equals(notification.getType())) {
+            onLost.accept(lost);
+          }
+        },
+        null,
+        null);
+    RemoteRecordingStream stream = null;
+    JmxWatchdog watchdog = null;
+    try {
+      MBeanServerConnection mbeans = connector.getMBeanServerConnection();
+      int pid = -1;
+      try {
+        pid =
+            (int)
+                ManagementFactory.newPlatformMXBeanProxy(
+                        mbeans, ManagementFactory.RUNTIME_MXBEAN_NAME, RuntimeMXBean.class)
+                    .getPid();
+      } catch (RuntimeException | IOException e) {
+        // informational only: the session works without it
+      }
+      try {
+        stream = new RemoteRecordingStream(mbeans);
+      } catch (SecurityException e) {
+        throw new IOException(
+            "JMX user '"
+                + user
+                + "' may not start a recording on "
+                + target
+                + " (it needs readwrite access)",
+            e);
+      } catch (IOException | IllegalArgumentException e) {
+        // IllegalArgumentException: the MXBean proxy, when the JVM has no FlightRecorderMXBean
+        throw new IOException(
+            "the JVM at " + target + " offers no JFR over JMX: " + rootMessage(e), e);
+      }
+      JmxWatchdog dog =
+          new JmxWatchdog(
+              mbeans::getMBeanCount,
+              PING_PERIOD,
+              PING_TIMEOUT,
+              reason ->
+                  onLost.accept(reason.startsWith("no answer") ? lost + ": " + reason : lost));
+      watchdog = dog;
+      LiveJfrSession session =
+          LiveJfrSession.remote(
+              pid,
+              target,
+              () -> {
+                dog.close();
+                connector.close();
+              },
+              stream);
+      holder.set(session);
+      if (lostEarly.get() != null) {
+        throw new IOException(lostEarly.get());
+      }
+      session.start();
+      return session;
+    } catch (IOException | RuntimeException e) {
+      if (watchdog != null) {
+        watchdog.close();
+      }
+      if (stream != null) {
+        try {
+          stream.close(); // the recording it created on the target, and its local copy
+        } catch (RuntimeException ignored) {
+          // the attach failed; report that
+        }
+      }
+      try {
+        connector.close();
+      } catch (IOException ignored) {
+        // the attach failed; report that
+      }
+      throw e;
+    }
+  }
+
+  private static String rootMessage(Throwable e) {
+    Throwable root = e;
+    while (root.getCause() != null && root.getCause() != root) {
+      root = root.getCause();
+    }
+    return root.getMessage() != null ? root.getMessage() : root.getClass().getSimpleName();
   }
 
   @Override

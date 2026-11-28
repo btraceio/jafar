@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Live streaming from a remote JVM over JMX (#186)** - `connect --jmx <host:port> [--user
+  NAME] [--alias NAME]` and the one-shot `jfr-shell tail --jmx <host:port> [--user NAME]
+  [filter]` stream a JVM's events through its JMX agent (`jdk.management.jfr.RemoteRecordingStream`),
+  with the same filters, aggregation and output as a local `tail`. The shell starts a recording of
+  its own on the target, with no settings (events enabled by default, and those the target's own
+  recordings enable, stream), and closes it with the session. With `--user` the password comes
+  from `JFRSHELL_JMX_PASSWORD`, else a console prompt (not in the TUI). An agent with TLS works
+  with the `javax.net.ssl.trustStore` properties; a registry over TLS is not supported. A lost
+  connection ends the tail with `error: connection to <host:port> lost` instead of waiting
+  forever (a `RemoteRecordingStream` whose target died never ends, and an RMI call to a host that
+  stopped answering blocks for minutes): the shell pings the target every 2 seconds and gives up
+  after 10; a connect gives up after 30. The `jlinkDist` runtime now includes `jdk.jfr`, which
+  local live streaming already needed, and the JMX modules. See
+  [Remote JVMs over JMX](doc/cli/Usage.md#remote-jvms-over-jmx).
 - **`@GenerateJfrType`: the typed interface generated from a `jdk.jfr.Event` class (#89)** - on a
   `jdk.jfr.Event` subclass, `jafar-processor` writes the `@JfrType` interface (`<Class>Jfr`, or
   the name given) with an accessor per recorded field: the class's non-static, non-transient fields

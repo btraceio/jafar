@@ -128,6 +128,12 @@ class TuiTailOutputTest {
           }
 
           @Override
+          public LiveStreamView attachJmx(
+              io.jafar.shell.live.JmxTarget target, String user, char[] password) {
+            return attachedSession;
+          }
+
+          @Override
           public Path searchedBase() {
             return Path.of("/fake-base");
           }

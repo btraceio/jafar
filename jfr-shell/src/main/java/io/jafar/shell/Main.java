@@ -879,20 +879,34 @@ public final class Main implements Callable<Integer> {
   @CommandLine.Command(
       name = "tail",
       mixinStandardHelpOptions = true,
-      description = "Stream live JFR events from a local JVM until Ctrl-C")
+      description =
+          "Stream live JFR events from a local JVM (by PID) or a remote one (--jmx) until"
+              + " Ctrl-C")
   static class TailCommand implements Callable<Integer> {
-    @CommandLine.Parameters(index = "0", description = "Target JVM PID")
-    private int pid;
-
     @CommandLine.Parameters(
-        index = "1",
-        arity = "0..1",
+        arity = "0..2",
+        paramLabel = "<pid> <filter>",
         description =
-            "JfrPath filter (events root), e.g. \"events/jdk.ExecutionSample |"
-                + " filter(costlyStacks == true)\"; with a row-set operator such as"
-                + " groupBy(...) the tail aggregates every matching event and prints the result"
-                + " every --every")
-    private String filterExpr;
+            "Target JVM PID (not with --jmx), then an optional JfrPath filter (events root),"
+                + " e.g. \"events/jdk.ExecutionSample | filter(costlyStacks == true)\"; with a"
+                + " row-set operator such as groupBy(...) the tail aggregates every matching"
+                + " event and prints the result every --every")
+    private List<String> positional = new ArrayList<>();
+
+    @CommandLine.Option(
+        names = {"--jmx"},
+        paramLabel = "<host:port>",
+        description =
+            "Stream over the remote JVM's JMX agent at this address (its"
+                + " -Dcom.sun.management.jmxremote.port) instead of a local PID")
+    private String jmx;
+
+    @CommandLine.Option(
+        names = {"--user"},
+        description =
+            "JMX user (with --jmx); the password is read from JFRSHELL_JMX_PASSWORD, or"
+                + " prompted for on the console")
+    private String user;
 
     @CommandLine.Option(
         names = {"--repository"},
@@ -942,6 +956,43 @@ public final class Main implements Callable<Integer> {
       } catch (CommandLine.ParameterException e) {
         return usageError(e);
       }
+      int pid = -1;
+      String filterExpr;
+      io.jafar.shell.live.JmxTarget jmxTarget = null;
+      try {
+        if (jmx != null) {
+          if (repository != null) {
+            throw new IllegalArgumentException(
+                "--repository is for a JVM on this machine; --jmx streams over JMX");
+          }
+          if (positional.size() > 1
+              || (positional.size() == 1 && positional.get(0).matches("\\d+"))) {
+            throw new IllegalArgumentException(
+                "with --jmx, give only the filter (no PID): " + String.join(" ", positional));
+          }
+          jmxTarget = io.jafar.shell.live.JmxTarget.parse(jmx);
+          filterExpr = positional.isEmpty() ? null : positional.get(0);
+        } else {
+          if (user != null) {
+            throw new IllegalArgumentException("--user applies to --jmx");
+          }
+          if (positional.isEmpty()) {
+            throw new IllegalArgumentException("give the target's PID, or --jmx host:port");
+          }
+          try {
+            pid = Integer.parseInt(positional.get(0));
+          } catch (NumberFormatException e) {
+            pid = 0;
+          }
+          if (pid <= 0) {
+            throw new IllegalArgumentException(
+                "the first argument is the target's PID, got: " + positional.get(0));
+          }
+          filterExpr = positional.size() > 1 ? positional.get(1) : null;
+        }
+      } catch (IllegalArgumentException e) {
+        return usageError(new CommandLine.ParameterException(spec.commandLine(), e.getMessage()));
+      }
       // Validate filter/format FIRST (cheap, no I/O) so a bad expression never reaches the
       // hardening check or opens any stream.
       io.jafar.shell.jfrpath.JfrPath.Query filter = null;
@@ -968,9 +1019,23 @@ public final class Main implements Callable<Integer> {
         return 1;
       }
 
-      Path repo;
+      Path repo = null;
+      char[] password = null;
       try {
-        if (repository != null) {
+        if (jmxTarget != null) {
+          if (user != null) {
+            password = CommandDispatcher.readJmxPassword(user, jmxTarget);
+            if (password == null) {
+              err.println(
+                  "Error: no password for JMX user '"
+                      + user
+                      + "': set "
+                      + CommandDispatcher.JMX_PASSWORD_ENV
+                      + ", or type it at the prompt (there is none without a console)");
+              return 1;
+            }
+          }
+        } else if (repository != null) {
           repo = Path.of(repository);
           if (!java.nio.file.Files.isDirectory(repo)) {
             err.println("Error: repository directory not found: " + repo);
@@ -993,7 +1058,9 @@ public final class Main implements Callable<Integer> {
       // (double-close is a no-op). The Ctrl-C path is TailRunner's signal handler interrupting
       // the loop, which returns normally (exit 0).
       try (io.jafar.shell.live.LiveStreamView session =
-          io.jafar.shell.live.DefaultLiveStreams.INSTANCE.attach(pid, repo)) {
+          jmxTarget != null
+              ? attachJmx(jmxTarget, user, password)
+              : io.jafar.shell.live.DefaultLiveStreams.INSTANCE.attach(pid, repo)) {
         Runtime.getRuntime()
             .addShutdownHook(
                 new Thread(
@@ -1035,6 +1102,24 @@ public final class Main implements Callable<Integer> {
       } catch (Exception e) {
         err.println("Error: " + e.getMessage());
         return 1;
+      } catch (LinkageError e) {
+        err.println(
+            "Error: this Java runtime lacks the modules live streaming needs (jdk.jfr; with"
+                + " --jmx also jdk.management.jfr, java.management.rmi): "
+                + e);
+        return 1;
+      }
+    }
+  }
+
+  private static io.jafar.shell.live.LiveStreamView attachJmx(
+      io.jafar.shell.live.JmxTarget target, String user, char[] password)
+      throws java.io.IOException {
+    try {
+      return io.jafar.shell.live.DefaultLiveStreams.INSTANCE.attachJmx(target, user, password);
+    } finally {
+      if (password != null) {
+        java.util.Arrays.fill(password, '\0');
       }
     }
   }

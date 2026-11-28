@@ -6,6 +6,7 @@ import io.jafar.parser.api.ParsingContext;
 import io.jafar.shell.JFRSession;
 import io.jafar.shell.core.Session;
 import io.jafar.shell.core.SessionManager;
+import io.jafar.shell.live.JmxTarget;
 import io.jafar.shell.live.JvmProcess;
 import io.jafar.shell.live.LiveJfrSession;
 import io.jafar.shell.live.LiveStreamView;
@@ -95,6 +96,13 @@ class LiveCommandsDispatcherTest {
   }
 
   LiveJfrSession attachedSession;
+  // connect --jmx: what attachJmx received, and the session it returns
+  final List<String> jmxCalls = new java.util.ArrayList<>();
+  char[] jmxPassword;
+  String jmxPasswordAtAttach;
+  final java.util.concurrent.atomic.AtomicBoolean jmxConnectionClosed =
+      new java.util.concurrent.atomic.AtomicBoolean();
+  LiveJfrSession jmxSession;
 
   @BeforeEach
   void setUp() throws Exception {
@@ -103,6 +111,13 @@ class LiveCommandsDispatcherTest {
     io = new BufferIO();
     dispatcher = new CommandDispatcher(sm, io, r -> {});
     attachedSession = fakeLiveSession(testJfr);
+    jmxSession =
+        LiveJfrSession.remote(
+            31337,
+            JmxTarget.parse("prod.example:9091"),
+            () -> jmxConnectionClosed.set(true),
+            jdk.jfr.consumer.EventStream.openFile(testJfr));
+    jmxSession.start();
     LiveStreams seam =
         new LiveStreams() {
           @Override
@@ -125,6 +140,21 @@ class LiveCommandsDispatcherTest {
           }
 
           @Override
+          public LiveStreamView attachJmx(JmxTarget target, String user, char[] password)
+              throws java.io.IOException {
+            jmxCalls.add(target + " user=" + user);
+            jmxPassword = password;
+            if (jmxPassword != null) {
+              jmxPasswordAtAttach = new String(password);
+            }
+            if (target.host().equals("down.example")) {
+              throw new java.io.IOException(
+                  "cannot reach a JMX agent at " + target + ": Connection refused");
+            }
+            return jmxSession;
+          }
+
+          @Override
           public Path searchedBase() {
             return Path.of("/fake-base");
           }
@@ -143,6 +173,110 @@ class LiveCommandsDispatcherTest {
     if (attachedSession != null) {
       attachedSession.close();
     }
+    if (jmxSession != null) {
+      jmxSession.close();
+    }
+  }
+
+  // ---- connect --jmx (#186) ----
+
+  @Test
+  void connectJmxAttachesRegistersAndTails() {
+    assertTrue(dispatcher.dispatch("connect --jmx prod.example:9091 --alias prod"));
+    assertEquals(List.of("prod.example:9091 user=null"), jmxCalls);
+    assertTrue(
+        io.text().contains("Connected to prod.example:9091 over JMX (PID 31337) as 'prod'"),
+        io.text());
+    assertTrue(dispatcher.dispatch("info prod"));
+    assertTrue(io.text().contains("live-jmx-prod.example-9091"), io.text());
+    assertTrue(io.text().contains("jmx: prod.example:9091"), io.text());
+    assertTrue(
+        dispatcher.dispatch(
+            "tail events/io.jafar.shell.cli.LiveCommandsDispatcherTest$ProbeEvent | count()"));
+    assertTrue(io.text().contains("200 events aggregated"), io.text());
+    assertTrue(dispatcher.dispatch("close prod"));
+    assertTrue(jmxConnectionClosed.get(), "closing the session closes the JMX connection");
+  }
+
+  @Test
+  void connectJmxWithUserPassesThePasswordAndClearsIt() {
+    dispatcher.setJmxPasswords((user, target, tui) -> "s3cret".toCharArray());
+    assertTrue(dispatcher.dispatch("connect --jmx prod.example:9091 --user ops"));
+    assertEquals(List.of("prod.example:9091 user=ops"), jmxCalls);
+    assertEquals("s3cret", jmxPasswordAtAttach);
+    assertArrayEquals(new char[6], jmxPassword, "the password is cleared after the attach");
+  }
+
+  @Test
+  void connectJmxWithUserAndNoPasswordNamesTheVariable() {
+    dispatcher.setJmxPasswords((user, target, tui) -> null);
+    assertTrue(dispatcher.dispatch("connect --jmx prod.example:9091 --user ops"));
+    assertTrue(jmxCalls.isEmpty(), "no connection without a password");
+    assertTrue(io.text().contains("no password for JMX user 'ops'"), io.text());
+    assertTrue(io.text().contains("JFRSHELL_JMX_PASSWORD, or type it at the prompt"), io.text());
+  }
+
+  @Test
+  void connectJmxRefusesABadAddressAndRepository() {
+    assertTrue(dispatcher.dispatch("connect --jmx prod.example"));
+    assertTrue(io.text().contains("--jmx takes host:port"), io.text());
+    assertTrue(dispatcher.dispatch("connect --jmx prod.example:9091 --repository /tmp/x"));
+    assertTrue(io.text().contains("--repository is for a JVM on this machine"), io.text());
+    assertTrue(dispatcher.dispatch("connect --jmx"));
+    assertTrue(io.text().contains("--jmx requires a value"), io.text());
+    assertTrue(jmxCalls.isEmpty(), jmxCalls.toString());
+  }
+
+  @Test
+  void connectJmxReportsAnUnreachableAgent() {
+    assertTrue(dispatcher.dispatch("connect --jmx down.example:9091"));
+    assertTrue(
+        io.text()
+            .contains(
+                "connect failed: cannot reach a JMX agent at down.example:9091:"
+                    + " Connection refused"),
+        io.text());
+    assertTrue(dispatcher.dispatch("sessions"));
+    assertFalse(io.text().contains("live-jmx"), io.text());
+  }
+
+  @Test
+  void aLostJmxConnectionEndsTheTailWithTheReason() throws Exception {
+    java.util.concurrent.atomic.AtomicBoolean closed =
+        new java.util.concurrent.atomic.AtomicBoolean();
+    // A stream that never ends by itself, as a RemoteRecordingStream whose target died
+    jmxSession.close();
+    jmxSession =
+        LiveJfrSession.remote(
+            31337,
+            JmxTarget.parse("prod.example:9091"),
+            () -> closed.set(true),
+            new jdk.jfr.consumer.RecordingStream());
+    jmxSession.start();
+    assertTrue(dispatcher.dispatch("connect --jmx prod.example:9091"));
+    LiveJfrSession lost = jmxSession;
+    Thread loser =
+        new Thread(
+            () -> {
+              try {
+                Thread.sleep(300);
+              } catch (InterruptedException e) {
+                return;
+              }
+              lost.connectionLost("connection to prod.example:9091 lost");
+            });
+    loser.start();
+    // a limit no stray event reaches: the tail must end on the lost connection
+    assertTrue(dispatcher.dispatch("tail --limit 1000000"));
+    loser.join();
+    assertTrue(io.text().contains("error: connection to prod.example:9091 lost"), io.text());
+    // the connection closes on the session's closer thread, after the tail may have ended
+    long deadline = System.currentTimeMillis() + 10_000;
+    while (!closed.get() && System.currentTimeMillis() < deadline) {
+      Thread.sleep(20);
+    }
+    assertTrue(closed.get(), "the lost session closes its connection");
+    assertEquals("error: connection to prod.example:9091 lost", lost.getStreamState());
   }
 
   // ---- connect ----
