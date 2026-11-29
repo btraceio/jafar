@@ -77,6 +77,9 @@ scripts/failing-set.sh
 # Documentation link check (R4)
 scripts/check-doc-links.sh
 
+# JBang references in docs, installers and messages vs the live catalog
+scripts/check-jbang-refs.sh
+
 # Java/Go untyped-parser parity gate, local mode
 scripts/parity-check.sh --base origin/main
 

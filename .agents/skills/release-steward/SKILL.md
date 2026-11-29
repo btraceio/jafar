@@ -21,6 +21,13 @@ the stewardship loop around it; when the two disagree, Release.md wins.
    jars: check `unzip -p <jar> META-INF/MANIFEST.MF | grep Embedded-Modules`), the
    release notes must say so — the app release is the only way that fix reaches the
    app's users.
+5. What users will be told to run works — before the tag, not after the publish (#353):
+   - `scripts/check-jbang-refs.sh`: every `<alias>@btraceio`, catalog file and `-D` placement in
+     the docs, installers and shell messages, against the live JBang catalog.
+   - R1 on the jars built in step 2, for the planes being released: run the README's
+     quick-start commands against them (see Release.md, "Before tagging"). A command that only
+     works through an alias the catalog does not have, or prints something else than the README
+     shows, is fixed before tagging.
 
 ## The release
 

@@ -34,6 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read. "Start on a different port" when a server is running is corrected: a running Jafar SSE
   server is reused (the new one prints its URL and exits) whatever the port; another port helps only
   when a different program holds it. `doc/mcp/JBANGCatalogSetup.md` describes the catalog as it is
+- **A guardrail for the JBang commands users are told to run (#353).** `scripts/check-jbang-refs.sh`
+  fails when the docs, the installers or the shell's messages name an `<alias>@btraceio` or a
+  btraceio/jbang-catalog file the live catalog does not have, or put a `-D<property>` after the
+  alias, where JBang passes it as a program argument; CI runs it in the guardrails job. On the docs
+  before #349 it reported the 43 problems #349 fixed. Releasing now checks this, and runs the
+  README's quick-start commands against the jars built from the release commit, before the tag
+  (`doc/agents/Release.md`, the release-steward skill)
 
 ## [v0.30.0] - 2026-11-29
 

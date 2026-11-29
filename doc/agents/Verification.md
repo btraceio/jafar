@@ -610,7 +610,12 @@ Checking the links costs nothing, so there is no excuse for a dead one you intro
 scripts/check-doc-links.sh
 ```
 
-It runs in CI on every PR (`guardrails` job in `pr-tests.yml`) and also scans the top-level
+A command a doc tells users to run through JBang is checked the same way: `scripts/check-jbang-refs.sh`
+fails on an `<alias>@btraceio` or catalog file that btraceio/jbang-catalog does not have, and on a
+`-D<property>` written after the alias (JBang passes it as a program argument, #353). It does not
+run the command; R1 on the built jar still does that.
+
+The link check runs in CI on every PR (`guardrails` job in `pr-tests.yml`) and also scans the top-level
 `README.md`, `CLAUDE.md` and `CONTRIBUTING.md`, which the hand-run recipe never did — that is how
 it caught `README.md` pointing at `parser/ARCHITECTURE.md`, a file that lives at
 `parser-core/ARCHITECTURE.md`. The legacy misses that predated the gate are frozen as an allowlist
