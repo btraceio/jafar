@@ -213,4 +213,82 @@ class MainTailCliTest {
     assertTrue(
         ((String) r[1]).contains("Error: cannot reach a JMX agent at localhost:1:"), (String) r[1]);
   }
+
+  @jdk.jfr.Name("test.CliProbe")
+  static class CliProbe extends jdk.jfr.Event {
+    int seq;
+  }
+
+  @Test
+  void tailJmxExitsOneWhenTheConnectionIsLost() throws Exception {
+    int port;
+    try (java.net.ServerSocket s = new java.net.ServerSocket(0)) {
+      port = s.getLocalPort();
+    }
+    java.rmi.registry.Registry registry = java.rmi.registry.LocateRegistry.createRegistry(port);
+    javax.management.remote.JMXConnectorServer server =
+        javax.management.remote.JMXConnectorServerFactory.newJMXConnectorServer(
+            new javax.management.remote.JMXServiceURL(
+                "service:jmx:rmi:///jndi/rmi://127.0.0.1:" + port + "/jmxrmi"),
+            null,
+            java.lang.management.ManagementFactory.getPlatformMBeanServer());
+    server.start();
+    java.util.concurrent.atomic.AtomicBoolean stop =
+        new java.util.concurrent.atomic.AtomicBoolean();
+    Thread events =
+        new Thread(
+            () -> {
+              for (int i = 0; !stop.get(); i++) {
+                CliProbe e = new CliProbe();
+                e.seq = i;
+                e.commit();
+                try {
+                  Thread.sleep(10);
+                } catch (InterruptedException ex) {
+                  return;
+                }
+              }
+            });
+    events.setDaemon(true);
+    events.start();
+    // the agent goes away mid-tail, as a target that exits or a network that drops
+    Thread dropper =
+        new Thread(
+            () -> {
+              try {
+                Thread.sleep(4_000);
+                server.stop();
+                java.rmi.server.UnicastRemoteObject.unexportObject(registry, true);
+              } catch (Exception ignored) {
+                // the test fails on the exit code if the agent stays up
+              }
+            });
+    dropper.setDaemon(true);
+    dropper.start();
+    Captured c = new Captured();
+    System.setOut(c.outStream());
+    System.setErr(c.errStream());
+    Integer rc;
+    try {
+      rc =
+          new CommandLine(new Main())
+              .execute(
+                  "tail",
+                  "--jmx",
+                  "127.0.0.1:" + port,
+                  "events/test.CliProbe | count()",
+                  "--every",
+                  "1s");
+    } finally {
+      System.setOut(c.origOut);
+      System.setErr(c.origErr);
+      stop.set(true);
+      dropper.join(10_000);
+    }
+    String out = c.outText();
+    assertTrue(
+        out.contains("tail finished (error: connection to 127.0.0.1:" + port + " lost"), out);
+    assertTrue(out.contains("final result at"), "the final result is still printed: " + out);
+    assertEquals(1, rc, out + c.errText());
+  }
 }

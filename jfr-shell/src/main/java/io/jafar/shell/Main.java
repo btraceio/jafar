@@ -898,7 +898,8 @@ public final class Main implements Callable<Integer> {
         paramLabel = "<host:port>",
         description =
             "Stream over the remote JVM's JMX agent at this address (its"
-                + " -Dcom.sun.management.jmxremote.port) instead of a local PID")
+                + " -Dcom.sun.management.jmxremote.port) instead of a local PID; a lost"
+                + " connection ends the tail with exit code 1")
     private String jmx;
 
     @CommandLine.Option(
@@ -1098,7 +1099,13 @@ public final class Main implements Callable<Integer> {
                     },
                     fmt));
         // The tail ran either way; the aggregation failing on the events it took in did not
-        return summary.startsWith("tail finished (aggregation failed") ? 1 : 0;
+        // The tail ran either way; it failed when the aggregation failed on the events it took
+        // in, or when a remote target's connection was lost (a local target exiting is the
+        // stream's normal end)
+        return summary.startsWith("tail finished (aggregation failed")
+                || summary.startsWith("tail finished (error: connection to ")
+            ? 1
+            : 0;
       } catch (Exception e) {
         err.println("Error: " + e.getMessage());
         return 1;
