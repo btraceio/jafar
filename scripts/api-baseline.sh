@@ -141,9 +141,13 @@ maven_url() {
         "${JAFAR_MAVEN_REPO_URL:-https://repo1.maven.org/maven2}" "$1" "$2" "$1" "$2"
 }
 
-# maven_present <artifactId> <version>: the jar can be fetched (its first byte)
-maven_present() {
-    curl -fsS -r 0-0 -o /dev/null "$(maven_url "$1" "$2")" 2>/dev/null
+# maven_absent <artifactId> <version>: the repository answers that the jar does not exist (HTTP
+# 404, or no such file in a file:// repository). Any other failure (429, 5xx, no network) is not
+# absence: the caller then fails on the fetch, rather than quietly moving the baseline
+maven_absent() {
+    local code rc=0
+    code=$(curl -sS -r 0-0 -o /dev/null -w '%{http_code}' "$(maven_url "$1" "$2")" 2>/dev/null) || rc=$?
+    [[ "$code" == 404 ]] || [[ "$rc" == 37 ]]
 }
 
 # previous_tag <tag>: the newest well-formed tag of the same shape (bare vX.Y.Z,
@@ -314,14 +318,14 @@ main() {
             # depend on: compare against the release before it, saying so. One
             # step only; when that one is missing too, fetch_maven fails on the
             # newest URL as before
-            if ! maven_present "${baseline#maven:}" "$version"; then
+            if maven_absent "${baseline#maven:}" "$version"; then
                 local prev prev_version
                 prev=$(previous_tag "$tag")
                 # the version of 'v0.29.0' and of 'core/v0.29.0' alike: drop any plane, then the v
                 prev_version="${prev##*/}"
                 prev_version="${prev_version#v}"
-                if [[ -n "$prev" ]] && maven_present "${baseline#maven:}" "$prev_version"; then
-                    printf 'api-baseline: %s: %s is not on Maven Central (%s not fetchable);' \
+                if [[ -n "$prev" ]] && ! maven_absent "${baseline#maven:}" "$prev_version"; then
+                    printf 'api-baseline: %s: %s is not on Maven Central (%s: not found);' \
                         "$surface" "$tag" "$(maven_url "${baseline#maven:}" "$version")"
                     printf ' comparing against %s, the release before it\n' "$prev"
                     tag="$prev"

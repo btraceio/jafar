@@ -285,6 +285,14 @@ expect "both missing: exits 1" "1" "$RC"
 expect "both missing: names the newest URL" "1" \
     "$(grep -cF "failed to fetch file://$R/m2/io/btrace/jafar-shell/0.30.0/jafar-shell-0.30.0.jar" <<<"$OUT")"
 
+# An unreachable repository is not absence: no fallback, the fetch of the newest fails
+OUT=$( (cd "$R" && JAFAR_MAVEN_REPO_URL="http://127.0.0.1:9/m2" \
+    "$script" --surfaces "$R/surfaces-fallback.txt" --out "$R/out-fallback3") 2>&1 ) && RC=0 || RC=$?
+expect "unreachable repository: exits 1" "1" "$RC"
+expect "unreachable repository: no fallback" "0" "$(grep -c 'comparing against' <<<"$OUT")"
+expect "unreachable repository: names the newest URL" "1" \
+    "$(grep -cF "failed to fetch http://127.0.0.1:9/m2/io/btrace/jafar-shell/0.30.0/jafar-shell-0.30.0.jar" <<<"$OUT")"
+
 # A plane tag falls back within its own plane, never to another plane's or a bare tag
 expect "previous_tag stays in the plane" "core/v0.29.0" \
     "$( (cd "$R" && source "$script" && git tag core/v0.30.0 && previous_tag core/v0.30.0) )"
