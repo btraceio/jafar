@@ -83,8 +83,17 @@ public final class Shell implements AutoCloseable {
             .build();
   }
 
+  private boolean quiet;
+
+  /** {@code -q}/{@code --quiet}: start the prompt without the banner (#355). */
+  void setQuiet(boolean quiet) {
+    this.quiet = quiet;
+  }
+
   public void run() {
-    printBanner();
+    if (!quiet) {
+      printBanner();
+    }
 
     // Check for plugin updates in background (non-blocking)
     CompletableFuture.runAsync(

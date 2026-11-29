@@ -1315,6 +1315,38 @@ class ShellArtifactTest {
     return new Run(process.exitValue(), Files.readString(out), errText);
   }
 
+  /**
+   * {@code -q}/{@code --quiet} is documented as "Suppress banner (interactive mode)" by both entry
+   * points in the jar, and neither read it: the banner printed anyway (#355).
+   */
+  @Test
+  void quietSuppressesTheBannerInBothShells(@TempDir Path dir) throws Exception {
+    String jafarBanner = "Pluggable Performance Analysis";
+    String jfrBanner = "JFR Shell (CLI)";
+
+    Result jafar = runJarWithStatus(dir, "exit\n");
+    assertEquals(0, jafar.status(), jafar.output());
+    assertTrue(jafar.output().contains(jafarBanner), jafar.output());
+    for (String flag : List.of("-q", "--quiet")) {
+      Result quiet = runJarWithStatus(dir, "exit\n", flag);
+      assertEquals(0, quiet.status(), quiet.output());
+      assertFalse(quiet.output().contains(jafarBanner), flag + ": " + quiet.output());
+      assertFalse(
+          quiet.output().contains("Type 'help' for commands"), flag + ": " + quiet.output());
+    }
+
+    Result jfr = runClassWithStatus(dir, "io.jafar.shell.Main", "exit\n");
+    assertEquals(0, jfr.status(), jfr.output());
+    assertTrue(jfr.output().contains(jfrBanner), jfr.output());
+    for (String flag : List.of("-q", "--quiet")) {
+      Result quiet = runClassWithStatus(dir, "io.jafar.shell.Main", "exit\n", flag);
+      assertEquals(0, quiet.status(), quiet.output());
+      assertFalse(quiet.output().contains(jfrBanner), flag + ": " + quiet.output());
+      assertFalse(
+          quiet.output().contains("Type 'help' for commands"), flag + ": " + quiet.output());
+    }
+  }
+
   private static String runJar(Path dir, String stdin, String... args) throws Exception {
     Result result = runJarWithStatus(dir, stdin, args);
     assertEquals(0, result.status(), result.output());

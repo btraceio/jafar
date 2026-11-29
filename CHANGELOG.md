@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`-q`/`--quiet` suppresses the banner (#355).** `jafar-shell` and `jfr-shell` both documented
+  `-q, --quiet  Suppress banner (interactive mode)` and neither read the option, so the banner
+  printed anyway. Both prompts now start without it when the flag is given
+
 ### Repository and build
 - **The JBang catalog retry covers every plane (#339).** `sync-jbang-catalog.yml` retried only
   the shell's entries, so an mcp or core release whose Maven Central sync outlasted
