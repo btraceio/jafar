@@ -154,6 +154,23 @@ jbang jfr-shell@btraceio show recording.jfr \
   "constants/jdk.types.Symbol[string~'java/lang/.*']"
 ```
 
+### Live Streaming
+
+```bash
+# List local JVMs, then stream one's events (a disk-backed recording on the target)
+jbang jfr-shell@btraceio ps
+jbang jfr-shell@btraceio tail 12345 "events/jdk.ExecutionSample | groupBy(state)" --every 10s
+
+# A remote JVM, over its JMX agent (-Dcom.sun.management.jmxremote.port=9091 on the target; JDK
+# events such as jdk.ExecutionSample stream when it also runs -XX:StartFlightRecording)
+jbang jfr-shell@btraceio tail --jmx db-host:9091 "events/jdk.ExecutionSample | count()" --every 10s
+```
+
+Live streaming (`ps`, `connect`, `tail`) and `--jmx` came after 0.29.0, so the catalog alias, which
+runs the latest release, has them once a release after 0.29.0 is out. See
+[Live Event Streaming](../cli/Usage.md#live-event-streaming) and
+[Remote JVMs over JMX](../cli/Usage.md#remote-jvms-over-jmx).
+
 ## Version Management
 
 ### Using Specific Versions
