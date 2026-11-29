@@ -489,24 +489,11 @@ jobs:
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
 
-          # Extract the changelog section for this release: the header carries the
-          # release tag (vX.Y.Z for the shell plane, <plane>/vX.Y.Z for the rest).
-          # Fall back to the bare version header, the pre-split changelog layout.
+          # The changelog section for this release, up to the next section: the
+          # header carries the release tag (vX.Y.Z for the shell plane,
+          # <plane>/vX.Y.Z for the rest), or the bare version (pre-split layout)
           TAG="${{ needs.prepare.outputs.version_tag }}"
-          awk -v tag="$TAG" -v ver="$VERSION" '
-            section == 0 && /^## \[/ {
-              h = $0
-              sub(/^## \[/, "", h)
-              sub(/\].*$/, "", h)
-              # the header carries the release tag (vX.Y.Z for the shell plane,
-              # <plane>/vX.Y.Z for the rest); the bare version matches the
-              # pre-split changelog layout
-              if (h == tag || h == ver) {
-                section = 1
-              }
-            }
-            section == 1 { print }
-          ' CHANGELOG.md > /tmp/release-notes.md
+          scripts/release-notes.sh CHANGELOG.md "$TAG" "$VERSION" > /tmp/release-notes.md
 
           # If empty, use a default message
           if [ ! -s /tmp/release-notes.md ]; then
