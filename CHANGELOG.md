@@ -256,6 +256,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keep their symbol. A script that matches `method` values against slashed names must change
 
 ### Fixed
+- **Docs: when a shared daemon releases a departed client's sessions.** doc/mcp/Daemon.md said a
+  client's sessions close when it disconnects; they close when the next client connects, or when
+  the daemon stops (the daemon learns which clients are gone only then). It now says so, and
+  covers live streams too.
 - **`tail` with its filter in quotes found no event type.** `tail "events/test.Busy | count()"`,
   as the docs write it, kept the quotes in the path and failed. One surrounding pair of `"` or
   `'` is now removed.

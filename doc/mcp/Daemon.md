@@ -87,7 +87,12 @@ One daemon serves every client, so each session is owned by the client that open
 - `*_close` with `closeAll=true` closes the caller's sessions, plus any shared ones (sessions
   restored after a restart belong to nobody and are visible to all), and reports how many it
   closed. It never touches another client's sessions.
-- When a client disconnects, its sessions are closed.
+- Live streams (`jfr_stream_open`) belong to their client the same way: another client's
+  `jfr_stream_next` or `jfr_stream_close` on its `streamId` answers `No live stream <id>`. A client
+  may have 8 open, the daemon 32.
+- A client that disconnects leaves its sessions and live streams open until the next client
+  connects, which closes them, or until the daemon stops. A JMX stream's recording on its target
+  ends then too.
 
 ### Checking on the daemon
 
