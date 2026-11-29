@@ -83,7 +83,8 @@ public final class DefaultLiveStreams implements LiveStreams {
     JMXServiceURL url = new JMXServiceURL(target.serviceUrl());
     JMXConnector connector;
     try {
-      connector = JmxWatchdog.open(() -> JMXConnectorFactory.connect(url, env), CONNECT_TIMEOUT);
+      connector =
+          JmxWatchdog.open(() -> connect(url, env, JMXConnectorFactory::connect), CONNECT_TIMEOUT);
     } catch (java.util.concurrent.TimeoutException e) {
       throw new IOException(
           unreachable + "no answer within " + CONNECT_TIMEOUT.toSeconds() + "s", e);
@@ -97,12 +98,7 @@ public final class DefaultLiveStreams implements LiveStreams {
               : "JMX agent at " + target + " refused the credentials",
           e);
     } catch (IOException e) {
-      String reason = rootMessage(e);
-      if (reason.contains("non-JRMP server")) {
-        // the agent's RMI registry speaks TLS (com.sun.management.jmxremote.registry.ssl=true)
-        reason += " (an RMI registry over TLS, jmxremote.registry.ssl=true, is not supported)";
-      }
-      throw new IOException(unreachable + reason, e);
+      throw new IOException(unreachable + rootMessage(e), e);
     }
     // Listening from here on: a connection lost before the session exists fails the attach
     AtomicReference<LiveJfrSession> holder = new AtomicReference<>();
@@ -197,6 +193,48 @@ public final class DefaultLiveStreams implements LiveStreams {
         // the attach failed; report that
       }
       throw e;
+    }
+  }
+
+  /** How {@link #connect} opens a connector (the JDK's {@code JMXConnectorFactory::connect}). */
+  @FunctionalInterface
+  interface Connector {
+    JMXConnector connect(JMXServiceURL url, Map<String, ?> env) throws IOException;
+  }
+
+  /** The JNDI property naming the socket factory the RMI registry lookup uses. */
+  static final String REGISTRY_SOCKET_FACTORY = "com.sun.jndi.rmi.factory.socket";
+
+  /**
+   * Connects to the agent at {@code url}; when its RMI registry does not answer as plain RMI
+   * ({@code non-JRMP server at remote endpoint}: the target set {@code
+   * com.sun.management.jmxremote.registry.ssl=true}), looks it up again over TLS (#332). The TLS
+   * lookup trusts what this JVM trusts ({@code javax.net.ssl.trustStore}), and presents this JVM's
+   * key ({@code javax.net.ssl.keyStore}) when the agent asks for one. The connector's own TLS needs
+   * nothing here: the registry hands out a stub that carries it.
+   */
+  static JMXConnector connect(JMXServiceURL url, Map<String, Object> env, Connector connector)
+      throws IOException {
+    try {
+      return connector.connect(url, env);
+    } catch (IOException plain) {
+      if (!rootMessage(plain).contains("non-JRMP server")) {
+        throw plain;
+      }
+      Map<String, Object> tls = new HashMap<>(env);
+      tls.put(REGISTRY_SOCKET_FACTORY, new javax.rmi.ssl.SslRMIClientSocketFactory());
+      try {
+        return connector.connect(url, tls);
+      } catch (IOException overTls) {
+        // No cause: the message is what the user reads (rootMessage follows causes); both
+        // attempts stay attached
+        IOException failed =
+            new IOException(
+                "its RMI registry is not plain RMI, and over TLS: " + rootMessage(overTls));
+        failed.addSuppressed(overTls);
+        failed.addSuppressed(plain);
+        throw failed;
+      }
     }
   }
 

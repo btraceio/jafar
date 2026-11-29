@@ -24,7 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own on the target, with no settings (events enabled by default, and those the target's own
   recordings enable, stream), and closes it with the session. With `--user` the password comes
   from `JFRSHELL_JMX_PASSWORD`, else a console prompt (not in the TUI). An agent with TLS works
-  with the `javax.net.ssl.trustStore` properties; a registry over TLS is not supported. A lost
+  with the `javax.net.ssl.trustStore` properties, and so does one whose RMI registry uses TLS too
+  (`jmxremote.registry.ssl=true`, #332: looked up again over TLS when it does not answer as plain
+  RMI; a client certificate comes from `javax.net.ssl.keyStore`). A lost
   connection ends the tail with `error: connection to <host:port> lost` instead of waiting
   forever, and a one-shot `tail --jmx` then exits 1 (a `RemoteRecordingStream` whose target died never ends, and an RMI call to a host that
   stopped answering blocks for minutes): the shell pings the target every 2 seconds and gives up
