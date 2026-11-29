@@ -122,24 +122,18 @@ The jafar repository's GitHub Actions workflows will automatically update these 
 
 ### Release Workflow (release.yml)
 
-When a new version is released (e.g., `v0.10.0`):
+When a plane is released (a `vX.Y.Z`, `mcp/vX.Y.Z` or `core/vX.Y.Z` tag), the
+`update-jbang-catalog` job waits about 10 minutes for that plane's artifact on Maven Central,
+then moves only that plane's files with `scripts/jbang-catalog.sh update` and pushes:
 
-1. **Update jfr-mcp.java:**
-   ```bash
-   sed -i "s|io.btrace:jfr-mcp:[^\"]*|io.btrace:jfr-mcp:$VERSION|g" jfr-mcp.java
-   ```
+| Plane | Files |
+|---|---|
+| shell | the `jafar-shell` alias (`io.btrace:jafar-shell:<version>`), `jafar-shell.java` (`<version>`), `jafar-shell-latest.java` (`<version>-SNAPSHOT`) |
+| mcp | the `jfr-mcp` alias (`io.btrace:jfr-mcp:<version>`), `jfr-mcp-latest.java` (`<version>-SNAPSHOT`) |
+| core | `jafar-tools-latest.java` (`<version>-SNAPSHOT`) |
 
-2. **Update jbang-catalog.json:**
-   ```bash
-   sed -i "s|io.btrace:jfr-mcp:[^\"]*|io.btrace:jfr-mcp:$VERSION|g" jbang-catalog.json
-   ```
-
-3. **Commit changes:**
-   ```bash
-   git add jbang-catalog.json jfr-mcp.java
-   git commit -m "Update jafar-shell and jfr-mcp to version $VERSION"
-   git push
-   ```
+No entry moves down: a release older than what the catalog has (an older line's patch) leaves it
+as it is. When Central lags past the wait, the sync workflow below retries.
 
 ### Sync Workflow (sync-jbang-catalog.yml)
 
@@ -151,8 +145,9 @@ plane, shell, mcp and core, one after another. Each job:
 2. If not, checks the plane's artifact on Maven Central (`jafar-shell`, `jfr-mcp` or
    `jafar-tools`)
 3. If it is there, moves only that plane's files (`scripts/jbang-catalog.sh update`) and pushes;
-   if it is still missing 24 hours after the release, opens one "Maven Central sync failed"
-   issue for that release
+   if it is still missing 24 hours after the release was published, opens a "Maven Central sync
+   failed" issue for that release, unless one (open or closed) already exists. A catalog already
+   past the plane's newest release is left as it is
 
 **Note:** `jfr-mcp-dev.java` is never updated (always uses `main-SNAPSHOT`).
 

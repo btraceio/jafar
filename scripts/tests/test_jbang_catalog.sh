@@ -119,6 +119,43 @@ else
     expect "a missing wrapper fails, naming it" "1" "$(grep -c 'jfr-mcp-latest.java not found' <<<"$err")"
 fi
 
+catalog
+"$script" update "$work/c" mcp 0.30.0
+expect "status: mcp current after update" "current" "$("$script" status "$work/c" mcp 0.30.0)"
+
+# Never down (Release.md): an older release, or a catalog moved ahead, leaves the catalog alone
+catalog
+"$script" update "$work/c" shell 0.30.0 && "$script" update "$work/c" mcp 0.30.0 && "$script" update "$work/c" core 0.30.0
+cp -r "$work/c" "$work/ahead"
+expect "status: shell ahead of an older release" "ahead 0.30.0" "$("$script" status "$work/c" shell 0.29.0)"
+expect "status: mcp ahead of an older release" "ahead 0.30.0" "$("$script" status "$work/c" mcp 0.29.1)"
+expect "status: core ahead of an older release" "ahead 0.30.0" "$("$script" status "$work/c" core 0.29.0)"
+expect "status compares numerically (0.30.0 is ahead of 0.9.0)" "ahead 0.30.0" "$("$script" status "$work/c" shell 0.9.0)"
+for p in shell mcp core; do "$script" update "$work/c" "$p" 0.29.0 >/dev/null; done
+expect "update never moves a plane down" "" "$(diff -r "$work/ahead" "$work/c")"
+expect "update says why it moved nothing" "1" "$("$script" update "$work/c" mcp 0.29.0 | grep -c 'not moving them down')"
+expect "status: a newer release (0.30.10 over 0.30.0) is behind" "behind 0.30.0" "$("$script" status "$work/c" shell 0.30.10)"
+rm -rf "$work/ahead"
+
+# A missing alias fails, rather than being recreated without its other fields
+catalog
+jq 'del(.aliases["jfr-mcp"])' "$work/c/jbang-catalog.json" > "$work/x" && mv "$work/x" "$work/c/jbang-catalog.json"
+cp "$work/c/jbang-catalog.json" "$work/x.json"
+if err=$("$script" update "$work/c" mcp 0.30.0 2>&1); then
+    echo "FAIL a missing alias fails the update"; fail=$((fail + 1))
+else
+    expect "a missing alias fails the update, naming it" "1" "$(grep -c "no 'jfr-mcp' alias" <<<"$err")"
+    expect "a missing alias: jbang-catalog.json unchanged" "" "$(diff "$work/x.json" "$work/c/jbang-catalog.json")"
+fi
+expect "a missing alias fails status too" "1" "$("$script" status "$work/c" mcp 0.30.0 2>&1 | grep -c "no 'jfr-mcp' alias")"
+
+# CRLF wrappers: current reads as current, and an update keeps the CR
+catalog
+printf '//JAVA 26+\r\n//DEPS io.btrace:jafar-tools:0.30.0-SNAPSHOT\r\n//MAIN io.jafar.tools.Main\r\n' > "$work/c/jafar-tools-latest.java"
+expect "a CRLF wrapper at the version is current" "current" "$("$script" status "$work/c" core 0.30.0)"
+"$script" update "$work/c" core 0.31.0
+expect "an update keeps the CR of a CRLF wrapper" "1" "$(grep -c $'^//DEPS io.btrace:jafar-tools:0.31.0-SNAPSHOT\r$' "$work/c/jafar-tools-latest.java")"
+
 # Both workflows make their catalog edits through this script, the sync for every plane
 sync="$repo/.github/workflows/sync-jbang-catalog.yml"
 rel="$repo/.github/workflows/release.yml"
@@ -130,6 +167,10 @@ expect "release.yml edits through scripts/jbang-catalog.sh" "1" \
     "$(grep -c 'jbang-catalog.sh update catalog' "$rel")"
 expect "neither workflow edits an alias or a //DEPS line inline" "0" \
     "$(cat "$sync" "$rel" | grep -c 'script-ref\"\] = \|s|//DEPS io.btrace')"
+
+expect "sync-jbang-catalog.yml leaves a catalog that is ahead alone" "1" "$(grep -c '"${STATUS%% \*}" = ahead' "$sync")"
+expect "sync-jbang-catalog.yml files one issue per release, open or closed" "1" "$(grep -c "state: 'all', labels: 'maven-central'" "$sync")"
+expect "sync-jbang-catalog.yml ages a release from its publication" "1" "$(grep -c "core.setOutput('created_at', newest.published_at)" "$sync")"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

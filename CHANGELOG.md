@@ -13,9 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `release.yml`'s 10-minute wait never reached the catalog: 0.30.0's `jfr-mcp` alias and
   `jfr-mcp-latest`/`jafar-tools-latest` wrappers stayed at 0.29.0. The workflow now runs one job
   per plane, each with its plane's newest release (`vX.Y.Z`, `mcp/vX.Y.Z`, `core/vX.Y.Z`), its
-  own Maven Central artifact and its own release age, and opens one "Maven Central sync failed"
-  issue per release instead of one per run. The catalog edits are `scripts/jbang-catalog.sh`,
-  shared with `release.yml`
+  own Maven Central artifact and its own release age (from when the release was published), and
+  files a "Maven Central sync failed" issue once per release, not on every run. The catalog edits
+  are `scripts/jbang-catalog.sh`, shared with `release.yml`, and never move an entry down: an
+  older line's release, or a catalog moved ahead by hand, is left as it is
 
 ## [v0.30.0] - 2026-11-29
 

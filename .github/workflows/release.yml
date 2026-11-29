@@ -471,8 +471,9 @@ jobs:
           echo "📅 The sync-jbang-catalog workflow will automatically check every 30 minutes"
           echo "📦 Once artifact is available, JBang catalog will be updated automatically"
           echo ""
+          ARTIFACT=$(jafar/scripts/jbang-catalog.sh artifact "${{ needs.prepare.outputs.plane }}")
           echo "Version: $VERSION"
-          echo "Artifact URL: https://repo1.maven.org/maven2/io/btrace/jafar-shell/$VERSION/jafar-shell-${VERSION}.pom"
+          echo "Artifact URL: https://repo1.maven.org/maven2/io/btrace/${ARTIFACT}/$VERSION/${ARTIFACT}-${VERSION}.pom"
 
   # Create GitHub Release with notes
   create-release:

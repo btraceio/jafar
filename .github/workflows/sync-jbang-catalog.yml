@@ -55,10 +55,12 @@ jobs:
             }
             const newest = ofPlane[0].r;
             const version = ofPlane[0].v.join('.');
-            console.log(`Newest ${plane} release: ${newest.tag_name} (${version}), created ${newest.created_at}`);
+            // published_at, not created_at: created_at follows the tag, so a tag released again
+            // (release.yml's release_tag) would look a day old the moment its release is out
+            console.log(`Newest ${plane} release: ${newest.tag_name} (${version}), published ${newest.published_at}`);
             core.setOutput('version', version);
             core.setOutput('tag', newest.tag_name);
-            core.setOutput('created_at', newest.created_at);
+            core.setOutput('created_at', newest.published_at);
 
       - name: Checkout scripts
         if: steps.latest-release.outputs.version != ''
@@ -86,7 +88,9 @@ jobs:
         run: |
           STATUS=$(jafar/scripts/jbang-catalog.sh status catalog "$PLANE" "$VERSION")
           echo "JBang catalog for $PLANE at $VERSION ($TAG): $STATUS"
-          if [ "$STATUS" = current ]; then
+          # 'ahead': the catalog was moved past this release (by hand, or by a release whose GitHub
+          # release is not out yet); the script never moves it down
+          if [ "$STATUS" = current ] || [ "${STATUS%% *}" = ahead ]; then
             echo "action=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -162,12 +166,13 @@ jobs:
           script: |
             const { VERSION, TAG, CREATED_AT, AGE_HOURS, ARTIFACT, ARTIFACT_URL } = process.env;
             const title = `Maven Central sync failed for ${TAG}`;
-            // One issue per release: this runs every 30 minutes until Central serves it
-            const open = await github.paginate(github.rest.issues.listForRepo, {
-              owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'maven-central',
+            // One issue per release, open or closed: this runs every 30 minutes until Central
+            // serves it, and a closed issue means someone already looked
+            const filed = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner, repo: context.repo.repo, state: 'all', labels: 'maven-central',
             });
-            if (open.some((i) => i.title === title)) {
-              console.log(`An open issue already reports ${TAG}`);
+            if (filed.some((i) => i.title === title)) {
+              console.log(`An issue already reports ${TAG}`);
               return;
             }
             const body = [
@@ -175,7 +180,7 @@ jobs:
               '',
               `The release \`${TAG}\` was published over 24 hours ago, but \`io.btrace:${ARTIFACT}:${VERSION}\` is still not available on Maven Central.`,
               '',
-              `- Release created: ${CREATED_AT} (${AGE_HOURS} hours ago)`,
+              `- Release published: ${CREATED_AT} (${AGE_HOURS} hours ago)`,
               `- Expected URL: ${ARTIFACT_URL}`,
               '',
               '**Actions required:**',
