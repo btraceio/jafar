@@ -44,7 +44,7 @@ SH
 chmod +x "$work/bin/"*
 
 # run <name> [env...] -- [args...]: run the installer in a fresh HOME; output in $work/<name>.out,
-# jbang/systemctl calls in $work/<name>.log
+# jbang/systemctl calls in $work/<name>.log; reports a failing installer as a FAIL, not an abort
 run() {
     local name="$1"; shift
     local envs=()
@@ -53,7 +53,9 @@ run() {
     rm -rf "$work/home-$name"; mkdir -p "$work/home-$name"
     : > "$work/$name.log"
     env -i PATH="$work/bin:/usr/bin:/bin" HOME="$work/home-$name" STUB_LOG="$work/$name.log" \
-        ${envs[@]+"${envs[@]}"} bash "$script" "$@" > "$work/$name.out" 2>&1
+        ${envs[@]+"${envs[@]}"} bash "$script" "$@" > "$work/$name.out" 2>&1 && rc=0 || rc=$?
+    expect "$name: the installer exits 0" "0" "$rc"
+    [ "$rc" -eq 0 ] || sed 's/^/     | /' "$work/$name.out"
 }
 
 # Every <alias>@btraceio the installer printed or passed to jbang, one per line
