@@ -344,6 +344,12 @@ jobs:
        (needs.prepare.outputs.is_manual == 'false' && needs.publish-maven.result == 'success'))
     runs-on: ubuntu-latest
     steps:
+      # scripts/jbang-catalog.sh, which sync-jbang-catalog.yml uses too: the run's own copy
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          path: jafar
+
       - name: Wait for Maven Central availability
         id: maven-central-check
         run: |
@@ -352,13 +358,11 @@ jobs:
           # Every published plane has JBang aliases pinned at a version; this job
           # updates only the current plane's aliases, keyed on the artifact their
           # script -ref resolves
-          case "${{ needs.prepare.outputs.plane }}" in
-            shell) ARTIFACT="jafar-shell";  ALIASES='["jafar-shell", "jfr-shell", "jafar-shell-latest", "jfr-shell-latest"]' ;;
-            mcp)   ARTIFACT="jfr-mcp";      ALIASES='["jfr-mcp", "jfr-mcp-latest"]' ;;
-            core)  ARTIFACT="jafar-tools";  ALIASES='["jafar-tools-latest"]' ;;
-            *)     echo "The ${{ needs.prepare.outputs.plane }} plane has no JBang catalog aliases; nothing to update"
-                   exit 0 ;;
-          esac
+          ARTIFACT=$(jafar/scripts/jbang-catalog.sh artifact "${{ needs.prepare.outputs.plane }}")
+          if [ -z "$ARTIFACT" ]; then
+            echo "The ${{ needs.prepare.outputs.plane }} plane has no JBang catalog aliases; nothing to update"
+            exit 0
+          fi
           ARTIFACT_URL="https://repo1.maven.org/maven2/io/btrace/${ARTIFACT}/${VERSION}/${ARTIFACT}-${VERSION}.pom"
 
           if [ "$IS_MANUAL" = "true" ]; then
@@ -430,41 +434,10 @@ jobs:
       - name: Update catalog files
         if: steps.maven-central-check.outputs.maven-central-available == 'true'
         run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
-          TAG="${{ needs.prepare.outputs.version_tag }}"
-
-          # The JBang -latest wrappers track the current main-branch development
-          # version, which under tag-derived versioning is always the latest
-          # release tag + -SNAPSHOT (gradle/version-from-tag.gradle derives the
-          # same version for main builds).
-          NEXT_SNAPSHOT="${VERSION}-SNAPSHOT"
-          echo "Released: $VERSION, latest wrappers track: $NEXT_SNAPSHOT"
-
-          cd catalog
-
-          # A plane's release moves only that plane's aliases; -latest wrappers
-          # track this plane's new dev version (the newest plane tag + -SNAPSHOT,
-          # what main derives under tag-based versioning)
-          case "${{ needs.prepare.outputs.plane }}" in
-            shell)
-              jq --arg ver "$VERSION" '.aliases["jafar-shell"]["script-ref"] = "io.btrace:jafar-shell:\($ver)"' jbang-catalog.json > tmp.json && mv tmp.json jbang-catalog.json
-              sed -i.bak "s|//DEPS io.btrace:jafar-shell:.*|//DEPS io.btrace:jafar-shell:$VERSION|g" jafar-shell.java
-              sed -i.bak "s|//DEPS io.btrace:jafar-shell:.*|//DEPS io.btrace:jafar-shell:$NEXT_SNAPSHOT|g" jafar-shell-latest.java
-              ;;
-            mcp)
-              jq --arg ver "$VERSION" '.aliases["jfr-mcp"]["script-ref"] = "io.btrace:jfr-mcp:\($ver)"' jbang-catalog.json > tmp.json && mv tmp.json jbang-catalog.json
-              sed -i.bak "s|//DEPS io.btrace:jfr-mcp:.*|//DEPS io.btrace:jfr-mcp:$NEXT_SNAPSHOT|g" jfr-mcp-latest.java
-              ;;
-            core)
-              sed -i.bak "s|//DEPS io.btrace:jafar-tools:.*|//DEPS io.btrace:jafar-tools:$NEXT_SNAPSHOT|g" jafar-tools-latest.java
-              ;;
-          esac
-
-          # Clean up backup files
-          rm -f *.bak
-
-          # Show changes
-          git diff
+          # A plane's release moves only that plane's files; its -latest wrappers track the
+          # plane's new development version (scripts/jbang-catalog.sh, shared with the sync)
+          jafar/scripts/jbang-catalog.sh update catalog "${{ needs.prepare.outputs.plane }}" "${{ needs.prepare.outputs.version }}"
+          git -C catalog diff
 
       - name: Commit and push catalog updates
         if: steps.maven-central-check.outputs.maven-central-available == 'true'
@@ -498,8 +471,9 @@ jobs:
           echo "📅 The sync-jbang-catalog workflow will automatically check every 30 minutes"
           echo "📦 Once artifact is available, JBang catalog will be updated automatically"
           echo ""
+          ARTIFACT=$(jafar/scripts/jbang-catalog.sh artifact "${{ needs.prepare.outputs.plane }}")
           echo "Version: $VERSION"
-          echo "Artifact URL: https://repo1.maven.org/maven2/io/btrace/jafar-shell/$VERSION/jafar-shell-${VERSION}.pom"
+          echo "Artifact URL: https://repo1.maven.org/maven2/io/btrace/${ARTIFACT}/$VERSION/${ARTIFACT}-${VERSION}.pom"
 
   # Create GitHub Release with notes
   create-release:

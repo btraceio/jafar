@@ -71,10 +71,13 @@ which:
 ## Post-release
 
 Nothing to do: main reports each plane's `<newest tag>-SNAPSHOT` automatically the moment the
-tag exists; the catalog commits are automatic. If Maven Central lags 2+ hours the scheduled
-sync workflow retries the shell plane's jbang-catalog aliases (keyed to the newest `vX.Y.Z`
-release). The mcp and core aliases move only in `release.yml`'s `update-jbang-catalog` job, which
-waits about 10 minutes for Maven Central. If Central lags past that, move them by hand (#339).
+tag exists; the catalog commits are automatic. `release.yml`'s `update-jbang-catalog` waits about
+10 minutes for Maven Central; when Central lags past that, the scheduled sync workflow
+(`sync-jbang-catalog.yml`) retries each plane on its own: the shell's files by the newest
+`vX.Y.Z` release, the mcp's by `mcp/vX.Y.Z`, core's `jafar-tools-latest` wrapper by
+`core/vX.Y.Z`, with the edits of `scripts/jbang-catalog.sh` (the release job uses it too).
+GitHub runs the schedule less often than its 30 minutes; Actions, Sync JBang Catalog, Run
+workflow runs it at once.
 
 ## Verification an agent owes a release
 
