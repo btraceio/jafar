@@ -42,7 +42,9 @@ jobs:
           workflow: pr-tests.yml
           pr: ${{ github.event.pull_request.number }}
           name: junit-xml-jdk-8
-          path: reports
+          # One directory per JDK: both artifacts hold TEST-<class>.xml for a class tested on
+          # both, and one directory kept only one of them (#352)
+          path: reports/junit-xml-jdk-8
           if_no_artifact_found: warn
 
       - name: Download JUnit XML (JDK 21)
@@ -51,7 +53,7 @@ jobs:
           workflow: pr-tests.yml
           pr: ${{ github.event.pull_request.number }}
           name: junit-xml-jdk-21
-          path: reports
+          path: reports/junit-xml-jdk-21
           if_no_artifact_found: warn
 
       - name: Ensure report XML presence

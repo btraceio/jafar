@@ -6,7 +6,7 @@
 # file under <root>, at any depth: CI downloads each JDK's junit-xml artifact into its own
 # subdirectory, because the artifacts share file names (TEST-<class>.xml for a class tested on
 # both JDKs) and one directory kept only one of them, so the total changed from run to run (#352).
-# A report that cannot be parsed is skipped, not fatal: a half-written XML file is not a result.
+# A report that cannot be parsed, or whose counts are not numbers, is skipped as a whole, not fatal.
 #
 # Prints shell assignments, for `. <(scripts/junit-totals.sh reports)` or a file:
 #   TOTAL=<tests> FAIL=<failures> ERR=<errors> SKIP=<skipped> PASS=<tests - the other three>
@@ -23,16 +23,18 @@ tests = fail = errs = skipped = 0
 for path in sorted(pathlib.Path(sys.argv[1]).rglob("*.xml")):
     try:
         root = ET.parse(path).getroot()
-    except (ET.ParseError, OSError):
-        continue  # a half-written report is not a test result
-    if root.tag.endswith("testsuite"):
-        suites = [root]
-    else:
-        suites = [el for el in root if el.tag.endswith("testsuite")]
-    for s in suites:
-        tests += int(s.attrib.get("tests", 0))
-        fail += int(s.attrib.get("failures", 0))
-        errs += int(s.attrib.get("errors", 0))
-        skipped += int(s.attrib.get("skipped", 0))
+        if root.tag.endswith("testsuite"):
+            suites = [root]
+        else:
+            suites = [el for el in root if el.tag.endswith("testsuite")]
+        t = f = e = s = 0
+        for suite in suites:
+            t += int(suite.attrib.get("tests", 0))
+            f += int(suite.attrib.get("failures", 0))
+            e += int(suite.attrib.get("errors", 0))
+            s += int(suite.attrib.get("skipped", 0))
+    except (ET.ParseError, OSError, ValueError):
+        continue  # a half-written report, or one with a non-numeric count, is not a result
+    tests, fail, errs, skipped = tests + t, fail + f, errs + e, skipped + s
 print(f"TOTAL={tests}\nFAIL={fail}\nERR={errs}\nSKIP={skipped}\nPASS={tests - fail - errs - skipped}")
 PY
