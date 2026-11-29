@@ -44,6 +44,10 @@ jobs:
       publish_backends_only: ${{ steps.version.outputs.publish_backends_only }}
       update_catalog_only: ${{ steps.version.outputs.update_catalog_only }}
     steps:
+      # For scripts/release-tag.sh; the tag's own checkout, so the script is the one released
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
       - name: Extract version
         id: version
         env:
@@ -79,15 +83,10 @@ jobs:
             # Tag trigger - the tag names its plane: bare vX.Y.Z = shell (the
             # original project-wide line), <plane>/vX.Y.Z = everything else
             TAG="${{ github.ref_name }}"
-            case "$TAG" in
-              v[0-9]*) PLANE="shell" ;;
-              core/v[0-9]*) PLANE="core" ;;
-              mcp/v[0-9]*) PLANE="mcp" ;;
-              llm-anthropic/v[0-9]*) PLANE="llm-anthropic" ;;
-              llm-openai/v[0-9]*) PLANE="llm-openai" ;;
-              *) echo "ERROR: tag '$TAG' is not a release tag (vX.Y.Z or <plane>/vX.Y.Z with plane core, mcp, llm-anthropic, llm-openai)"; exit 1 ;;
-            esac
-            VERSION="${TAG##*/v}"
+            # scripts/release-tag.sh (tested by scripts/tests/test_release_tag.sh): the plane,
+            # and the version as plain X.Y.Z for a bare vX.Y.Z tag as for <plane>/vX.Y.Z
+            read -r PLANE VERSION < <(scripts/release-tag.sh "$TAG")
+            [ -n "$VERSION" ] || exit 1
             IS_MANUAL="false"
             PUBLISH_BACKENDS_ONLY="false"
             UPDATE_CATALOG_ONLY="false"
@@ -481,7 +480,9 @@ jobs:
   # Create GitHub Release with notes
   create-release:
     needs: [prepare, publish-maven]
-    if: always() && !cancelled() && needs.prepare.outputs.is_manual == 'false'
+    # Only once the plane's artifacts are published: a GitHub release whose jars never reached
+    # Maven Central tells users to fetch a version that does not exist
+    if: always() && !cancelled() && needs.prepare.outputs.is_manual == 'false' && needs.publish-maven.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
