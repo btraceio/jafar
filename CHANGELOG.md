@@ -47,6 +47,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before #349 it reported the 43 problems #349 fixed. Releasing now checks this, and runs the
   README's quick-start commands against the jars built from the release commit, before the tag
   (`doc/agents/Release.md`, the release-steward skill)
+- **The Combined Test Report counts both JDKs (#352).** The PR comment's total changed between
+  identical runs (4036, then 4033, on #351): the JDK 8 and JDK 21 JUnit artifacts were downloaded
+  into one directory, both hold `TEST-io.jafar.parser.ClassDefinerTest.xml`, and one copy replaced
+  the other, or both were lost when the parallel downloads damaged the file, which the count skips.
+  Each artifact now has its own directory, in the same-repo report (`pr-tests.yml`) and in the
+  fork-PR comment (`pr-results-comment.yml`); the totals come from `scripts/junit-totals.sh`, the
+  named failing set reads every artifact's directory, and prints nothing (not an empty line) when
+  nothing failed, so the step summary no longer shows an empty block
 
 ## [v0.30.0] - 2026-11-29
 

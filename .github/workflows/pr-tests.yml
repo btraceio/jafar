@@ -623,12 +623,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      # One directory per artifact (reports/junit-xml-jdk-8, reports/junit-xml-jdk-21): the
+      # artifacts share file names (TEST-<class>.xml for a class tested on both JDKs), and
+      # merge-multiple into one directory kept only one of them, so totals changed between
+      # identical runs (#352)
       - name: Download all JUnit XML artifacts
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           pattern: junit-xml-jdk-*
-          merge-multiple: true
           path: reports
 
       - name: Ensure report XML presence
@@ -646,7 +649,9 @@ jobs:
         run: |
           set -euo pipefail
           : > failing-set.txt
-          scripts/failing-set.sh reports > failing-set.txt
+          shopt -s nullglob
+          # reports itself (the placeholder) and each artifact's directory
+          scripts/failing-set.sh reports reports/*/ > failing-set.txt
           if [ -s failing-set.txt ]; then
             {
               echo "### Failing tests by name (R6)"
@@ -685,28 +690,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET, os
-          tests=fail=errs=skipped=0
-          for path in glob.glob('reports/**/*.xml', recursive=True):
-              try:
-                  tree=ET.parse(path)
-                  root=tree.getroot()
-                  suites=[]
-                  if root.tag.endswith('testsuite'):
-                      suites=[root]
-                  else:
-                      suites=[el for el in root if el.tag.endswith('testsuite')]
-                  for s in suites:
-                      tests += int(s.attrib.get('tests', 0))
-                      fail  += int(s.attrib.get('failures', 0))
-                      errs  += int(s.attrib.get('errors', 0))
-                      skipped += int(s.attrib.get('skipped', 0))
-              except Exception:
-                  pass
-          with open('summary.env','w') as f:
-              f.write(f"TOTAL={tests}\nFAIL={fail}\nERR={errs}\nSKIP={skipped}\nPASS={tests-fail-errs-skipped}\n")
-          PY
+          scripts/junit-totals.sh reports > summary.env
           # shellcheck disable=SC1091
           . summary.env
 

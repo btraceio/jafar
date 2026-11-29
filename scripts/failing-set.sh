@@ -11,7 +11,8 @@
 #
 # Reports are discovered as <root>/**/build/test-results/<task>/*.xml for every
 # task that produces JUnit XML (test, test8, endToEndTest, ...), or as *.xml
-# directly inside <root> (the layout CI's artifact download produces). A report
+# directly inside <root>: CI downloads each JDK's junit-xml artifact into its own
+# directory and passes each one as a root (pr-tests.yml, #352). A report
 # that cannot be parsed is skipped, not fatal: a half-written XML file is not
 # a test result.
 #
@@ -38,5 +39,6 @@ for root in sys.argv[1:]:
         for tc in parsed.getroot().iter("testcase"):
             if tc.find("failure") is not None or tc.find("error") is not None:
                 names.add(f"{tc.get('classname')}.{tc.get('name')}")
-print("\n".join(sorted(names)))
+if names:  # nothing at all when nothing failed, so `[ -s file ]` tells the two apart
+    print("\n".join(sorted(names)))
 PY
