@@ -26,7 +26,29 @@ lands. No version number is ever edited; a release is made by tagging.
 
 1. **Update CHANGELOG.md** — section header `## [<tag>]` (e.g. `## [core/v0.30.1]`) holding that
    release's notes; commit and push to `main`
-2. **Release**: `scripts/release.sh [--dry-run] [plane] <major|minor|patch>` — derives the
+2. **Before tagging**, check what users will be told to run (#353):
+   - `./gradlew test shadowJar spotlessCheck` (the full gate) and `scripts/check-jbang-refs.sh`
+     (every `<alias>@btraceio`, catalog file link and `-D` placement in the docs, installers and
+     shell messages, against the live [btraceio/jbang-catalog](https://github.com/btraceio/jbang-catalog));
+   - R1 on the jars just built, for the planes being released. The catalog aliases run these
+     jars' entry points (`jafar-shell` runs the jar's `Main-Class`, `jfr-shell` runs
+     `io.jafar.shell.Main`, `jfr-mcp` the mcp jar's `Main-Class`), so run them the same way.
+     Before the tag exists the build's version is the newest tag + `-SNAPSHOT`
+     (`gradle/version-from-tag.gradle`), so `--version` prints that, not the coming release;
+     `build/libs` keeps jars of earlier versions, so take the newest:
+     ```bash
+     SHELL_JAR=$(ls -t jafar-shell/build/libs/jafar-shell-*-all.jar | head -1)
+     java -jar "$SHELL_JAR" --version
+     java -jar "$SHELL_JAR" show <recording.jfr> "events/jdk.ExecutionSample | count()"
+     printf 'exit\n' | java -jar "$SHELL_JAR" -q <heap.hprof>        # opens at hdump>
+     java -cp "$SHELL_JAR" io.jafar.shell.Main --version                  # the jfr-shell alias
+     MCP_JAR=$(ls -t jfr-mcp/build/libs/jfr-mcp-*-all.jar | head -1)
+     printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' \
+       | timeout 60 java -jar "$MCP_JAR" --stdio                         # answers with serverInfo
+     ```
+     and the README's quick-start examples for what the release changes. Fix what fails before
+     the tag: once it is pushed, the release is out.
+3. **Release**: `scripts/release.sh [--dry-run] [plane] <major|minor|patch>` — derives the
    version from the newest tag of the plane, tags, pushes. Dry-run first is the standing
    practice.
 
@@ -90,6 +112,7 @@ no release tags — the "untagged-*" incident class).
 ```bash
 scripts/release.sh --dry-run [plane] <type>     # branch policy + tag/version derivation
 ./gradlew test shadowJar spotlessCheck          # the full gate before tagging
+scripts/check-jbang-refs.sh                     # docs/installers vs the live JBang catalog
 # after publish:
 jbang --fresh jafar-shell@btraceio --version    # shell catalog, ~2h after publish (Maven sync)
 # versioned-artifact availability (per plane):
