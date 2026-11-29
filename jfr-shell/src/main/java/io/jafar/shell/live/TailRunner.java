@@ -294,7 +294,9 @@ public final class TailRunner {
         }
       }
     } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
+      // The interrupt is this tail's own stop request (Ctrl-C, through installSignal), handled
+      // here by ending it; it is not passed on. The thread runs the next command, and a flag
+      // left set fails that command's first blocking I/O (ClosedByInterruptException)
       reason = "interrupted";
     } finally {
       restoreSignal(signalRegistration);

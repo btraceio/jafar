@@ -860,7 +860,8 @@ public final class Main implements Callable<Integer> {
                 + ")");
         return 0;
       }
-      System.out.println("Local JVMs (use 'jfr-shell tail <pid>' to stream events):");
+      System.out.println(
+          "Local JVMs (use the one-shot 'tail <pid>', or 'connect <pid>' at the prompt):");
       for (var p : processes) {
         System.out.println(io.jafar.shell.live.JvmProcesses.renderRow(p));
       }

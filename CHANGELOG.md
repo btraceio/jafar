@@ -143,7 +143,12 @@ attribute names each embedded module and version.
   live session to a running JVM's event repository, without the attach API and without changing
   the target. `tail [filter] [--limit N] [--format table|json]` streams its events, filtered per
   event by a JfrPath expression, until Ctrl-C, the target exits or the limit is reached. One-shot:
-  `jfr-shell ps` and `jfr-shell tail <pid> [filter]`. See
+  `jfr-shell ps` and `jfr-shell tail <pid> [filter]`. The unified `jafar-shell` (`java -jar
+  jafar-shell-<version>.jar`) has the same commands at its prompt and one-shot (`jafar-shell ps`,
+  `jafar-shell tail ...`); there a query or a file-bound command typed at a live session is refused
+  with the reason, as in jfr-shell. A tail ended with Ctrl-C no longer leaves the thread
+  interrupted, which made the next command's file access fail (an `open` after the tail in a
+  script). See
   [Live Event Streaming](doc/cli/Usage.md#live-event-streaming)
 - **JfrPath: array elements in path arguments, `select` and `groupBy` keys (#192)** - a path
   argument takes `name[i]`, `a[0][1]` and a tail slice `name[a:b]`; `select()` keeps one value per
