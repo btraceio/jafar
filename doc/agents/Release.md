@@ -31,7 +31,10 @@ lands. No version number is ever edited; a release is made by tagging.
    practice.
 
 Do **not** hand-run `git tag` unless the script cannot run; then run exactly what its dry run
-prints (RELEASING.md, "Tag the plane's release"). The tag pushes trigger the release workflow,
+prints (RELEASING.md, "Tag the plane's release"). When several planes release on one commit and
+one of them has never been tagged, run every dry run before the first tag and push core, shell,
+then the rest (RELEASING.md, "Several planes on one commit"). The tag pushes trigger the release
+workflow,
 which:
 - publishes **only that plane's artifacts** to Maven Central (Sonatype)
 - moves **only that plane's entries** in `jfr-shell-plugins.json` (committed to `main`, never a
@@ -69,8 +72,9 @@ which:
 
 Nothing to do: main reports each plane's `<newest tag>-SNAPSHOT` automatically the moment the
 tag exists; the catalog commits are automatic. If Maven Central lags 2+ hours the scheduled
-sync workflow retries the jbang-catalog aliases (currently keyed to the latest shell release —
-per-plane catalog updates already happen in `release.yml`).
+sync workflow retries the shell plane's jbang-catalog aliases (keyed to the newest `vX.Y.Z`
+release). The mcp and core aliases move only in `release.yml`'s `update-jbang-catalog` job, which
+waits about 10 minutes for Maven Central. If Central lags past that, move them by hand (#339).
 
 ## Verification an agent owes a release
 

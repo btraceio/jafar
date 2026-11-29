@@ -28,7 +28,7 @@ catalog() { # catalog <jdk> <jafar> <anthropic> <openai> <ollama>
 JSON
 }
 
-versions() { jq -r '[.plugins[].latestVersion] | join(" ")' "$work/c.json"; }
+versions() { jq -r '[.plugins[] | .latestVersion // "-"] | join(" ")' "$work/c.json"; }
 
 check() { # check <description> <expected versions> <plane> <version>
     local desc="$1" want="$2"
@@ -76,6 +76,42 @@ if "$script" "$work/c.json" shell 1.0.0-SNAPSHOT >/dev/null 2>&1; then
     echo "FAIL a SNAPSHOT version is refused"; fail=$((fail + 1))
 else
     echo "ok   a SNAPSHOT version is refused"; pass=$((pass + 1))
+fi
+
+refuses() { # refuses <description> <message substring> <plane> <version>: fails, says why, leaves the file and no .tmp
+    local desc="$1" msg="$2" before err
+    before="$(cat "$work/c.json")"
+    if err="$("$script" "$work/c.json" "$3" "$4" 2>&1 >/dev/null)"; then
+        echo "FAIL $desc: exit 0"; fail=$((fail + 1))
+    elif [[ "$err" != *"$msg"* ]]; then
+        echo "FAIL $desc: message '$err' lacks '$msg'"; fail=$((fail + 1))
+    elif [ "$(cat "$work/c.json")" != "$before" ] || [ -e "$work/c.json.tmp" ]; then
+        echo "FAIL $desc: the catalog changed or c.json.tmp was left"; fail=$((fail + 1))
+    else
+        echo "ok   $desc"; pass=$((pass + 1))
+    fi
+}
+
+catalog 0.29.0 0.29.0 0.29.0 0.29.0 0.29.0
+refuses "a malformed version is refused" "not a plain X.Y.Z" shell 0..1
+catalog 0.29.0 0.29.0-SNAPSHOT 0.29.0 0.29.0 0.29.0
+refuses "a released-plane entry that is not X.Y.Z names its key" "plugin jafar" shell 0.30.0
+jq 'del(.plugins.jdk.latestVersion)' "$work/c.json" > "$work/x" && mv "$work/x" "$work/c.json"
+catalog 0.29.0 0.29.0 0.29.0 0.29.0 0.29.0
+jq 'del(.plugins.jdk.latestVersion)' "$work/c.json" > "$work/x" && mv "$work/x" "$work/c.json"
+refuses "a released-plane entry with no latestVersion names its key" "plugin jdk" shell 0.30.0
+check "another plane's entry with no latestVersion is left alone" \
+    "- 0.29.0 0.29.0 0.29.1 0.29.1" llm-openai 0.29.1
+
+catalog 0.29.0 0.29.0 0.29.0 0.29.0 0.29.0
+printf 'def planeByProject = [\n]\n' > "$work/planes.gradle"
+before="$(cat "$work/c.json")"
+if err="$(PLANES_FILE="$work/planes.gradle" "$script" "$work/c.json" shell 0.30.0 2>&1 >/dev/null)"; then
+    echo "FAIL an empty planeByProject is refused: exit 0"; fail=$((fail + 1))
+elif [[ "$err" != *"no planeByProject entries"* ]]; then
+    echo "FAIL an empty planeByProject is refused: message '$err'"; fail=$((fail + 1))
+else
+    echo "ok   an empty planeByProject is refused with its message"; pass=$((pass + 1))
 fi
 
 echo "$pass passed, $fail failed"

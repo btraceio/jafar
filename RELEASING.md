@@ -45,6 +45,20 @@ the script cannot run (no `gh` login, for example): run what its dry run prints,
 <tag> -m "Release X.Y.Z"` and `git push origin <tag>` (for a shell minor, the `release/X.Y._`
 branch too). Do not hand-tag as a habit.
 
+**Several planes on one commit**: when a plane that has never been tagged releases alongside the
+shell, derive every version (all the dry runs) *before* any tag exists, and push the tags in the
+order core, shell, then the others. The order of the two steps matters for two reasons:
+- **Derive first:** a never-tagged plane derives from the newest `vX.Y.Z`. A shell tag pushed
+  first moves that base, so a dry run made after `v0.30.0` exists would make mcp's minor
+  `mcp/v0.31.0`.
+- **Push shell before the planes that embed it:** each release build records the versions of
+  the modules it embeds from the tags on its commit (`Embedded-Modules:`). An mcp build that runs
+  before the shell tag exists records shell-core as a SNAPSHOT.
+
+`release.sh shell minor` also leaves the checkout on `release/X.Y._`, and a non-shell release
+refuses that branch. With the script, return to the default branch between the two runs. When
+hand-tagging, create all the tags first, then push them in that order.
+
 **A plane's tag triggers the release workflow**, which publishes **that plane's artifacts
 only** (that is the point of the split: a tag re-ships what changed in it, not every artifact at
 a shared root version):

@@ -311,7 +311,9 @@ jobs:
 
   # Update JBang catalog automatically or manually
   update-jbang-catalog:
-    needs: prepare
+    # publish-maven must be listed: needs.<job>.result is empty for a job not in needs,
+    # and the tag-push condition below was then never true
+    needs: [prepare, publish-maven]
     # Run after publish-maven on tag trigger, or independently on manual trigger
     if: |
       always() && !cancelled() &&
@@ -504,7 +506,8 @@ jobs:
         uses: softprops/action-gh-release@v1
         with:
           tag_name: ${{ needs.prepare.outputs.version_tag }}
-          name: Release ${{ needs.prepare.outputs.version }}
+          # The tag names the plane: three planes at 0.30.0 are three releases
+          name: Release ${{ needs.prepare.outputs.version_tag }}
           body_path: /tmp/release-notes.md
           # No asset attachment: the publishing channel is Maven Central and the
           # jars live there; this checkout builds nothing, so there is nothing to
