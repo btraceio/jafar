@@ -677,7 +677,7 @@ a:hover{color:var(--color-bg)}
 <div style="position:sticky;top:0;z-index:40;background:color-mix(in srgb,var(--color-text) 88%,transparent);backdrop-filter:blur(8px)">
   <nav class="nav" style="padding:12px max(clamp(20px,5vw,72px), calc((100% - 1240px) / 2 + clamp(20px,5vw,72px)));gap:24px;border-bottom:2px solid var(--color-neutral-800)">
     <a href="#top" class="nav-brand" style="font-family:'Oxanium',var(--font-heading);font-weight:700;text-transform:uppercase;font-size:18px;letter-spacing:.02em;color:var(--color-bg);display:flex;align-items:center;gap:10px;margin-right:0">
-      <img src="assets/img/btrace-icon-small.svg" alt="" width="28" height="28" style="display:block;outline:1px solid var(--color-neutral-700)">JAFAR<span style="font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:600;color:var(--color-accent-400);border:1px solid var(--color-accent);padding:2px 6px">v0.29.0</span>
+      <img src="assets/img/btrace-icon-small.svg" alt="" width="28" height="28" style="display:block;outline:1px solid var(--color-neutral-700)">JAFAR<span style="font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:600;color:var(--color-accent-400);border:1px solid var(--color-accent);padding:2px 6px">v0.30.0</span>
     </a>
     <div style="display:flex;gap:22px;overflow-x:auto;margin-right:auto;scrollbar-width:none;padding:4px 0;font-family:'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.06em">
       <sc-for list="{{ nav }}" as="n" hint-placeholder-count="6"><a href="{{ n.href }}" aria-current="{{ n.cur }}" style="white-space:nowrap;font-size:12px;color:{{ n.color }}">{{ n.label }}</a></sc-for>
@@ -938,8 +938,8 @@ const MCP = {
 };
 const INST = {
   jbang: { label: 'JBang', p: '$ ', lines: ['jbang app install jafar-shell@btraceio', 'jafar-shell recording.jfr'] },
-  gradle: { label: 'Gradle', p: '', lines: ["implementation 'io.btrace:jafar-parser:0.29.0'"] },
-  maven: { label: 'Maven', p: '', lines: ['<dependency>', '  <groupId>io.btrace</groupId>', '  <artifactId>jafar-parser</artifactId>', '  <version>0.29.0</version>', '</dependency>'] },
+  gradle: { label: 'Gradle', p: '', lines: ["implementation 'io.btrace:jafar-parser:0.30.0'"] },
+  maven: { label: 'Maven', p: '', lines: ['<dependency>', '  <groupId>io.btrace</groupId>', '  <artifactId>jafar-parser</artifactId>', '  <version>0.30.0</version>', '</dependency>'] },
   go: { label: 'Go', p: '$ ', lines: ['go get github.com/btraceio/jafar/go-parser'] }
 };
 const DOCS = [
