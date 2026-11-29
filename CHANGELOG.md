@@ -205,6 +205,14 @@ attribute names each embedded module and version.
   io.btrace module and version the build embedded
 
 ### Fixed
+- **A heap dump read on one thread and closed on another stayed mapped (#227, #272).** `HeapDump`
+  kept each thread's view of the mapped file in a `ThreadLocal` that `close()` cleared only for
+  the closing thread, so the file stayed mapped (and on Windows locked) until those threads
+  exited. `close()` now releases every thread's view
+- **pprof profiles that are not gzipped (#128).** `open` accepted only gzip-compressed profiles;
+  an uncompressed one (the same protobuf, as producers other than Go write it) is now read too.
+  Compression is detected from the first bytes; an uncompressed file still needs a pprof
+  extension (`.pb`, `.pprof`), since a one-byte protobuf tag is too weak to claim a file alone
 - **`tail` with its filter in quotes found no event type.** `tail "events/test.Busy | count()"`,
   as the docs write it, kept the quotes in the path and failed. One surrounding pair of `"` or
   `'` is now removed.
@@ -900,6 +908,27 @@ The core plane: `jafar-parser` (`parser-core`, `parser-codegen`), `jafar-tools` 
   is skipped explicitly where a listener asks for that
 
 ### Fixed
+- **Generated untyped deserializers returned timestamps and durations as raw ticks (#148).**
+  Fields annotated `@Timestamp(TICKS)` or `@Timespan(TICKS)`, scalars and arrays, in events and
+  in nested values, came back as ticks from the generated untyped path
+  (`EventStreamGenerated`), while the generic reader returns epoch nanoseconds and nanosecond
+  durations. On `jfr-shell-tck`'s `tck-test.jfr` all 78 event types decoded differently through
+  the two paths. The generated path now converts as the generic one does; unannotated fields
+  generate the same code as before
+- **A closed recording could stay mapped (#227, #272, #316).** Two causes in the parser:
+  - Resolving a constant-pool value after its chunk was closed cached a slice of the file in the
+    resolving thread's `ThreadLocal`, which kept the file mapped (on Windows, locked) until that
+    thread exited. `RecordingStream.close()` now empties every thread's cache, and a closed
+    stream no longer caches.
+  - `StreamingChunkParser.close()` shut its pool down without waiting: after a failed parse it
+    could return while another chunk's task still ran on the file. `close()` now waits up to 5 s
+    in all for the pool's threads to end, then interrupts what still runs and logs each thread
+    still alive. An interrupted `close()` stops waiting and keeps the interrupt; a `close()` from
+    one of the parser's own threads does not wait. The threads are named
+    `jafar-chunk-parser-<n>`, numbered across parsers.
+
+  The JDK unmaps a buffer only when it is collected, so the file is released at the next garbage
+  collection after close
 - **Docs: `jafar-processor` must be built from the parser's own version.** The README paired the
   0.29.0 parser with a processor built from `main`, whose generated factories do not compile
   against 0.29.0; it now builds the processor at the release tag, or publishes the parser from
@@ -1112,6 +1141,13 @@ HdumpPath, pprof and OTLP query changes under v0.30.0 apply to `jfr_query`, `hdu
   reviewed diff
 
 ### Changed
+- **`jfr_compare` calls a frame a regression only when its move is significant (#128).** A
+  frame's change in share counts only when both recordings have at least 30 samples, the frame has
+  at least 5 in one of them, and a two-proportion z score reaches 3; any other move has
+  `direction: "inconclusive"`. Each frame row carries `significant`, and significant rows sort
+  first. The result adds `sufficientSamples` and `minSamplesPerRecording`, and a recording below
+  30 samples gives an `insufficient-samples` finding saying the comparison neither shows a
+  regression nor rules one out
 - **`jfr_compare` and `jfr-shell compare` report dotted class names** - a frame's `method` was the
   class name as the recording stores it, `java/lang/String.indexOf`; it is now
   `java.lang.String.indexOf`, so it matches the same frame read from a pprof profile. Native frames
