@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `JFRSHELL_JMX_PASSWORD`, else a console prompt (not in the TUI). An agent with TLS works
   with the `javax.net.ssl.trustStore` properties; a registry over TLS is not supported. A lost
   connection ends the tail with `error: connection to <host:port> lost` instead of waiting
-  forever (a `RemoteRecordingStream` whose target died never ends, and an RMI call to a host that
+  forever, and a one-shot `tail --jmx` then exits 1 (a `RemoteRecordingStream` whose target died never ends, and an RMI call to a host that
   stopped answering blocks for minutes): the shell pings the target every 2 seconds and gives up
   after 10; a connect gives up after 30. The `jlinkDist` runtime now includes `jdk.jfr`, which
   local live streaming already needed, and the JMX modules. See

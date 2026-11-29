@@ -664,7 +664,8 @@ jfr-shell tail --jmx db-host:9091 "events/test.Busy | count()" --every 10s   # o
 - **A lost connection** ends the tail: within a few seconds when the target exits or its agent
   goes away (`tail finished (error: connection to <host:port> lost)`), and after about 12 seconds
   when the host stops answering (`... lost: no answer within 10s`; the shell checks every 2
-  seconds and waits 10). A one-shot tail then exits 0, as when a local target exits.
+  seconds and waits 10). A one-shot tail then exits 1, after the final result; a local target
+  exiting ends a tail with 0.
 - `info` shows `jmx: <host:port>` and the target's PID, as its runtime MXBean reports it.
   `--repository` does not apply to `--jmx`.
 
