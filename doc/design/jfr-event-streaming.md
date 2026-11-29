@@ -5,8 +5,10 @@ after adversarial review round 1 (docs/scratch/design-review-round1.md — all b
 and major findings resolved; resolutions marked [R#]).
 Scope confirmed with the issue reporter: Phase 1 only; Phases 2 (live aggregation)
 and 3 (remote JMX + MCP) are recorded as follow-up issues, not built here.
-Since built: Phase 2 (#185, see "Phase 2: live aggregation"), and remote JMX attach from Phase 3
-(#186: `connect --jmx` / `tail --jmx`, [Remote JVMs over JMX](../cli/Usage.md#remote-jvms-over-jmx)).
+Since built: Phase 2 (#185, see "Phase 2: live aggregation"), and Phase 3 (#186): remote JMX
+attach (`connect --jmx` / `tail --jmx`, [Remote JVMs over JMX](../cli/Usage.md#remote-jvms-over-jmx))
+and the MCP pull tools (`jfr_stream_open` / `jfr_stream_next` / `jfr_stream_close`,
+[Live streams](../mcp/Tutorial.md#live-streams-jfr_stream_open-jfr_stream_next-jfr_stream_close)).
 
 ## Problem
 

@@ -71,41 +71,11 @@ public final class TailRunner {
   /** The longest {@code --every}. */
   static final Duration MAX_EVERY = Duration.ofHours(24);
 
-  /**
-   * Share of the maximum heap above which an aggregating tail stops taking events in: the kept
-   * events are fully decoded, tens of KB each with a stack trace, so {@code --max-rows} alone can
-   * allow more than the heap holds.
-   */
-  static final double HEAP_LIMIT = 0.8;
-
-  /** Whether the heap is nearly full; replaceable for tests. */
-  static java.util.function.BooleanSupplier heapNearlyFull = TailRunner::heapNearlyFull;
+  /** Whether the heap is nearly full ({@link LiveQuery#heapNearlyFull}); replaceable for tests. */
+  static java.util.function.BooleanSupplier heapNearlyFull = LiveQuery::heapNearlyFull;
 
   /** How many events an aggregating tail takes in between heap checks; replaceable for tests. */
   static int heapCheckEvery = 64;
-
-  private static long lastHeapGc;
-
-  /**
-   * Whether more than {@link #HEAP_LIMIT} of the maximum heap is live. Used memory counts garbage
-   * not yet collected, so it can be over the limit with half the heap live: only then is a
-   * collection asked for (at most every two seconds; a no-op under {@code -XX:+DisableExplicitGC},
-   * and the check is then over used memory), and the heap measured again.
-   */
-  private static boolean heapNearlyFull() {
-    Runtime rt = Runtime.getRuntime();
-    double limit = HEAP_LIMIT * rt.maxMemory();
-    if (rt.totalMemory() - rt.freeMemory() <= limit) {
-      return false;
-    }
-    long now = System.currentTimeMillis();
-    if (now - lastHeapGc < 2_000) {
-      return false; // measured after a collection moments ago: check again later
-    }
-    lastHeapGc = now;
-    System.gc();
-    return rt.totalMemory() - rt.freeMemory() > limit;
-  }
 
   private TailRunner() {}
 
@@ -116,18 +86,7 @@ public final class TailRunner {
    * IllegalArgumentException} with the canonical message, before any event is read (#185).
    */
   public static io.jafar.shell.jfrpath.JfrPath.Query parseFilter(String expr) {
-    io.jafar.shell.jfrpath.JfrPath.Query filter;
-    try {
-      filter = io.jafar.shell.jfrpath.JfrPathParser.parse(expr);
-    } catch (RuntimeException e) {
-      throw new IllegalArgumentException("invalid tail filter: " + e.getMessage(), e);
-    }
-    if (filter.root != io.jafar.shell.jfrpath.JfrPath.Root.EVENTS) {
-      throw new IllegalArgumentException(
-          "tail filters must use the events root (e.g. 'events/jdk.ExecutionSample')");
-    }
-    io.jafar.shell.jfrpath.JfrPathEvaluator.requireLiveOps(filter);
-    return filter;
+    return LiveQuery.parseFilter(expr);
   }
 
   /**
@@ -160,9 +119,7 @@ public final class TailRunner {
 
   /** Whether {@code filter} aggregates: it has an operator that needs rows, not one event. */
   public static boolean aggregates(io.jafar.shell.jfrpath.JfrPath.Query filter) {
-    return filter != null
-        && filter.pipeline != null
-        && JfrPathEvaluator.firstRowSetOp(filter.pipeline) < filter.pipeline.size();
+    return LiveQuery.aggregates(filter);
   }
 
   /** Shared tail-format validator: {@code table}/{@code json} only, canonical lowercase message. */
@@ -241,19 +198,8 @@ public final class TailRunner {
       Duration every,
       long maxRows,
       Sink sink) {
-    JfrPathEvaluator evaluator = new JfrPathEvaluator();
-    List<io.jafar.shell.jfrpath.JfrPath.PipelineOp> perEvent =
-        filter == null || filter.pipeline == null ? List.of() : filter.pipeline;
-    List<io.jafar.shell.jfrpath.JfrPath.PipelineOp> overRows = List.of();
-    if (aggregates(filter)) {
-      int split = JfrPathEvaluator.firstRowSetOp(filter.pipeline);
-      perEvent = filter.pipeline.subList(0, split);
-      overRows = filter.pipeline.subList(split, filter.pipeline.size());
-    }
-    boolean aggregating = !overRows.isEmpty();
-    List<Map<String, Object>> rows = new ArrayList<>();
-    long emitted = 0;
-    long filtered = 0;
+    LiveQuery query = new LiveQuery(filter);
+    boolean aggregating = query.aggregating();
     long lastStatus = System.currentTimeMillis();
     long lastPrint = lastStatus;
     long printedAt = 0; // events taken in when the result was last printed
@@ -267,18 +213,17 @@ public final class TailRunner {
           reason = "interrupted";
           break;
         }
-        if (aggregating && emitted > printedAt) {
+        if (aggregating && query.taken() > printedAt) {
           long now = System.currentTimeMillis();
           if (now - lastPrint >= every.toMillis()) {
-            String failed =
-                printAggregate(evaluator, emitted, rows, overRows, format, false, session, sink);
+            String failed = printAggregate(query, format, false, session, sink);
             if (failed != null) {
               reason = failed;
               aggregationFailed = true;
               break;
             }
             lastPrint = now;
-            printedAt = emitted;
+            printedAt = query.taken();
           }
         }
         jdk.jfr.consumer.RecordedEvent raw = session.pollEvent(POLL_TIMEOUT_MS);
@@ -292,9 +237,9 @@ public final class TailRunner {
           if (now - lastStatus >= STATUS_CADENCE_MS) {
             sink.status(
                 (aggregating
-                        ? "aggregating: " + emitted + " events, "
-                        : "listening: " + emitted + " shown, ")
-                    + filtered
+                        ? "aggregating: " + query.taken() + " events, "
+                        : "listening: " + query.taken() + " shown, ")
+                    + query.filtered()
                     + " filtered, "
                     + session.getDroppedCount()
                     + " dropped"
@@ -305,41 +250,21 @@ public final class TailRunner {
           }
           continue;
         }
-        String typeName = raw.getEventType().getName();
-        // Pre-decode type membership: events whose type can never match are filtered without
-        // paying for the full recursive decode.
-        if (filter != null && !JfrPathEvaluator.matchesType(filter, typeName)) {
-          filtered++;
+        LiveQuery.Taken event;
+        try {
+          event = query.offer(raw);
+        } catch (io.jafar.shell.jfrpath.UnsupportedPipelineOperationException e) {
+          // Unreachable through run(): the per-event part ends at the first row-set operator.
+          // Kept so that an operator wrongly marked per-event ends the tail, not the loop thread
+          sink.status("error: " + e.getMessage());
+          reason = "unsupported pipeline operator";
+          break;
+        }
+        if (event == null) {
           continue;
         }
-        Map<String, Object> map = LiveEventDecoder.decode(raw);
-        // The decorated start time is captured BEFORE the pipeline runs: a transform may drop
-        // or rewrite the startTime key, but the table timestamp must stay the event's own.
-        long startNanos =
-            map.get(LiveEventDecoder.START_TIME_KEY) instanceof Long l
-                ? l
-                : raw.getStartTime().getEpochSecond() * 1_000_000_000L
-                    + raw.getStartTime().getNano();
-        if (filter != null && !evaluator.matchesEvent(filter, typeName, map)) {
-          filtered++;
-          continue;
-        }
+        long emitted = query.taken();
         if (aggregating) {
-          // A projection (events/T/field) makes rows of the values, as a file query does; the
-          // per-event operators then run on each row
-          int kept = 0;
-          for (Map<String, Object> row : JfrPathEvaluator.projectEvent(filter, map)) {
-            Map<String, Object> transformed = evaluator.applyEventOps(perEvent, row);
-            if (transformed != null) {
-              rows.add(transformed);
-              kept++;
-            }
-          }
-          if (kept == 0) {
-            filtered++;
-            continue;
-          }
-          emitted++;
           if (emitted == 1) {
             // The interval runs from the first event taken in, so the first result is not one
             // over the few events that arrived just before it
@@ -349,37 +274,20 @@ public final class TailRunner {
             reason = "limit reached";
             break;
           }
-          if (maxRows > 0 && rows.size() >= maxRows) {
-            reason = "row cap reached: " + rows.size() + " rows kept (--max-rows)";
+          if (maxRows > 0 && query.rowCount() >= maxRows) {
+            reason = "row cap reached: " + query.rowCount() + " rows kept (--max-rows)";
             break;
           }
           if (emitted % heapCheckEvery == 0 && heapNearlyFull.getAsBoolean()) {
             reason =
                 "heap nearly full: "
-                    + rows.size()
+                    + query.rowCount()
                     + " rows kept; aggregate select(...)ed fields, or narrow the filter";
             break;
           }
           continue;
         }
-        if (filter != null) {
-          try {
-            Map<String, Object> transformed = evaluator.applyEventOps(perEvent, map);
-            if (transformed == null) {
-              filtered++;
-              continue;
-            }
-            map = transformed;
-          } catch (io.jafar.shell.jfrpath.UnsupportedPipelineOperationException e) {
-            // Unreachable through run(): the per-event part ends at the first row-set operator.
-            // Kept so that an operator wrongly marked per-event ends the tail, not the loop thread
-            sink.status("error: " + e.getMessage());
-            reason = "unsupported pipeline operator";
-            break;
-          }
-        }
-        emitted++;
-        sink.event(format(typeName, startNanos, map, format));
+        sink.event(format(event.typeName(), event.startNanos(), event.row(), format));
         if (limit > 0 && emitted >= limit) {
           reason = "limit reached";
           break;
@@ -393,8 +301,7 @@ public final class TailRunner {
     }
     if (aggregating && !aggregationFailed) {
       // The last result, whatever ended the tail: over every event taken in
-      String failed =
-          printAggregate(evaluator, emitted, rows, overRows, format, true, session, sink);
+      String failed = printAggregate(query, format, true, session, sink);
       if (failed != null) {
         reason = failed;
       }
@@ -403,9 +310,9 @@ public final class TailRunner {
         "tail finished ("
             + reason
             + "): "
-            + emitted
+            + query.taken()
             + (aggregating ? " events aggregated, " : " events shown, ")
-            + filtered
+            + query.filtered()
             + " filtered, "
             + session.getDroppedCount()
             + " dropped by the live session";
@@ -421,17 +328,11 @@ public final class TailRunner {
    * @return null, or the tail's end reason when the operators failed on these rows
    */
   private static String printAggregate(
-      JfrPathEvaluator evaluator,
-      long events,
-      List<Map<String, Object>> rows,
-      List<io.jafar.shell.jfrpath.JfrPath.PipelineOp> overRows,
-      Format format,
-      boolean last,
-      LiveStreamView session,
-      Sink sink) {
+      LiveQuery query, Format format, boolean last, LiveStreamView session, Sink sink) {
+    long events = query.taken();
     List<Map<String, Object>> result;
     try {
-      result = evaluator.applyToRows(rows, overRows);
+      result = query.aggregate();
     } catch (RuntimeException e) {
       sink.status("error: " + e.getMessage());
       return "aggregation failed: " + e.getMessage();
@@ -442,7 +343,7 @@ public final class TailRunner {
       StringBuilder sb = new StringBuilder(256);
       sb.append("{\"type\":\"aggregate\",\"final\":").append(last);
       sb.append(",\"events\":").append(events);
-      sb.append(",\"rows\":").append(rows.size());
+      sb.append(",\"rows\":").append(query.rowCount());
       sb.append(",\"dropped\":").append(dropped);
       sb.append(",\"result\":");
       JsonText.appendCompact(sb, result);

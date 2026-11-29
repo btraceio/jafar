@@ -490,6 +490,16 @@ public final class JfrHelpProvider {
         ### jfr_query
         General-purpose JfrPath queries for anything not covered by specialized tools.
         Use jfr_help(topic="pipeline") and jfr_help(topic="filters") for query syntax.
+
+        ## A Running JVM (no recording file)
+
+        ### jfr_stream_open / jfr_stream_next / jfr_stream_close
+        Live events of a running JVM: by pid on the server's machine (it needs
+        -XX:StartFlightRecording=disk=true), or over JMX (jmx: host:port). The filter is a
+        JfrPath events/... expression with per-event operators; a row-set operator (count(),
+        groupBy(...), top(...), stats(...)) makes the stream aggregate everything since the open.
+        Call jfr_stream_next repeatedly: events are buffered between calls (newest 1024 kept).
+        Close the stream when done.
         """;
   }
 }

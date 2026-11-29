@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **MCP tools for live streams: `jfr_stream_open`, `jfr_stream_next`, `jfr_stream_close` (#186)**
+  jfr-mcp reads a running JVM's events, by `pid` on the server's machine or over `jmx`
+  (`host:port`), with jfr-shell's `tail` filters. MCP has no push for tool results, so the client
+  pulls: `jfr_stream_next` returns the events since the last call (up to `maxEvents`, waiting up
+  to `waitMs`), or the aggregate over every matching event so far, with the drop count and
+  whether the stream ended. A stream belongs to the client that opened it; at most 8 are open.
+  The live-streaming classes (discovery, the live session, JMX attach) moved from jfr-shell to
+  shell-core, and `tail` and the tools share one engine, `LiveQuery`. See
+  [Live streams](doc/mcp/Tutorial.md#live-streams-jfr_stream_open-jfr_stream_next-jfr_stream_close).
 - **Live streaming from a remote JVM over JMX (#186)** - `connect --jmx <host:port> [--user
   NAME] [--alias NAME]` and the one-shot `jfr-shell tail --jmx <host:port> [--user NAME]
   [filter]` stream a JVM's events through its JMX agent (`jdk.management.jfr.RemoteRecordingStream`),

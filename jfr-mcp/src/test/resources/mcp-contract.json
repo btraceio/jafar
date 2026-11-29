@@ -383,6 +383,76 @@
       }
     }
   }, {
+    "name" : "jfr_stream_close",
+    "description" : "Closes a live stream opened by jfr_stream_open and detaches from the target. Returns the final counts and, for an aggregating filter, the final aggregate.",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "streamId" : {
+          "type" : "integer",
+          "description" : "The streamId jfr_stream_open returned"
+        },
+        "limit" : {
+          "type" : "integer",
+          "description" : "An aggregating stream: at most this many rows of the final result (default 100)"
+        }
+      },
+      "required" : [ "streamId" ]
+    }
+  }, {
+    "name" : "jfr_stream_next",
+    "description" : "Reads a live stream opened by jfr_stream_open: the events that arrived since the last call (up to maxEvents, waiting up to waitMs for the first), or, for an aggregating filter, the aggregate over every matching event so far. Reports dropped events and whether the stream ended (target exited or connection lost).",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "streamId" : {
+          "type" : "integer",
+          "description" : "The streamId jfr_stream_open returned"
+        },
+        "maxEvents" : {
+          "type" : "integer",
+          "description" : "At most this many events (default 100, at most 1000); not used by an aggregating stream"
+        },
+        "waitMs" : {
+          "type" : "integer",
+          "description" : "How long to wait, in ms (default 1000, at most 30000). A per-event stream returns once it has events and nothing more is queued, or maxEvents, or after waitMs; an aggregating stream takes in events for this long (0: what is queued)"
+        },
+        "limit" : {
+          "type" : "integer",
+          "description" : "An aggregating stream: at most this many result rows (default 100)"
+        }
+      },
+      "required" : [ "streamId" ]
+    }
+  }, {
+    "name" : "jfr_stream_open",
+    "description" : "Opens a live stream of a RUNNING JVM's JFR events: by pid on this machine, or over JMX (jmx: host:port). Returns a streamId; read with jfr_stream_next, end with jfr_stream_close. Events are buffered between reads (newest 1024 kept), not pushed. For a .jfr file use jfr_open.",
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "pid" : {
+          "type" : "integer",
+          "description" : "PID of a JVM on the server's machine; it needs a disk-backed recording (-XX:StartFlightRecording=disk=true)"
+        },
+        "repository" : {
+          "type" : "string",
+          "description" : "With pid: the target's JFR repository directory, when discovery cannot find it"
+        },
+        "jmx" : {
+          "type" : "string",
+          "description" : "host:port of a JVM's JMX agent (its -Dcom.sun.management.jmxremote.port), instead of pid"
+        },
+        "user" : {
+          "type" : "string",
+          "description" : "With jmx: the JMX user; the password is read from the server's JFRSHELL_JMX_PASSWORD"
+        },
+        "filter" : {
+          "type" : "string",
+          "description" : "Tail filter, e.g. 'events/jdk.ExecutionSample' or 'events/jdk.FileRead | filter(bytesRead > 0)'. With a row-set operator (count(), groupBy(...), top(...), stats(...)) the stream aggregates every matching event instead. Omit for every event."
+        }
+      }
+    }
+  }, {
     "name" : "jfr_summary",
     "description" : "Provides a quick overview of a JFR recording including duration, event counts, and key highlights like GC statistics, exception rates, and top CPU consumers. Useful for getting oriented with a new recording before deeper analysis.",
     "inputSchema" : {
@@ -858,7 +928,7 @@
     "name" : "Choosing the right tool",
     "description" : "Which analysis tool answers which question, and when to prefer one over another.",
     "mimeType" : "text/markdown",
-    "renderedText" : "# Choosing the Right jfr_* Tool\n\nStart every JFR workflow with `jfr_open`: give it the recording path (and, when useful, an\nalias), then pass the returned session id or alias to the tools below. Use `jfr_close` when\nthe investigation is finished.\n\n## CPU Profiling Tools\n\n### jfr_hotmethods\nBest for: Quick identification of which methods consume the most CPU.\nReturns: Flat ranked list of leaf methods with sample counts and percentages.\nUse when: You need a fast answer to \"where is CPU time going?\" without call-path context.\n\n### jfr_flamegraph\nBest for: Understanding call paths and how code reaches hot methods.\nReturns: Aggregated stack traces in folded (semicolon-separated) or tree (JSON) format.\nUse when: You need to see the full call hierarchy — which callers lead to a hotspot,\nor which entry points fan out into expensive subtrees. Output is designed for\nvisualization tools or structural call-path reasoning.\n\n### jfr_stackprofile\nBest for: Detecting temporal patterns and thread affinity in CPU hotspots.\nReturns: Structured JSON with per-frame time-bucket arrays, per-thread sample counts,\nnumeric percentages, and a derived category (normal / hotspot / steady-hotspot).\nUse when: You need to programmatically analyze how a method's CPU usage changes over\nthe recording duration (bursty vs steady), identify N+1 query patterns (steady hotspots),\nor determine which threads are contributing to a hotspot. The time-bucket arrays let you\ndetect intermittent load spikes that would be invisible in aggregated flamegraph data.\n\n### Decision Guide\n```\nNeed a quick \"top CPU consumers\" list?          → jfr_hotmethods\nNeed to understand call paths / callers?        → jfr_flamegraph\nNeed temporal patterns or thread breakdown?     → jfr_stackprofile\nNeed all of the above for deep investigation?   → Start with jfr_stackprofile,\n                                                  then jfr_flamegraph for call paths\n```\n\n## Other Specialized Tools\n\n### jfr_summary\nRecording overview: duration, event counts, JVM info. Start here for orientation.\n\n### jfr_diagnose\nAutomated performance triage. Runs multiple checks and returns findings + recommendations.\n\n### jfr_use\nUSE Method analysis (Utilization, Saturation, Errors) for CPU, memory, threads, and I/O.\n\n### jfr_tsa\nThread State Analysis. Breaks down what threads are doing: running, blocked, waiting, I/O.\n\n### jfr_exceptions\nException pattern analysis: types, frequencies, and common throw sites.\n\n### jfr_callgraph\nCall graph between methods. Shows caller→callee relationships with sample weights.\n\n### jfr_query\nGeneral-purpose JfrPath queries for anything not covered by specialized tools.\nUse jfr_help(topic=\"pipeline\") and jfr_help(topic=\"filters\") for query syntax.\n\n"
+    "renderedText" : "# Choosing the Right jfr_* Tool\n\nStart every JFR workflow with `jfr_open`: give it the recording path (and, when useful, an\nalias), then pass the returned session id or alias to the tools below. Use `jfr_close` when\nthe investigation is finished.\n\n## CPU Profiling Tools\n\n### jfr_hotmethods\nBest for: Quick identification of which methods consume the most CPU.\nReturns: Flat ranked list of leaf methods with sample counts and percentages.\nUse when: You need a fast answer to \"where is CPU time going?\" without call-path context.\n\n### jfr_flamegraph\nBest for: Understanding call paths and how code reaches hot methods.\nReturns: Aggregated stack traces in folded (semicolon-separated) or tree (JSON) format.\nUse when: You need to see the full call hierarchy — which callers lead to a hotspot,\nor which entry points fan out into expensive subtrees. Output is designed for\nvisualization tools or structural call-path reasoning.\n\n### jfr_stackprofile\nBest for: Detecting temporal patterns and thread affinity in CPU hotspots.\nReturns: Structured JSON with per-frame time-bucket arrays, per-thread sample counts,\nnumeric percentages, and a derived category (normal / hotspot / steady-hotspot).\nUse when: You need to programmatically analyze how a method's CPU usage changes over\nthe recording duration (bursty vs steady), identify N+1 query patterns (steady hotspots),\nor determine which threads are contributing to a hotspot. The time-bucket arrays let you\ndetect intermittent load spikes that would be invisible in aggregated flamegraph data.\n\n### Decision Guide\n```\nNeed a quick \"top CPU consumers\" list?          → jfr_hotmethods\nNeed to understand call paths / callers?        → jfr_flamegraph\nNeed temporal patterns or thread breakdown?     → jfr_stackprofile\nNeed all of the above for deep investigation?   → Start with jfr_stackprofile,\n                                                  then jfr_flamegraph for call paths\n```\n\n## Other Specialized Tools\n\n### jfr_summary\nRecording overview: duration, event counts, JVM info. Start here for orientation.\n\n### jfr_diagnose\nAutomated performance triage. Runs multiple checks and returns findings + recommendations.\n\n### jfr_use\nUSE Method analysis (Utilization, Saturation, Errors) for CPU, memory, threads, and I/O.\n\n### jfr_tsa\nThread State Analysis. Breaks down what threads are doing: running, blocked, waiting, I/O.\n\n### jfr_exceptions\nException pattern analysis: types, frequencies, and common throw sites.\n\n### jfr_callgraph\nCall graph between methods. Shows caller→callee relationships with sample weights.\n\n### jfr_query\nGeneral-purpose JfrPath queries for anything not covered by specialized tools.\nUse jfr_help(topic=\"pipeline\") and jfr_help(topic=\"filters\") for query syntax.\n\n## A Running JVM (no recording file)\n\n### jfr_stream_open / jfr_stream_next / jfr_stream_close\nLive events of a running JVM: by pid on the server's machine (it needs\n-XX:StartFlightRecording=disk=true), or over JMX (jmx: host:port). The filter is a\nJfrPath events/... expression with per-event operators; a row-set operator (count(),\ngroupBy(...), top(...), stats(...)) makes the stream aggregate everything since the open.\nCall jfr_stream_next repeatedly: events are buffered between calls (newest 1024 kept).\nClose the stream when done.\n\n"
   }, {
     "uri" : "jafar://sessions",
     "name" : "Open sessions",

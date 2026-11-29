@@ -35,6 +35,11 @@ The Model Context Protocol (MCP) is a standard protocol for AI agents to interac
 - **jfr_use** - USE Method analysis (Utilization, Saturation, Errors) for resource bottlenecks
 - **jfr_tsa** - Thread State Analysis showing time distribution across thread states
 
+**Live stream tools (a running JVM):**
+- **jfr_stream_open** / **jfr_stream_next** / **jfr_stream_close** - Read a running JVM's events
+  as they arrive, by PID or over JMX, with jfr-shell's `tail` filters; see
+  [Live streams](#live-streams-jfr_stream_open-jfr_stream_next-jfr_stream_close)
+
 **Heap dump tools:**
 - **hdump_open** / **hdump_close** - Session management for HPROF heap dumps
 - **hdump_query** - HdumpPath queries: retained sizes, dominators, GC root paths, leak detectors, clusters, collection waste, and cross-session joins
@@ -251,6 +256,88 @@ released by the next collection that happens on its own.
   "remainingSessions": 0
 }
 ```
+
+### Live streams (jfr_stream_open, jfr_stream_next, jfr_stream_close)
+
+Reads a **running** JVM's JFR events (#186), with the filters of jfr-shell's `tail`
+([Live Event Streaming](../cli/Usage.md#live-event-streaming)). MCP has no push for tool results,
+so the client pulls: each `jfr_stream_next` returns what arrived since the last one. Between calls
+the server keeps the newest 1024 events and counts older ones as `dropped`.
+
+**`jfr_stream_open` parameters:**
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `pid` | integer | one of `pid`, `jmx` | A JVM on the server's machine; it needs a disk-backed recording (`-XX:StartFlightRecording=disk=true`) |
+| `repository` | string | No | With `pid`: its JFR repository directory, when discovery does not find it |
+| `jmx` | string | one of `pid`, `jmx` | `host:port` of the JVM's JMX agent (see [Remote JVMs over JMX](../cli/Usage.md#remote-jvms-over-jmx)) |
+| `user` | string | No | With `jmx`: the JMX user; the password is the server's `JFRSHELL_JMX_PASSWORD` |
+| `filter` | string | No | A tail filter (`events/...`); a row-set operator (`count()`, `groupBy()`, ...) makes the stream aggregate |
+
+**`jfr_stream_next` parameters:** `streamId` (required); `maxEvents` (default 100, at most 1000);
+`waitMs` (default 1000, at most 30000); `limit` (default 100). A per-event stream returns once it
+has events and nothing more is queued, or with `maxEvents` events, and at the latest after
+`waitMs`. An aggregating stream takes in events for `waitMs` (with `0`, what is queued) and returns
+the aggregate over every event since the open, at most `limit` rows (`resultCount` is the whole
+result's size; `truncated` says it was cut). Both report `filtered`, `dropped`, and `ended` with an
+`endReason` once the target exits, the connection is lost, or an aggregating stream kept 100000
+rows or found the heap 80% full after a collection.
+
+**`jfr_stream_close` parameters:** `streamId`; `limit` for the final aggregate. A stream belongs
+to the client that opened it, and only that client can read or close it. A client may have 8
+streams open (an ended one counts until it is closed), and the server 32. The streams of a client
+that went away from a shared `--attach` server are closed when the next client connects, or when
+the server exits.
+
+**Example** (a target started with `java -XX:StartFlightRecording=disk=true Busy.java`, the
+program in [Live aggregation](../cli/Usage.md#live-aggregation)):
+
+```json
+// jfr_stream_open {"pid": 13870, "filter": "events/test.Busy | select(group, n)"}
+{
+  "streamId": 1,
+  "target": "pid 13870",
+  "pid": 13870,
+  "filter": "events/test.Busy | select(group, n)",
+  "aggregates": false,
+  "message": "Stream open; jfr_stream_next returns the events that arrived since the last call"
+}
+// jfr_stream_next {"streamId": 1, "maxEvents": 3}
+{
+  "streamId": 1,
+  "eventCount": 3,
+  "events": [
+    {"type": "test.Busy", "group": "g2", "n": 752},
+    {"type": "test.Busy", "group": "g0", "n": 753},
+    {"type": "test.Busy", "group": "g1", "n": 754}
+  ],
+  "eventsShown": 3,
+  "filtered": 0,
+  "dropped": 0,
+  "ended": false
+}
+// jfr_stream_open {"pid": 13870, "filter": "events/test.Busy | groupBy(group)"}, then
+// jfr_stream_next {"streamId": 2, "waitMs": 3000}
+{
+  "streamId": 2,
+  "resultCount": 3,
+  "result": [
+    {"key": "g1", "count": 66},
+    {"key": "g2", "count": 66},
+    {"key": "g0", "count": 66}
+  ],
+  "eventsAggregated": 198,
+  "rowsKept": 198,
+  "filtered": 23,
+  "dropped": 0,
+  "ended": false
+}
+// jfr_stream_close {"streamId": 2}: the same, with "closed": true, "ended": true,
+// "endReason": "closed"
+```
+
+(`filtered` counts the target's other events: `-XX:StartFlightRecording` records the JDK's too.)
+When the target exits, the next call reports `"ended": true` with `"endReason": "target stream
+closed"`, or, over JMX, `"error: connection to <host:port> lost"`.
 
 ### jfr_help
 
