@@ -214,7 +214,7 @@ Add the catalog explicitly for tab completion and shorter commands:
 
 ```bash
 # Add catalog
-jbang catalog add btraceio https://github.com/btraceio/jbang-catalog/blob/main/jbang-catalog.json
+jbang catalog add --name btraceio https://github.com/btraceio/jbang-catalog/blob/main/jbang-catalog.json
 
 # List catalogs
 jbang catalog list
@@ -309,7 +309,7 @@ jbang jfr-shell@btraceio recording.jfr
 **Solution**: Add the catalog explicitly:
 
 ```bash
-jbang catalog add btraceio \
+jbang catalog add --name btraceio \
   https://github.com/btraceio/jbang-catalog/blob/main/jbang-catalog.json
 
 # Verify

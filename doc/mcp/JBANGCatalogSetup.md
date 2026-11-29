@@ -8,7 +8,8 @@ catalog's own [README](https://github.com/btraceio/jbang-catalog#readme) is the 
 ## Layout
 
 `jbang-catalog.json` defines the aliases. An alias either names a Maven coordinate, which runs the
-jar's own `Main-Class`, or a launcher script in the repository, whose `//MAIN` names the class:
+jar's own `Main-Class`, or a launcher script in the repository, whose `//MAIN` names the class
+(BTrace's launchers have none):
 
 | Alias | `script-ref` | Runs |
 |---|---|---|

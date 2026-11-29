@@ -812,31 +812,33 @@ JAFAR now supports **heap dump (HPROF) analysis** using the same interactive she
 ### Quick Example
 
 ```bash
-# Open a heap dump
-jafar-shell dump.hprof
+# Open a heap dump (or install the command: jbang app install jafar-shell@btraceio)
+jbang jafar-shell@btraceio dump.hprof
 
 hdump> objects | count
-| count   |
-|---------|
-| 1923456 |
+count
+-----
+30104
 
-hdump> objects | groupBy(class, agg=count) | top(10, count)
-| class                      | count   |
-|---------------------------|---------|
-| java.util.HashMap$Node    | 249,734 |
-| java.lang.String          | 238,750 |
-| java.lang.Object[]        | 156,234 |
+hdump> objects | groupBy(class, agg=count) | top(3, count)
+class              | count
+-------------------+------
+byte[]             | 8942
+java.lang.String   | 8867
+java.lang.Object[] | 1779
 
 hdump> objects/byte[][shallow > 1KB] | stats(shallow)
-| count | sum       | min  | max    | avg    |
-|-------|-----------|------|--------|--------|
-| 1,234 | 2,456,789 | 1024 | 65,536 | 1,991  |
+count | shallow_sum | shallow_min | shallow_max | shallow_avg
+------+-------------+-------------+-------------+------------
+5     | 23905.0     | 1265.0      | 12148.0     | 4781.0
 
 hdump> gcroots | groupBy(type) | sortBy(count desc)
-| type         | count |
-|-------------|-------|
-| JAVA_FRAME  | 2,345 |
-| THREAD_OBJ  | 1,234 |
+type         | count
+-------------+------
+STICKY_CLASS | 782
+JNI_GLOBAL   | 47
+JAVA_FRAME   | 28
+THREAD_OBJ   | 6
 ```
 
 ### Key Features

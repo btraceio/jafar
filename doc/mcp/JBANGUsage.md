@@ -33,7 +33,7 @@ jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
 # Now use like a native command
 jfr-mcp                    # HTTP mode on port 3000
 jfr-mcp --stdio            # STDIO mode for Claude Desktop
-JAVA_TOOL_OPTIONS=-Dmcp.port=8080 jfr-mcp   # Custom port (a JVM property, not an argument)
+JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jfr-mcp   # Custom port (a JVM property, not an argument)
 
 # Uninstall
 jbang app uninstall jfr-mcp
@@ -126,20 +126,24 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 
 ### Port Detection
 
-The MCP server automatically detects if another instance is already running:
+The MCP server detects an instance that is already running:
 
 ```bash
 # First instance starts normally
 jbang jfr-mcp@btraceio
 # Server starts on port 3000
 
-# Second instance detects port in use and exits silently
+# Second instance finds the first, prints its URL and exits 0
 jbang jfr-mcp@btraceio
-# Exits immediately without error
 
-# Use a different port if needed
+# Another program holds port 3000: pick another port (a JVM property, before the alias)
 jbang -Dmcp.port=8080 jfr-mcp@btraceio
 ```
+
+If a Jafar SSE server is already running (it records its port in `~/.jafar/mcp-sse.port`), a new
+one prints that server's URL and exits, whatever `-Dmcp.port` says: use the running server, or stop
+it first. A different port helps only when another program holds port 3000; then the server exits
+with `Port 3000 is in use by another process` and you can pick another port.
 
 **Note:** Port detection only applies to HTTP mode. STDIO mode always starts a fresh instance.
 
@@ -218,7 +222,7 @@ Add the catalog explicitly for tab completion:
 
 ```bash
 # Add catalog
-jbang catalog add btraceio https://github.com/btraceio/jbang-catalog/blob/main/jbang-catalog.json
+jbang catalog add --name btraceio https://github.com/btraceio/jbang-catalog/blob/main/jbang-catalog.json
 
 # List available aliases
 jbang alias list btraceio
@@ -303,10 +307,10 @@ Use in CI/CD pipelines. The server also requires a bearer token on every request
 
 **Problem**: Want to start server but port 3000 is already in use.
 
-**Solution**: The server automatically detects running instances and exits silently. You can:
-- Use the existing instance on port 3000
-- Start on a different port: `jbang -Dmcp.port=8080 jfr-mcp@btraceio`
-- Stop the existing instance and restart
+**Solution**: If a Jafar SSE server is already running (it records its port in `~/.jafar/mcp-sse.port`), a new one prints that server's URL and exits, whatever `-Dmcp.port` says: use the running server, or stop it first. A different port helps only when another program holds port 3000; then the server exits with `Port 3000 is in use by another process` and you can pick another port.
+
+- Another program on 3000: `jbang -Dmcp.port=8080 jfr-mcp@btraceio`
+- Another Jafar server: use it, or stop it and start again
 
 **Manual check:**
 ```bash
@@ -345,7 +349,7 @@ jbang jfr-mcp@btraceio
 **Solution**: Add the catalog explicitly:
 
 ```bash
-jbang catalog add btraceio \
+jbang catalog add --name btraceio \
   https://github.com/btraceio/jbang-catalog/blob/main/jbang-catalog.json
 
 # Verify

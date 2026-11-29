@@ -21,7 +21,7 @@ curl -Ls https://raw.githubusercontent.com/btraceio/jafar/main/jfr-mcp/install.s
 ```bash
 jfr-mcp --stdio          # STDIO mode (Claude Desktop / Claude Code)
 jfr-mcp                  # HTTP  mode on port 3000
-JAVA_TOOL_OPTIONS=-Dmcp.port=8080 jfr-mcp  # Custom port (a JVM property, not an argument)
+JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jfr-mcp  # Custom port (a JVM property, not an argument)
 ```
 
 ## Integration

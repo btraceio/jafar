@@ -25,7 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the alias or command, where JBang passes them to the server as arguments it ignores (the server
   stayed on port 3000): they now go before the alias (`jbang -Dmcp.port=8080 jfr-mcp@btraceio`), or
   in `JAVA_TOOL_OPTIONS` for an installed command; the `MCP_PORT` variable the docs named was never
-  read. `doc/mcp/JBANGCatalogSetup.md` describes the catalog as it is
+  read. "Start on a different port" when a server is running is corrected: a running Jafar SSE
+  server is reused (the new one prints its URL and exits) whatever the port; another port helps only
+  when a different program holds it. `doc/mcp/JBANGCatalogSetup.md` describes the catalog as it is
 
 ## [v0.30.0] - 2026-11-29
 
