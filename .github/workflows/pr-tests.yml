@@ -39,13 +39,15 @@ jobs:
       - name: Documentation link check (R4)
         run: scripts/check-doc-links.sh
 
-      # Every <alias>@btraceio, catalog file link and -D placement users are told to run must
-      # work against the live btraceio/jbang-catalog (#353)
-      - name: JBang catalog references
-        run: scripts/check-jbang-refs.sh
-
       - name: Guardrail regression suite (R5 on the gates)
         run: scripts/tests/run_all.sh
+
+      # Every <alias>@btraceio, catalog file link and -D placement users are told to run must
+      # work against the live btraceio/jbang-catalog (#353). Last, and run even when a step
+      # above failed: it reads the network, and its result should not hide theirs, nor theirs it.
+      - name: JBang catalog references
+        if: ${{ !cancelled() }}
+        run: scripts/check-jbang-refs.sh
 
   parity:
     # The blocking Java/Go untyped-parser parity statement (see .agents/skills/pr-writing).
