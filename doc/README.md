@@ -97,7 +97,7 @@ Documentation for the Model Context Protocol server for AI-assisted JFR analysis
 |----------|-------------|
 | [Tutorial.md](mcp/Tutorial.md) | Complete MCP server setup and usage guide |
 | [JBANGUsage.md](mcp/JBANGUsage.md) | JBang distribution guide for MCP server |
-| [JBANGCatalogSetup.md](mcp/JBANGCatalogSetup.md) | Setting up external JBang catalog repository |
+| [JBANGCatalogSetup.md](mcp/JBANGCatalogSetup.md) | The external JBang catalog: its aliases, what the release automation moves, checks |
 | [WhenToUseWhich.md](mcp/WhenToUseWhich.md) | In-shell `ask` vs the MCP server vs the `jafar-perf` plugin |
 
 **Start here if you want to:**

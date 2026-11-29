@@ -23,6 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   too. It now installs `jfr-mcp-latest@btraceio` as the `jfr-mcp-dev` command (`jbang app install
   --name jfr-mcp-dev`), so the command, the `jafar-mcp-dev` daemon unit and the stable `jfr-mcp`
   are as before, and the hints name `jfr-mcp-latest@btraceio`
+- **Docs name the JBang aliases the catalog has (#349).** The MCP docs ran `jfr-mcp-dev@btraceio`,
+  an alias the catalog renamed to `jfr-mcp-latest`; the jfr-shell JBang guide pinned JitPack
+  coordinates (`io.github.btraceio:jfr-shell`), ran a `jfr-shell-latest` alias and linked a
+  `jfr-shell.java` that do not exist; the README opened a heap dump with `jfr-shell`, which reads
+  JFR only (now `jafar-shell`, at the `hdump>` prompt). `-Dmcp.port`/`-Dmcp.host` were written after
+  the alias or command, where JBang passes them to the server as arguments it ignores (the server
+  stayed on port 3000): they now go before the alias (`jbang -Dmcp.port=8080 jfr-mcp@btraceio`), or
+  in `JAVA_TOOL_OPTIONS` for an installed command; the `MCP_PORT` variable the docs named was never
+  read. "Start on a different port" when a server is running is corrected: a running Jafar SSE
+  server is reused (the new one prints its URL and exits) whatever the port; another port helps only
+  when a different program holds it. `doc/mcp/JBANGCatalogSetup.md` describes the catalog as it is
 
 ## [v0.30.0] - 2026-11-29
 

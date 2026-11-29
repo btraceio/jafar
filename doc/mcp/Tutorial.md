@@ -75,20 +75,20 @@ jbang app install jfr-mcp@btraceio
 # Use anywhere
 jfr-mcp                    # HTTP mode on port 3000
 jfr-mcp --stdio            # STDIO mode for Claude Desktop
-jfr-mcp -Dmcp.port=8080    # Custom port
+JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jfr-mcp   # Custom port (a JVM property, not an argument)
 ```
 
 **Development Snapshot (Latest Features):**
 ```bash
 # Install development version
-jbang app install jfr-mcp-dev@btraceio
+jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
 
 # Use
 jfr-mcp-dev                # HTTP mode with latest snapshot
 jfr-mcp-dev --stdio        # STDIO mode with latest snapshot
 
 # Force refresh to get absolute latest
-jbang --fresh jfr-mcp-dev@btraceio
+jbang --fresh jfr-mcp-latest@btraceio
 ```
 
 **Prerequisites:** JBang (installs automatically)
@@ -509,7 +509,7 @@ Edit `~/Library/Application Support/Claude/claude_desktop_config.json`:
   "mcpServers": {
     "jafar-dev": {
       "command": "jbang",
-      "args": ["jfr-mcp-dev@btraceio", "--stdio"],
+      "args": ["jfr-mcp-latest@btraceio", "--stdio"],
       "env": {}
     }
   }
@@ -701,10 +701,15 @@ Use flamegraph and callgraph tools for deep CPU and allocation analysis:
 ### Port Already in Use
 
 **Automatic Detection (v0.10.0+):**
-The server automatically detects if another instance is already running on the requested port and exits silently. You can:
-- Use the existing instance on port 3000
-- Start on a different port: `jfr-mcp -Dmcp.port=8080` or `jfr-mcp-dev -Dmcp.port=8080`
-- Stop the existing instance and restart
+If a Jafar SSE server is already running (it records its port in `~/.jafar/mcp-sse.port`), a new
+one prints that server's URL and exits, whatever `-Dmcp.port` says: use the running server, or stop
+it first. A different port helps only when another program holds port 3000; then the server exits
+with `Port 3000 is in use by another process` and you can pick another port.
+
+- Another program on 3000: `jbang -Dmcp.port=8080 jfr-mcp@btraceio`, or
+  `JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jfr-mcp` for the installed command
+  (`-Dmcp.port` after the alias or command reaches the server as an argument, which it ignores)
+- Another Jafar server: use it, or stop it and start again
 
 **Manual Check:**
 ```bash
@@ -712,7 +717,7 @@ The server automatically detects if another instance is already running on the r
 lsof -i :3000
 
 # Use a different port
-jfr-mcp -Dmcp.port=8080              # With JBang
+JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jfr-mcp   # Installed with JBang
 java -Dmcp.port=8080 -jar jfr-mcp-*-all.jar  # With JAR
 ```
 
@@ -724,7 +729,7 @@ java -Dmcp.port=8080 -jar jfr-mcp-*-all.jar  # With JAR
 ```bash
 # Install both versions
 jbang app install jfr-mcp@btraceio
-jbang app install jfr-mcp-dev@btraceio
+jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
 
 # Use stable
 jfr-mcp --stdio
@@ -737,7 +742,7 @@ jfr-mcp-dev --stdio
 ```bash
 # Switch to dev
 jbang app uninstall jfr-mcp
-jbang app install jfr-mcp-dev@btraceio
+jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
 
 # Switch back to stable
 jbang app uninstall jfr-mcp-dev
