@@ -128,6 +128,15 @@ final class FakeSseDaemon implements AutoCloseable {
     return shutdownCalls.get();
   }
 
+  /** Milliseconds to wait before announcing a session's endpoint, by session id. */
+  private final java.util.Map<String, Long> endpointDelays =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** Announces {@code sessionId}'s endpoint only after {@code millis}: a slow daemon or runner. */
+  void delayEndpoint(String sessionId, long millis) {
+    endpointDelays.put(sessionId, millis);
+  }
+
   /** When false, {@code initialize} requests are accepted but never answered. */
   void answerInitialize(boolean answer) {
     this.answerInitialize = answer;
@@ -211,6 +220,15 @@ final class FakeSseDaemon implements AutoCloseable {
       ctx.setTimeout(0);
       streams.put(sessionId, ctx);
       sessionsOpened.add(sessionId);
+      Long delay = endpointDelays.get(sessionId);
+      if (delay != null) {
+        resp.flushBuffer(); // the stream is open; only its endpoint event is late
+        try {
+          Thread.sleep(delay);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      }
       PrintWriter w = resp.getWriter();
       w.print("event: endpoint\ndata: /mcp/message?sessionId=" + sessionId + "\n\n");
       w.flush();
