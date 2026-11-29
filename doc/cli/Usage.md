@@ -652,8 +652,13 @@ jfr-shell tail --jmx db-host:9091 "events/test.Busy | count()" --every 10s   # o
   `JMX agent at <host:port> refused the credentials`.
 - **TLS.** An agent with `-Dcom.sun.management.jmxremote.ssl=true` works when this JVM trusts
   its certificate, with the usual `javax.net.ssl.trustStore` system properties (for example in
-  `JAVA_TOOL_OPTIONS`). An RMI registry over TLS (`jmxremote.registry.ssl=true`) is not
-  supported: the connect fails with `non-JRMP server at remote endpoint`.
+  `JAVA_TOOL_OPTIONS`). When its RMI registry uses TLS too (`jmxremote.registry.ssl=true`), the
+  shell finds that the registry does not answer as plain RMI and looks it up again over TLS
+  (#332), with the same trust store; an agent that asks for a client certificate
+  (`jmxremote.ssl.need.client.auth=true`) gets the one in `javax.net.ssl.keyStore`. A failed TLS
+  lookup reads `cannot reach a JMX agent at <host:port>: its RMI registry is not plain RMI, and
+  over TLS: <reason>`. The MCP server's `jfr_stream_open` does the same, with the MCP server's
+  JVM properties.
 - **Reaching the agent from another machine.** The agent listens on two ports: the registry
   (`jmxremote.port`, the one `--jmx` names) and the connector, which is random unless the target
   sets `-Dcom.sun.management.jmxremote.rmi.port` (set it to the same port to need one open
