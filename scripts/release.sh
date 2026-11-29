@@ -199,8 +199,10 @@ run git push --no-verify origin "$RELEASE_TAG"
 
 # ── 7. GitHub release ─────────────────────────────────────────────────────
 
-echo "--- Creating GitHub release ---"
-run gh release create "$RELEASE_TAG" --title "$RELEASE_TAG" --generate-notes
+# Not created here: the tag's release workflow creates it from the CHANGELOG
+# section the tag matches (release.yml, "Create GitHub Release"). Creating it
+# here first, with generated notes, raced that step for the release body.
+echo "--- GitHub release: created by the release workflow from CHANGELOG.md ---"
 
 # ── 8. Post-release ────────────────────────────────────────────────────────
 

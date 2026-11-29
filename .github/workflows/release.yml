@@ -148,6 +148,7 @@ jobs:
       - name: Point bundled plugin catalog at this release
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_PLANE: ${{ needs.prepare.outputs.plane }}
         run: |
           # The released jfr-shell jar bundles jfr-shell-plugins.json as an
           # offline fallback (PluginRegistry normally fetches it from main at
@@ -155,8 +156,10 @@ jobs:
           # update the working tree so the jar built here bundles this release's
           # version. The tag itself is not rewritten, so a checkout of the tag
           # will NOT reproduce this one bundled file — the diff is recorded in
-          # the step summary below for auditability.
-          jq --arg ver "$RELEASE_VERSION" '.plugins[].latestVersion = $ver' jfr-shell-plugins.json > tmp.json && mv tmp.json jfr-shell-plugins.json
+          # the step summary below for auditability. Only this plane's plugins move
+          # (Release.md): a shell release must not point the LLM backends at a
+          # version their planes never published.
+          scripts/bump-plugin-catalog.sh jfr-shell-plugins.json "$RELEASE_PLANE" "$RELEASE_VERSION"
           cat jfr-shell-plugins.json
           echo "### Bundled plugin catalog deviation from tag ${GITHUB_REF_NAME:-}" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
@@ -231,20 +234,12 @@ jobs:
       - name: Update jfr-shell-plugins.json to the released version
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_PLANE: ${{ needs.prepare.outputs.plane }}
         run: |
-          VERSION="$RELEASE_VERSION"
-          CURRENT=$(jq -r '.plugins[].latestVersion' jfr-shell-plugins.json | sort -V | tail -1)
-          echo "Catalog currently points at: $CURRENT"
-
-          # The catalog must never be downgraded (e.g. a patch release of an
-          # older line must not pull it back).
-          NEWEST=$(printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V | tail -1)
-          if [ "$NEWEST" != "$VERSION" ]; then
-            echo "Skipping update: catalog ($CURRENT) is newer than release ($VERSION)"
-            exit 0
-          fi
-
-          jq --arg ver "$VERSION" '.plugins[].latestVersion = $ver' jfr-shell-plugins.json > tmp.json && mv tmp.json jfr-shell-plugins.json
+          # Only this plane's plugin entries move, and none moves down (a patch of
+          # an older line leaves an entry that is already newer as it is); a plane
+          # with no plugins (core, mcp) changes nothing and commits nothing below.
+          scripts/bump-plugin-catalog.sh jfr-shell-plugins.json "$RELEASE_PLANE" "$RELEASE_VERSION"
           git diff
 
       - name: Commit and push catalog update
@@ -255,10 +250,10 @@ jobs:
           git config user.email 'github-actions[bot]@users.noreply.github.com'
           git add jfr-shell-plugins.json
           if git diff --cached --quiet; then
-            echo "Catalog already at $RELEASE_VERSION; nothing to commit"
+            echo "No ${{ needs.prepare.outputs.plane }} plugin entry to move; nothing to commit"
             exit 0
           fi
-          git commit -m "Set plugin catalog to $RELEASE_VERSION"
+          git commit -m "Set ${{ needs.prepare.outputs.plane }} plugins in the catalog to $RELEASE_VERSION"
 
           # Retry on non-fast-forward: something may merge to main between the
           # checkout above and this push, and a lost catalog update leaves
@@ -316,7 +311,9 @@ jobs:
 
   # Update JBang catalog automatically or manually
   update-jbang-catalog:
-    needs: prepare
+    # publish-maven must be listed: needs.<job>.result is empty for a job not in needs,
+    # and the tag-push condition below was then never true
+    needs: [prepare, publish-maven]
     # Run after publish-maven on tag trigger, or independently on manual trigger
     if: |
       always() && !cancelled() &&
@@ -494,24 +491,11 @@ jobs:
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
 
-          # Extract the changelog section for this release: the header carries the
-          # release tag (vX.Y.Z for the shell plane, <plane>/vX.Y.Z for the rest).
-          # Fall back to the bare version header, the pre-split changelog layout.
+          # The changelog section for this release, up to the next section: the
+          # header carries the release tag (vX.Y.Z for the shell plane,
+          # <plane>/vX.Y.Z for the rest), or the bare version (pre-split layout)
           TAG="${{ needs.prepare.outputs.version_tag }}"
-          awk -v tag="$TAG" -v ver="$VERSION" '
-            section == 0 && /^## \[/ {
-              h = $0
-              sub(/^## \[/, "", h)
-              sub(/\].*$/, "", h)
-              # the header carries the release tag (vX.Y.Z for the shell plane,
-              # <plane>/vX.Y.Z for the rest); the bare version matches the
-              # pre-split changelog layout
-              if (h == tag || h == ver) {
-                section = 1
-              }
-            }
-            section == 1 { print }
-          ' CHANGELOG.md > /tmp/release-notes.md
+          scripts/release-notes.sh CHANGELOG.md "$TAG" "$VERSION" > /tmp/release-notes.md
 
           # If empty, use a default message
           if [ ! -s /tmp/release-notes.md ]; then
@@ -522,7 +506,8 @@ jobs:
         uses: softprops/action-gh-release@v1
         with:
           tag_name: ${{ needs.prepare.outputs.version_tag }}
-          name: Release ${{ needs.prepare.outputs.version }}
+          # The tag names the plane: three planes at 0.30.0 are three releases
+          name: Release ${{ needs.prepare.outputs.version_tag }}
           body_path: /tmp/release-notes.md
           # No asset attachment: the publishing channel is Maven Central and the
           # jars live there; this checkout builds nothing, so there is nothing to

@@ -14,22 +14,32 @@ jobs:
   sync-pending-updates:
     runs-on: ubuntu-latest
     steps:
-      - name: Get latest release
+      - name: Get the newest shell-plane release
         id: latest-release
         uses: actions/github-script@v7
         with:
           script: |
-            const latestRelease = await github.rest.repos.getLatestRelease({
+            // The newest shell-plane release (bare vX.Y.Z), not GitHub's "latest"
+            // release: since the plane split a core/, mcp/ or llm-*/ release can be
+            // the latest one, and this retry would then never run for the shell's
+            // aliases. Each plane's own aliases are updated by release.yml when it
+            // releases; this only retries when Maven Central lagged then.
+            const releases = await github.paginate(github.rest.repos.listReleases, {
               owner: context.repo.owner,
               repo: context.repo.repo,
+              per_page: 100,
             });
-
-            const tagName = latestRelease.data.tag_name;
-            if (!/^v\d+\.\d+\.\d+$/.test(tagName)) {
-              console.log(`Latest release tag '${tagName}' is not a valid semver tag`);
+            const shell = releases
+              .filter((r) => !r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name))
+              .map((r) => ({ r, v: r.tag_name.slice(1).split('.').map(Number) }))
+              .sort((a, b) => b.v[0] - a.v[0] || b.v[1] - a.v[1] || b.v[2] - a.v[2]);
+            if (shell.length === 0) {
+              console.log('No shell-plane release (vX.Y.Z) found');
               return { version: null };
             }
+            const latestRelease = { data: shell[0].r };
 
+            const tagName = latestRelease.data.tag_name;
             const version = tagName.replace(/^v/, '');
             const createdAt = latestRelease.data.created_at;
 
@@ -56,24 +66,20 @@ jobs:
         run: |
           cd catalog
 
-          # Extract current stable versions from jbang-catalog.json via jq
+          # Only the shell plane's alias: jfr-mcp and jafar-tools version with their own
+          # planes (doc/agents/Release.md "jbang-catalog"), which a shell release says
+          # nothing about; release.yml updates them when those planes release (#339)
           SHELL_VERSION=$(jq -r '.aliases["jafar-shell"]["script-ref"]' jbang-catalog.json | cut -d: -f3)
           echo "Current jafar-shell version: $SHELL_VERSION"
 
-          MCP_VERSION=$(jq -r '.aliases["jfr-mcp"]["script-ref"]' jbang-catalog.json | cut -d: -f3)
-          echo "Current jfr-mcp version: $MCP_VERSION"
-
           RELEASE_VERSION="${{ steps.latest-release.outputs.version }}"
-          echo "Latest GitHub release version: $RELEASE_VERSION"
+          echo "Newest shell-plane release version: $RELEASE_VERSION"
 
-          # Check if either stable artifact needs update
-          if [ "$SHELL_VERSION" = "$RELEASE_VERSION" ] && [ "$MCP_VERSION" = "$RELEASE_VERSION" ]; then
+          if [ "$SHELL_VERSION" = "$RELEASE_VERSION" ]; then
             echo "JBang catalog is up to date"
             echo "needs-update=false" >> $GITHUB_OUTPUT
           else
-            echo "JBang catalog needs update to version $RELEASE_VERSION"
-            [ "$SHELL_VERSION" != "$RELEASE_VERSION" ] && echo "  - jafar-shell: $SHELL_VERSION -> $RELEASE_VERSION"
-            [ "$MCP_VERSION" != "$RELEASE_VERSION" ] && echo "  - jfr-mcp: $MCP_VERSION -> $RELEASE_VERSION"
+            echo "JBang catalog needs update: jafar-shell $SHELL_VERSION -> $RELEASE_VERSION"
             echo "needs-update=true" >> $GITHUB_OUTPUT
           fi
 
@@ -85,7 +91,6 @@ jobs:
           TAG="${{ steps.latest-release.outputs.tag }}"
           CREATED_AT="${{ steps.latest-release.outputs.created_at }}"
           SHELL_URL="https://repo1.maven.org/maven2/io/btrace/jafar-shell/${VERSION}/jafar-shell-${VERSION}.pom"
-          MCP_URL="https://repo1.maven.org/maven2/io/btrace/jfr-mcp/${VERSION}/jfr-mcp-${VERSION}.pom"
 
           echo "Processing update for version $VERSION"
           echo "Release created at: $CREATED_AT"
@@ -103,9 +108,8 @@ jobs:
 
           echo "🔍 Checking Maven Central availability..."
 
-          # Check both jafar-shell and jfr-mcp
-          for ARTIFACT_URL in "$SHELL_URL" "$MCP_URL"; do
-            ARTIFACT_NAME=$(echo "$ARTIFACT_URL" | grep -o 'jafar-shell\|jfr-mcp')
+          for ARTIFACT_URL in "$SHELL_URL"; do
+            ARTIFACT_NAME=jafar-shell
             echo "Checking $ARTIFACT_NAME..."
 
             ATTEMPT=1
@@ -134,7 +138,6 @@ jobs:
             fi
           done
 
-          # If both artifacts are available, mark as available
           if [ "$ARTIFACT_AVAILABLE" = "true" ]; then
             AVAILABLE=true
           fi
@@ -174,17 +177,10 @@ jobs:
 
           cd catalog
 
-          # Update stable aliases in jbang-catalog.json via jq
+          # The shell plane's files only, as release.yml's shell case moves them
           jq --arg ver "$VERSION" '.aliases["jafar-shell"]["script-ref"] = "io.btrace:jafar-shell:\($ver)"' jbang-catalog.json > tmp.json && mv tmp.json jbang-catalog.json
-          jq --arg ver "$VERSION" '.aliases["jfr-mcp"]["script-ref"] = "io.btrace:jfr-mcp:\($ver)"' jbang-catalog.json > tmp.json && mv tmp.json jbang-catalog.json
-
-          # Update jafar-shell.java stable wrapper
           sed -i.bak "s|//DEPS io.btrace:jafar-shell:.*|//DEPS io.btrace:jafar-shell:$VERSION|g" jafar-shell.java
-
-          # Bump -latest wrappers to the next snapshot version
           sed -i.bak "s|//DEPS io.btrace:jafar-shell:.*|//DEPS io.btrace:jafar-shell:$NEXT_SNAPSHOT|g" jafar-shell-latest.java
-          sed -i.bak "s|//DEPS io.btrace:jfr-mcp:.*|//DEPS io.btrace:jfr-mcp:$NEXT_SNAPSHOT|g" jfr-mcp-latest.java
-          sed -i.bak "s|//DEPS io.btrace:jafar-tools:.*|//DEPS io.btrace:jafar-tools:$NEXT_SNAPSHOT|g" jafar-tools-latest.java
 
           # Clean up backup files
           rm -f *.bak
@@ -204,9 +200,9 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
           # Stage all modified catalog files
-          git add jbang-catalog.json jafar-shell.java jafar-shell-latest.java jfr-mcp-latest.java jafar-tools-latest.java
+          git add jbang-catalog.json jafar-shell.java jafar-shell-latest.java
 
-          if git commit -m "Update jafar-shell and jfr-mcp to $VERSION; bump snapshots"; then
+          if git commit -m "Update jafar-shell to $VERSION; bump its snapshot"; then
             if git push; then
               echo "✅ Successfully updated JBang catalog to version $VERSION"
             else
