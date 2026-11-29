@@ -17,9 +17,14 @@
 #
 set -euo pipefail
 
+# CATALOG_ALIAS is the btraceio/jbang-catalog alias to run; ALIAS is the command it is installed
+# as. The development snapshot's alias is jfr-mcp-latest; it is installed as jfr-mcp-dev so it can
+# sit next to a stable jfr-mcp (#348).
+CATALOG_ALIAS="jfr-mcp"
 ALIAS="jfr-mcp"
 SERVICE_SUFFIX=""
 if [ "${JFR_MCP_DEV:-}" = "1" ]; then
+  CATALOG_ALIAS="jfr-mcp-latest"
   ALIAS="jfr-mcp-dev"
   SERVICE_SUFFIX="-dev"
 fi
@@ -53,8 +58,13 @@ else
 fi
 
 # --- Install jfr-mcp ---
-info "Installing ${ALIAS}@btraceio ..."
-jbang app install --force "${ALIAS}@btraceio"
+if [ "${CATALOG_ALIAS}" = "${ALIAS}" ]; then
+  info "Installing ${CATALOG_ALIAS}@btraceio ..."
+  jbang app install --force "${CATALOG_ALIAS}@btraceio"
+else
+  info "Installing ${CATALOG_ALIAS}@btraceio as ${ALIAS} ..."
+  jbang app install --force --name "${ALIAS}" "${CATALOG_ALIAS}@btraceio"
+fi
 ok "${ALIAS} installed"
 
 # --- Verify ---
@@ -62,7 +72,7 @@ info "Verifying installation ..."
 if command -v "${ALIAS}" >/dev/null 2>&1; then
   ok "${ALIAS} is on PATH: $(command -v "${ALIAS}")"
 else
-  ok "Installed. Run with: jbang ${ALIAS}@btraceio --stdio"
+  ok "Installed. Run with: jbang ${CATALOG_ALIAS}@btraceio --stdio"
 fi
 
 # --- Optional: install as a supervised background daemon (SSE mode) ---
@@ -172,11 +182,11 @@ cat <<CONF
       "mcpServers": {
         "jafar": {
           "command": "jbang",
-          "args": ["${ALIAS}@btraceio", "--stdio"]
+          "args": ["${CATALOG_ALIAS}@btraceio", "--stdio"]
         }
       }
     }
 CONF
 echo ""
 info "Claude Code:"
-echo "    claude mcp add jafar -- jbang ${ALIAS}@btraceio --stdio"
+echo "    claude mcp add jafar -- jbang ${CATALOG_ALIAS}@btraceio --stdio"
