@@ -7,16 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.30.0] - 2026-11-29
+
+The shell plane: `jafar-shell` (the app), `jfr-shell-jdk` and `jfr-shell-jafar`. The app embeds
+the updated shell-core and the core plane's parser 0.30.0 (`parser-core`, `parser-codegen`,
+`tools`, whose changes are listed under core/v0.30.0); the jar's `Embedded-Modules` manifest
+attribute names each embedded module and version.
+
 ### Added
-- **MCP tools for live streams: `jfr_stream_open`, `jfr_stream_next`, `jfr_stream_close` (#186)**
-  jfr-mcp reads a running JVM's events, by `pid` on the server's machine or over `jmx`
-  (`host:port`), with jfr-shell's `tail` filters. MCP has no push for tool results, so the client
-  pulls: `jfr_stream_next` returns the events since the last call (up to `maxEvents`, waiting up
-  to `waitMs`), or the aggregate over every matching event so far, with the drop count and
-  whether the stream ended. A stream belongs to the client that opened it; at most 8 are open.
-  The live-streaming classes (discovery, the live session, JMX attach) moved from jfr-shell to
-  shell-core, and `tail` and the tools share one engine, `LiveQuery`. See
-  [Live streams](doc/mcp/Tutorial.md#live-streams-jfr_stream_open-jfr_stream_next-jfr_stream_close).
 - **Live streaming from a remote JVM over JMX (#186)** - `connect --jmx <host:port> [--user
   NAME] [--alias NAME]` and the one-shot `jfr-shell tail --jmx <host:port> [--user NAME]
   [filter]` stream a JVM's events through its JMX agent (`jdk.management.jfr.RemoteRecordingStream`),
@@ -33,15 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after 10; a connect gives up after 30. The `jlinkDist` runtime now includes `jdk.jfr`, which
   local live streaming already needed, and the JMX modules. See
   [Remote JVMs over JMX](doc/cli/Usage.md#remote-jvms-over-jmx).
-- **`@GenerateJfrType`: the typed interface generated from a `jdk.jfr.Event` class (#89)** - on a
-  `jdk.jfr.Event` subclass, `jafar-processor` writes the `@JfrType` interface (`<Class>Jfr`, or
-  the name given) with an accessor per recorded field: the class's non-static, non-transient fields
-  and its superclasses' non-private ones, of a primitive type, `String` or `Thread`, named as JFR
-  names them (a valid `@jdk.jfr.Name`, else the field's name), plus
-  `startTime()`, `duration()` and `eventThread()`; `Thread` values use a `JfrThread` interface
-  generated once per package. Its handler is generated as for any `@JfrType` interface, so events
-  are read lazily into a reused instance: no event class instance is created. See the
-  [README](README.md#or-generate-the-interface-from-your-jdkjfrevent-class).
 - **Live aggregation in `tail` (#185)** - a `tail` filter with a row-set operator (`count()`,
   `groupBy()`, `top()`, `stats()`, ...) aggregates: the operators before it run on each event,
   the rest over every matching event since the tail started. The result is printed every
@@ -105,42 +94,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frame-type marks (`byte[]_[i]`, `_[k]`) are not part of a frame's name. Checked against real
   async-profiler 4.6 files (`otlp-shell/src/test/resources/real/`): one run as JFR, OTLP and pprof
   gives identical frames and counts
-- **Work budgets** (`gradle/work-budgets.properties`, the `workTest` tasks of `parser-core` and
-  `parser-codegen`) - a ratchet gate on how much work a parse does, counted rather than timed:
-  chunks started and read, events read and decoded, varints read, values skipped, constant-pool
-  entries indexed and decoded, for eight untyped and typed entry points on `tck-test.jfr` and
-  `test-ap.jfr`. A test-only agent in `test-support` counts entries into named parser methods; no
-  parser code changes. Counts are exact and identical across runs, chunk-pool sizes and JDKs; a
-  count above its budget fails, one below fails with "re-tighten". Raising a count needs
-  `Work-Budget: <reason>` in the PR body (`scripts/work-budget-check.sh`, the `work-budget` job).
-  Catches algorithmic regressions such as a type filter decoding what it drops; constant-factor
-  ones change no counter. See [doc/plans/work-budgets.md](doc/plans/work-budgets.md)
-- **`perf-ab` workflow** (`.github/workflows/perf-ab.yml`, driver `scripts/perf_ab_run.sh`) - an
-  advisory A/B performance report: a PR with the `perf-ab` label is benchmarked against its merge
-  base on one runner, in base/head/head/base rounds (`QueryPushdownBenchmark`, 3 forks per round),
-  `scripts/perf_ab.py` gives each benchmark a verdict, and a benchmark with a significant change
-  gets one JFR-profiled fork per side (2048-frame stacks) compared with `jfr-shell compare`. The
-  report goes to the job summary and the `perf-ab` artifact; it never fails on a timing result.
-  Also on demand (`workflow_dispatch`, any two refs) and on `perf/*` branches. A benchmark class
-  the PR changed is not compared. Until a calibration is committed every verdict reads
-  `uncalibrated`. See [doc/plans/perf-ab.md](doc/plans/perf-ab.md)
-- **`perf-ab` PR comment** (`.github/workflows/perf-ab-comment.yml`) - after a perf-ab run on a
-  PR, one comment with the verdict table and the significant attributed frames, edited in place
-  on later runs. It runs from the default branch and never runs the PR's code: the comment is
-  rebuilt from the run's `report.json` and attribution JSON by `scripts/perf_ab_comment.py`, which
-  type-checks every value and escapes every name, and `scripts/perf_ab_post.py` takes the PR from
-  the run's metadata, never from the artifact. Active once merged: `workflow_run` fires only for
-  workflows on the default branch
-- **`scripts/perf_ab_calibrate.py`** - derives `perf_ab.py`'s calibration from at least 10 A/A
-  perf-ab runs (base = head): per benchmark, `min_effect` = 1.5 x the largest |ratio - 1| seen and
-  `noise_bound` = 1.5 x the largest spread of fork means, rounded up to 0.005. Refuses runs that
-  are not A/A, too few runs, and inconsistent benchmark sets. The procedure is in
-  [doc/plans/perf-ab.md](doc/plans/perf-ab.md), section 3.8; the calibration file follows once the
-  runs exist on the runner
-- **`scripts/perf-ab-calibration.json`** - the perf-ab calibration from ten A/A runs on GitHub
-  runners (three AMD EPYC models, both round orders, no p < 0.01 in 60 tests): minimum effects of
-  4-5% and noise bounds of 12.5-33.5% per `QueryPushdownBenchmark` method. perf-ab verdicts on PRs
-  now read `slower`, `faster` or `no change detected` instead of `uncalibrated`
 - **`jfr-shell compare <baseline.jfr> <candidate.jfr>`** - the `jfr_compare` comparison without an
   MCP server, for CI. Prints a short report, or with `--json` the keys `jfr_compare` returns plus
   `inclusiveFrames`: per frame, the share of samples whose stack contains it (once per sample under
@@ -151,45 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change is called significant, since a cut stack understates its outermost frames.
   The comparison now lives in `shell-core` (`io.jafar.shell.core.compare`) and `jfr_compare`
   delegates to it; its MCP output is unchanged and does not include inclusive frames
-- **`UntypedJafarParser.handleHeaders(TypeFilter, EventHeaderHandler)`** - a handler that receives
-  each event's type, size and `startTime` without the event being decoded. An event only header
-  handlers want is skipped like an unwanted one, except that its `startTime` is read: the fields
-  before it are skipped and the value is converted as a decoded event's is, so the two are equal.
-  A type without a `long startTime` field gets `UntypedJafarParser.EventHeaderHandler.NO_START_TIME`. Header and value
-  handlers can share a parse. While a header handler is registered, a start-time range skips no
-  chunk
-- **`UntypedJafarParser.countEvents()` and `countEvents(TypeFilter)`** - event counts per type
-  name, read from the headers; no event's payload is read, not even its `startTime`. On
-  `QueryPushdownBenchmark`'s 124.8 MB, 32-chunk recording: 91 ms, against 451-477 ms when every
-  event is decoded and counted in a handler
-- **Go parser: `Options.OnEventHeader`, `Options.HeaderFilter` and `Parser.CountEvents`** - the same
-  header delivery, with the same `startTime` rule (`jfr.NoStartTime`). On the same recording
-  `CountEvents`, which reads no `startTime` either, took 140-161 ms in 23 of 24 runs (one 206 ms),
-  decoding every event 1,883-2,032 ms. Skipping the `startTime` read made `CountEvents` 32% faster
-  (`benchstat`, n=10, p=0.000)
 - **The TUI events browser and `TypeDiscovery.getTypeCounts` count from headers** instead of
   decoding every event
-- **`EventStream`, `EventStreamGenerated` and `UntypedEventStreamFactory.Sink` have a
-  `select(context, typeId, type, size, ctl)` hook** next to the three-argument one, which it calls
-  by default. It is called with the chunk's stream at the start of the event's payload, and an
-  override may read from it. One that returns a selection must leave the stream there, since the
-  event is decoded from there; one that returns `null` may leave it anywhere within the event, and
-  the stream is put back at the payload's start before the chunk parser listener sees the event
-- **`UntypedJafarParser.handle(TypeFilter, EventHandler)`** - registers a handler for the event
-  types a filter accepts. An event is decoded only if some registered handler wants its type, so
-  the others cost their header and nothing more. The filter is asked once per chunk and type. An
-  undecodable event of a type nobody wants is no longer reported, because it is never decoded. The
-  Go parser's `Options.TypeFilter` has done the same since it was written
-- **`TypeFilter.named(...)`** - a filter accepting event types by exact name, for the common case
-- **`UntypedJafarParser.handle(TypeFilter, TimeRange, EventHandler)` and `TimeRange`** - a handler
-  can say which start times it wants, and the parser skips every chunk that ends before the range
-  begins: such a chunk costs its header and metadata, and its constant pools and events are not
-  read. The range is a hint, so the handler still checks `startTime`. Only the range's lower bound
-  skips anything: an event is written when it is committed and can start long before its chunk
-  (36 minutes, for `datadog.HeapLiveObject` in a Datadog recording), so a chunk that starts after
-  the range is always read
-- **Go parser: `Options.StartTime` and `Options.OnChunkSkipped`** - the same chunk skipping, with
-  the same rule
 - **JfrPath skips chunks by a query's start-time filter.** `after(startTime, ...)`,
   `between(startTime, ...)`, `on(startTime, ...)` and `startTime>=...` in a query's brackets
   become a range for the parser, including the time windows of `jfr_use` and `jfr_tsa`. Results
@@ -197,19 +113,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **JfrPath decodes only the event types a query names.** `events/T | ...` used to decode every
   event of every type and compare the type name afterwards; it now registers a type filter with
   the parser. Results are unchanged
-- **`ParsingContext.withParallelism(int)`** - a context sharing the original's caches whose parsers
-  read chunks on the given number of threads. `withParallelism(1)` delivers events one at a time, in
-  file order, so handlers need no synchronization. The default stays
-  `max(availableProcessors - 2, 1)`
-- **`ParsingContext.parallelism()`** - the value given to `withParallelism`, or `0` for the default.
-  `JFRSession`'s own scans (metadata, chunk ids, constant pool types) now size their chunk pool
-  from it; they used the default pool whatever the session's context said
-- **`HandlerRegistration` is `AutoCloseable`**: `close()` deregisters the handler without the
-  parser argument `destroy(JafarParser)` needed. `destroy` is deprecated
-- **`Values.resolvedDeepCollapsed(Map)` and `ComplexType.isSimpleType()`** (#108). Resolves
-  constant-pool references to JFR simple types (`jdk.types.ThreadState`, ...) to their scalar, as
-  the typed API does, decided by the recording's metadata rather than a `size() == 1` guess.
-  `resolvedDeep` and `getValue()` are unchanged
 - **`jafar-shell` scripts across formats.** The unified shell now has the full set of variable and
   scripting commands `jfr-shell` has: map literals (`set cfg = {"min": 1024}`), `merge(...)`,
   query-valued variables, `if`/`elif`/`else`/`endif`, `script <path> [args]` (`$1`,
@@ -235,6 +138,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Query variables on non-JFR sessions in the TUI.** `set x = <query>` on a heap dump, pprof or
   OTLP session in `--tui` mode used to answer "Variable assignment requires a JFR session"; it now
   creates a lazy variable run by that module's evaluator
+- **Live JFR event streaming: `connect`, `tail`, `ps` (#188)** - `connect` lists the local JVMs
+  (`[jfr]` marks one with a discoverable disk-backed JFR repository) and `connect <pid>` attaches a
+  live session to a running JVM's event repository, without the attach API and without changing
+  the target. `tail [filter] [--limit N] [--format table|json]` streams its events, filtered per
+  event by a JfrPath expression, until Ctrl-C, the target exits or the limit is reached. One-shot:
+  `jfr-shell ps` and `jfr-shell tail <pid> [filter]`. See
+  [Live Event Streaming](doc/cli/Usage.md#live-event-streaming)
+- **JfrPath: array elements in path arguments, `select` and `groupBy` keys (#192)** - a path
+  argument takes `name[i]`, `a[0][1]` and a tail slice `name[a:b]`; `select()` keeps one value per
+  row; `groupBy` keys accept indexed paths, string templates and computed expressions, and a key
+  that evaluates to null adds no group. A streaming `groupBy` caps its distinct groups
+  (`-Djafar.groupby.maxGroups`)
+- **`crossref()` is a JfrPath function (#157)**, yielding one summary row, so `show`, `jafar-shell`,
+  scripts, `set` and jfr-mcp's `jfr_query` accept it; out of place it is an error
+- **`flamegraph()` renders HTML in `jafar-shell` (#163)**, at the prompt and in scripts, as in
+  jfr-shell: an HTML page in a temp file and its `Flamegraph: file://...` URL, or `(no samples)`
+  when nothing matched. It used to print a one-cell table holding the object's `toString`
+- **`constants --limit N` and `jafar-shell help <command>` (#161)** - `constants`/`cp` cap the
+  summary rows or a type's entries at `N`, and reject an unknown option or a missing value with the
+  usage line; an unknown word used to be taken as a type name and listed nothing
 
 ### Changed
 - **Compare keys native, C++ and kernel JFR frames by their symbol alone** - async-profiler's JFR
@@ -243,23 +166,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Compile::Compile`, and a recording compared with its own conversion mismatched on every such
   frame. Frames whose JFR frame type is `Native`, `C++` or `Kernel` now drop the class. This changes
   `jfr_compare`'s `method` values for those frames
-- **The parser uses one thread per processor by default** - `StreamingChunkParser.defaultParallelism()`
-  was `max(availableProcessors - 2, 1)`, 2 threads on 4 processors; it is now
-  `availableProcessors`. On a 4-processor machine and a 4.16 GB recording, 4 threads walked the
-  headers, decoded one type and decoded every event 1.6-1.7x faster than 2, and 6 or 8 were no
-  faster than 4. Pass `ParsingContext.withParallelism(n)` to keep processors free. The allocation
-  gate now pins `-XX:ActiveProcessorCount=2` (still a 2-thread pool). See
-  [doc/performance/ParserParallelism.md](doc/performance/ParserParallelism.md)
 - **`jfr_compare` and `jfr-shell compare` report dotted class names** - a frame's `method` was the
   class name as the recording stores it, `java/lang/String.indexOf`; it is now
   `java.lang.String.indexOf`, so it matches the same frame read from a pprof profile. Native frames
   keep their symbol. A script that matches `method` values against slashed names must change
+- **`count()` without a filter reads event headers only, and analyses count once** - an
+  unfiltered `count()` and `countAllEventTypes` count from the event headers
+  (`UntypedJafarParser.countEvents`) instead of decoding every event, and each top-level
+  analysis (`diagnose`, `summary`, `exceptions`, `hotmethods`, `use`, `tsa`) counts the recording
+  once instead of once per detector and nested analysis (10 times in one `diagnose`). Phase 0 of
+  [doc/plans/jfr-sidecar-index.md](doc/plans/jfr-sidecar-index.md)
+- **`chunks/<n>` and `chunk <n> show` address a chunk by the `index` `chunks` lists** (1-based,
+  in file order), which is also what tab completion offers and what `chunks --range` filters on.
+  They took a 0-based position, so `chunks/1` showed the second chunk and the last chunk could
+  not be shown by its listed index. `chunks/0` now matches no chunk
+- **`constants --summary` and `constants/<type>` no longer read the event section.** They need
+  only a chunk's constant pools, which are complete after its last checkpoint; on a 10.8 MB,
+  800,000-event recording each call takes about a quarter of the time it did
+- **`llm.*` settings in `jafar-shell` are scoped like other variables**, as they are in
+  `jfr-shell`: set while a session is open they belong to that session; `set --global` keeps them
+  for the whole shell. The LLM commands read the session's value first, then the global one
+- **`CommandRecorder` moved** from `jfr-shell`'s `io.jafar.shell.cli` to `shell-core`'s
+  `io.jafar.shell.core.scripting`; jfr-shell's recordings are unchanged
+- **`ScriptRunner`, `VariableSubstitutor`, `ConditionEvaluator` and `ConditionalState` moved** from
+  `jfr-shell`'s `io.jafar.shell.cli` to `shell-core`'s `io.jafar.shell.core.scripting`;
+  `ScriptRunner` now takes a line dispatcher (`dispatcher::dispatch`) instead of a
+  `CommandDispatcher` and an unused `IO`
+- **No LLM backend ships inside the shell.** The Anthropic backend's SDK alone outweighed the
+  rest of the release jar; the OpenAI-compatible backend (`openai` and `ollama` — two profiles
+  of one small JDK-HttpClient adapter) never needed the jar at all. Both are standalone
+  artifacts on the llm releases now (`llm-anthropic`, `llm-openai`), cataloged and installed at
+  the first explicit use: select a backend (`set llm.backend = anthropic | openai | ollama`)
+  and the first `ask` prints the same "Downloading from Maven repositories..." step the JFR
+  backend selection already has; `llm.backend = auto` never installs anything; air-gapped
+  machines install from files (`--install-plugin`, recipe in doc/cli/LlmSetup.md). The
+  no-backend configuration remains fully supported — the SPI degrades to a clear message.
+  `jafar-shell` drops to a 9.3 MiB artifact whose manifest's `Embedded-Modules` line names every
+  io.btrace module and version the build embedded
 
 ### Fixed
-- **Docs: when a shared daemon releases a departed client's sessions.** doc/mcp/Daemon.md said a
-  client's sessions close when it disconnects; they close when the next client connects, or when
-  the daemon stops (the daemon learns which clients are gone only then). It now says so, and
-  covers live streams too.
 - **`tail` with its filter in quotes found no event type.** `tail "events/test.Busy | count()"`,
   as the docs write it, kept the quotes in the path and failed. One surrounding pair of `"` or
   `'` is now removed.
@@ -269,11 +214,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Offline mode: the missing-LLM-backend messages pointed at the plugin catalog.** With
   `--offline`, `ask`/`as-query` and `llm status` now say to install a backend from its jar
   (`--install-plugin <jar>`) or restart without offline mode.
-- **Docs: `jafar-processor` must be built from the parser's own version.** The README paired the
-  0.29.0 parser with a processor built from `main`, whose generated factories do not compile
-  against 0.29.0; it now builds the processor at the release tag, or publishes the parser from
-  the same checkout. `@GenerateJfrType`, which 0.29.0 lacks, has a reproducible walk-through in
-  the [Typed API tutorial](doc/parser/TypedAPITutorial.md#generating-the-interface-from-your-event-class).
 - **JfrPath negative numbers did not parse (#304).** `[gcId > -1]` failed with "Expected literal",
   and in a function `[between(gcId, -1, 5)]` the bound was read as a field named `-1` and failed
   with 'For input string: "null"'. Negative integers and decimals (`-1`, `-0.5`, `-.5`) are now
@@ -304,16 +244,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[...]` does: so a slice that is not the last part of a path now fails in `filter(...)` as in
   `[...]`. A path crossing an array without an index does not resolve, and reads as missing. The
   `any:`/`all:`/`none:` forms are unchanged.
-- **`jfr_use`'s summary called recordings healthy without grounds (#297).** `overallAssessment`
-  weighed only the resources' saturation shares, which only the CPU section reports (thread-state
-  blocking or container throttling, in percent). With none (a JDK recording outside a container,
-  whose CPU saturation is not measured, or one without `jdk.CPULoad` whose samples are all RUNNABLE) it said `HEALTHY`,
-  and the insights "system appears healthy"; and it said `HEALTHY` or `ACCEPTABLE` beside the
-  bottlenecks the insights listed (memory pressure, contention, queue saturation). Any listed
-  bottleneck now makes it `NEEDS_ATTENTION`, named in `summary.bottlenecks`; with no share and no
-  bottleneck it is `UNKNOWN`, with a `note` pointing to each resource's utilization and assessment,
-  and the insight says there is no verdict. A measured share of 0% with no bottleneck is still
-  `HEALTHY`.
 - **The thread-state analyses never matched a JDK recording's states (#276).** JDK recordings name
   HotSpot's thread statuses (`STATE_RUNNABLE`, `STATE_BLOCKED_ON_MONITOR_ENTER`, `STATE_SLEEPING`,
   ...), and `jfr_tsa` (and the `tsa` analysis of jfr-shell's `ask`), its thread assessments and
@@ -332,10 +262,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a recording that does not declare `jdk.CPULoad` at all (one not written by the JDK) failed with
   "Event type 'jdk.CPULoad' not found"; it now falls back to the thread states too (the memory and
   I/O sections still fail that way: #291).
-- **`jfr-mcp --attach` waited out its handshake timeout when a reconnect's stream ended (#321).**
-  If the daemon's stream ended while the bridge waited for the answer to its replayed `initialize`,
-  nothing woke the wait: the client's request waited the whole timeout (10 seconds) before the bridge
-  tried a new session. The wait now ends with the stream, and the retry follows at once.
 - **OTLP: stacks, attributes and values of real files** - OtlpPath (`show samples`, the `otlp_*`
   MCP tools) took OTLP table indices as one-based and resolved every stack, location, function and
   attribute to the entry before it; opentelemetry-proto v1.10.0 puts each table's zero value at
@@ -361,14 +287,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused. They are now allocation and lock kinds. The "observation counts unknown" reason and note
   no longer claim a count column or period is missing when the profile has one that does not count
   samples
-- **`jfr-mcp --attach` could send the client a second response to its `initialize` (#318).** When
-  the bridge reconnects after losing its session (a restarted daemon, a dropped stream) it replays
-  the client's `initialize` and hides the daemon's reply. It kept one hidden id for all its
-  connections and cleared it when a replay timed out, so a reply that came late, on the stream of
-  the attempt that had given up, went to the client as a second response with the `initialize` id;
-  read while the next attempt waited, it would have released that attempt before its own session was
-  initialized. The hidden id and its wait now belong to each connection, and a timed-out attempt
-  keeps hiding its late reply.
 - **JfrPath function conditions in `| filter(...)` matched nothing; `len()` comparisons did not
   parse (#303).** The pipeline filter had no case for a function condition, so `filter(between(...))`,
   `filter(contains(...))` and the other functions matched no row while the same `[...]` predicate
@@ -408,14 +326,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they matched nothing. `ages` and `gcroots` queries that read a retained size now compute retained
   sizes first, as `objects` queries do: `gcroots[retained > 1KB] | count` gave 0 until another query
   had computed them.
-- **The jfr-mcp `leak-hunt` prompt's retained-size queries did not run (#289).** `classes` rows have
-  no `retained` column, and step 3 (`classes | sortBy(retained desc) | top(20)`) failed with "Field
-  'retained' is not available on classes". Step 6 joined classes `by=class` (on the `classes` root
-  that names `className`, which a classes row does not have, so every `allocCount` was null) and
-  then filtered on `retained > 10MB`, which returned no rows at all. Both now rank `objects |
-  groupBy(className, agg=sum, value=retainedSize)`, and step 6 joins those groups `by=className` and
-  keeps the classes with allocation samples. The same broken examples in the LLM language reference
-  (`ask`), doc/cli/AskTutorial.md and doc/hdumppath.md are corrected.
 - **The Tutorial's thread-state filter matched nothing on JDK recordings (#288).** JDK recordings
   name thread states as HotSpot does (`STATE_RUNNABLE`, ...), so
   `events/jdk.ExecutionSample[state="RUNNABLE"]` in doc/cli/Tutorial.md counted 0, and the
@@ -476,21 +386,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   join(session=N, root="jdk.ObjectAllocationSample")` compared the two spellings, so every lambda
   had `allocCount = null`. Both sides are now keyed with `+` before the address, which is kept: two
   lambdas of one class stay apart, and a recording and a dump from different runs still do not match
-- **jfr-mcp wrote the parser's wrappers as Java beans (#283).** `jfr_query` rows hold the untyped
-  parser's `ArrayType` and `ComplexType`, which the result's Jackson mapper, and the MCP SDK for the
-  structured content, wrote as beans: a stack trace's `frames` came out as `{"array": [...], "type":
-  "[Ljava.lang.Object;"}` and every constant as `{"simpleType": ..., "value": ...}`. Every tool
-  result is now made of plain values first: a wrapper becomes what it holds, an array becomes a
-  list, map keys keep their order, and a non-finite `double` or `float` becomes `null` (Jackson
-  wrote the string `"NaN"` or `"Infinity"` where a number belongs). Constants nested inside keep
-  their wrapper maps (`"name": {"string": "libmPow"}`), as the cells of `show --format json` do
-- **`jfr_use` memory and I/O failed on recordings that do not declare the JDK's types (#291).** A
-  JfrPath query naming an event type the recording does not declare throws "Event type ... not
-  found", and `jfr_use` queried `jdk.GCHeapSummary`, `jdk.GCPhasePause` and the four I/O types by
-  name, so on a recording not written by the JDK the memory and I/O sections reported "Failed to
-  analyze ..." instead of no data. They now query only the types the recording declares, and with no
-  heap figures the memory section's `assessment` is `UNKNOWN` instead of `HEALTHY`. The CPU
-  section's `jdk.CPULoad` query gets the same guard in PR #292.
 - **HdumpPath `gcroots` rows of thread objects had no `threadSerial` (#302).** The parser keeps a
   THREAD_OBJ root's serial, but behind `getThreadObjSerial()`; the row read `getThreadSerial()`,
   which is -1 for THREAD_OBJ, so `gcroots/THREAD_OBJ[threadSerial > 0]` (doc/hdumppath.md) matched
@@ -521,33 +416,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`jafar-shell compare` was not routed to the compare command** - the unified jar printed its
   usage and exited 2; it now runs `compare` as `jfr-shell compare` does, with the pprof module on
   the class path
-- **jfr2pprof named a frame without a class `.sendto`** - with the default `{class}.{method}`
-  format a native frame (no class) kept the separator. It is now `sendto`, the same as the name read
-  from the recording; the text between `{class}` and `{method}` goes with a missing class in any
-  format
 - **Compare kept the hidden-class address in the form `Handler$$Lambda.0x00007fd6a823c220`** - the
   address after a dot, as `tck-test.jfr` stores hidden lambda classes, was not removed, so the same
   lambda had a different name in each run. It is now removed like the `/0x...` form
-- **`jfr_use` and `jfr_diagnose` called a count "% of CPU time spent waiting or blocked" (#263).**
-  `cpu.saturation.value` held the sum of the `jdk.ContainerCPUThrottling` counters
-  (`"unit": "slices"`) or, without `jdk.CPULoad`, the number of samples in blocking states, and the
-  insight and the finding read it as a percentage: on `test-dd.jfr` "Investigate thread blocking:
-  16356.0% of CPU time spent waiting/blocked". The sum was wrong too: those counters are the
-  cgroup's running totals, so throttling is the change between readings. The value is now a
-  percentage (`"unit": "%"`) with `"source"` saying what it measures:
-  - `"containerThrottling"`: the share of CFS periods throttled between the throttling readings
-    nearest the window, which can cover more than the window (`measuredFromEpochNanos`/
-    `measuredToEpochNanos`); on `test-dd.jfr` 84.3%, 506 of 600 periods over 59.9 s. Intervals
-    with inconsistent counters (one decreased, more periods throttled than elapsed, or periods
-    counted between two readings at the same instant) are skipped
-    and counted in `intervalsSkipped`. The value is `"N/A"` for a window that ends before it
-    starts, with fewer than two readable readings, when no interval covers the window, when every
-    interval is skipped, or when no period elapsed.
-  - `"threadStates"`: the share of samples in blocking states.
-
-  Throttling is reported as such, with raising the container's CPU limit as the action, instead of
-  sending the agent to `jfr_tsa`, and the summary's `overallAssessment` only weighs a saturation
-  given in percent
 - **Case-insensitive matching broke under a Turkish locale (#264).** Every `toLowerCase()` and
   `toUpperCase()` in the shipped modules used the JVM default locale, and under tr-TR `"I"`
   lower-cases to a dotless `"ı"` and `"i"` upper-cases to a dotted `"İ"`. `jfr_list_types` with
@@ -566,45 +437,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without a `$` in its name, such as Jafar's generated `UntypedDeserializer_<type>_<n>`, kept its
   per-JVM `/0x...` suffix, so the same frame read as removed on one side and new on the other.
   This also affected perf-ab attribution
-- **`jfr_close` left the recording locked on Windows (#227).** In 0.29.0 a static cache keyed by
-  metadata class (`TemporalNormalizer.NORM_CACHE`) kept the memory-mapped buffers of recordings
-  that `jfr_summary` or `jfr_exceptions` had read reachable, so a closed `.jfr` stayed mapped, and
-  on Windows could not be deleted, moved or overwritten, until the MCP server exited; `jcmd GC.run`
-  did not help. #131 removed that cache. Three causes remained:
-  - Resolving a constant-pool value after its chunk was closed (as `jfr_query` does for its result
-    rows, or any caller that keeps events past `run()`) cached a slice of the file in the resolving
-    thread's `ThreadLocal`, which kept the file mapped until that thread exited.
-    `RecordingStream.close()` now empties every thread's cache, and a closed stream no longer
-    caches.
-  - A heap dump read on one thread and closed on another stayed mapped the same way: `HeapDump`
-    kept each thread's view of the buffer in a `ThreadLocal` that `close()` cleared only for the
-    closing thread. The MCP server runs tool calls on a pool of long-lived threads, so this was
-    the usual case. `close()` now releases every thread's view.
-  - A closed file stayed mapped until the next garbage collection, since the JDK unmaps a buffer
-    only after one. `jfr_close` and `hdump_close` now request a collection, and so does the
-    `--attach` server when it releases the sessions of clients that disconnected (which it does
-    when the next client connects). The request is `System.gc()`: a full, stop-the-world
-    collection with the default collector, which does nothing under `-XX:+DisableExplicitGC`.
-
-  The buffer is not unmapped at close directly: event values resolve constant-pool entries from it
-  lazily, and a read after an explicit unmap could crash the JVM
-- **A closed recording could stay mapped after `jfr_close` (#279).** `CloseReleasesMappedFileTest`
-  failed on CI: the file was still mapped after the collection `jfr_close` requests. It was not
-  reproduced on demand (6 of 150 runs once, then 0 of 750), so the two changes below close the gaps
-  found rather than a confirmed cause:
-  - `StreamingChunkParser.close()` shut its chunk parsing pool down without waiting, so its worker
-    threads, whose thread-locals hold the last parse's data, could outlive the call. When a parse
-    failed, `close()` could return while another chunk's task was still running on the file.
-    `close()` now waits up to 5 seconds in all for the pool to terminate and its threads to end,
-    then interrupts the tasks still running and logs a warning for each thread still alive. An
-    interrupted `close()` stops waiting and keeps the interrupt; a `close()` called from one of the
-    parser's own threads (a listener) does not wait. The threads are now named
-    `jafar-chunk-parser-<n>`, numbered across parsers.
-  - `jfr_close`, `hdump_close` and the `--attach` server's release of disconnected clients' sessions
-    request a follow-up collection 500 ms after the last close, on a daemon thread, in case a buffer
-    was still briefly held while the first collection ran. It is requested on every close (closes
-    within 500 ms of each other share one): there is no portable way to ask the JVM whether the file
-    is still mapped
 - **Numbers in tool payloads, reports and shell output followed the JVM default locale (#224).**
   On a ru-RU or de-DE host `jfr_summary` returned `"pct": "66,6%"` and `"topMethod": "... (34,9%)"`,
   `jfr_use` `"Heap 6,3% full after GC"` and `hdump_summary` `"heapSize": "8,9 MB"`, next to JSON
@@ -703,12 +535,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   argument to any subcommand failed in the parse `main` runs before executing, with an uncaught
   picocli exception. It now prints the message and the command's usage and exits 2, as picocli's
   own handler does
-- **`jfr_tsa` put every execution sample under one thread named "unknown"** (#222). It read the
-  thread from `eventThread`, which `jdk.ExecutionSample` and `jdk.NativeMethodSample` do not have;
-  they carry `sampledThread`. Per-thread profiles, `totalThreads` and the active-thread count of
-  `jfr_use` now follow the sampled thread, and events without `sampledThread` (such as
-  `jdk.JavaMonitorEnter` in the blocking correlation) still use `eventThread`. `jfr_diagnose`
-  merges `jfr_tsa`, so it was affected too
 - **`decorateByTime` decorated no sample by default.** Its default thread paths were
   `eventThread/javaThreadId` on both sides, which `jdk.ExecutionSample` does not have, so the
   documented `events/jdk.ExecutionSample | decorateByTime(jdk.JavaMonitorWait, ...)` matched
@@ -716,8 +542,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `jfr_tsa`: `sampledThread` for samples, else `eventThread`. For code reading a parsed query,
   `JfrPath.DecorateByTimeOp.threadPathPrimary`/`threadPathDecorator` are then empty lists (they
   held `eventThread/javaThreadId`)
-- **Stack profiles named a sample's thread differently from `jfr_tsa`.** They read `eventThread`
-  before `sampledThread` and the OS name before the Java name; both now use the same rule
 - **`decorateByTime`/`decorateByKey` rejected a named parameter after `fields=`** with `Expected
   ')'`: `fields=monitorClass, threadPath=...` read `threadPath` as one more field. The tutorial's
   explicit-thread-path example failed this way
@@ -732,118 +556,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file is named by the whole text, and prints a note saying the rest was ignored; `--alias` with no
   name is now an error instead of being dropped; a leading quote without a closing one is part of
   the file name
-- **The build failed to configure on Gradle 9.9** (#228) with `Could not get unknown property
-  'sourceSets' for project ':parser-core' of type ...DefaultProjectDependency`. Three build files
-  read `project(':parser-core').sourceSets` inside `dependencies {}`; they now resolve it outside
-- **`StreamingChunkParser.parse(InputStream)` failed on JDK 13 and later, and read only the first
-  chunk on every JDK.** The Java 13 and 21 versions of `CustomByteBuffer` in the multi-release jar
-  had no `wrap(byte[])`, so the call threw `NoSuchMethodError`; the tests, which run against the
-  plain classes, never saw it. `MultiReleaseOverlayTest` now fails when a versioned class lacks a
-  public or protected member of the class it replaces. On JDK 8, where it ran, the method
-  returned after the first chunk (40,058 of `tck-test.jfr`'s 67,657 events), numbered every chunk
-  1, and parsed nothing from a stream whose `available()` was 0, as a pipe's is while it waits
-  for data. It now reads every chunk until the stream ends, and a stream that ends inside a chunk
-  fails the parse. Each chunk's `ChunkHeader.offset` is its offset in the stream, as on the path
-  parse; and a chunk's buffer grows as its bytes arrive, so a header declaring up to
-  2 GiB on a short stream fails with an `IOException` instead of allocating the whole chunk first
-  (an `OutOfMemoryError`, "Requested array size exceeds VM limit", for the largest size)
-- **`jfr2pprof` lost samples, wrote malformed profiles or crashed on recordings of more than one
-  chunk.** The parser calls the converter's handler from one thread per chunk at the same time, and
-  the converter added samples to an unsynchronized builder. A 32-chunk recording converted to a
-  profile that `go tool pprof` rejected ("multiple functions with same id"), or failed with a
-  `ConcurrentModificationException`; a 9-chunk test recording counted 394,828 of its 400,000
-  samples. The builder is now updated under a lock, with each stack resolved and rendered outside
-  it. The converter now also decodes only the event types its mapping names, and takes
-  `time_nanos` and `duration_nanos` from the chunk headers: the earliest chunk start, to the
-  nanosecond, and the sum of all chunk durations, including chunks without a mapped event.
-  `time_nanos` used to be the start, in whole milliseconds, of whichever chunk delivered an event
-  first
 - **`TypeDiscovery.discoverTypes` always returned an empty map, after decoding every event.** It
   discarded the parser `withParserListener` returns, so its metadata listener was never installed.
   It now reads each chunk's metadata only and skips the events
-- **A typed parse no longer returns `null` for a constant-pool field when another chunk of the
-  recording does not declare the field's type.** The typed parser indexes only the constant pools
-  of types its handlers reference, and kept that set of types, computed from one chunk's metadata,
-  in a field shared by the threads parsing the chunks. When two chunks computed it at the same
-  time, the set from a chunk without the type could be applied to the chunk that has it: its pool
-  was skipped and every reference into it read as `null`, with no error (in `tck-test.jfr`, all
-  1,892 `jdk.GCHeapSummary.when` values of an affected parse). The set is now computed per
-  chunk. A side effect: chunks after the first are filtered too, where they used to
-  index every pool
-- **A typed parser made from `ParsingContextImpl.EMPTY` handed every handler a `null` event.** The
-  constant was initialized before its class had looked up the deserializer factory, so its typed
-  parses had none. `TypedJafarParser.open(path)` and `ParsingContext.create()` were not affected
-- **A chunk's duration was converted as ticks; it is nanoseconds.** `Control.ChunkInfo.duration()`
-  and the Go parser's `ChunkInfo.Duration()` multiplied the header's duration by the tick length.
-  That is the same number only at 1e9 ticks per second: on a JDK 21 recording with a tick
-  frequency of 2.1e9, a chunk that lasted 119.3 ms was reported as 56.8 ms. Both now return the
-  header value. `jfr2pprof` sums these durations for the profile's duration, which was short by
-  the same factor on such recordings
-- **The time window of `jfr_use` and `jfr_tsa` selected nothing.** `startTime` and `endTime` are
-  nanoseconds from the recording's start, and were compared with event start times, which are
-  nanoseconds since the epoch, without converting: a `startTime` excluded nothing and an `endTime`
-  excluded every event. They are now added to the recording's start. An epoch-nanosecond value,
-  as in an event's `startTime`, is accepted too, and the result's `timeWindow` reports
-  `recordingStartEpochNanos`, `startTimeEpochNanos` and `endTimeEpochNanos`, so the reading is
-  visible
 - **JfrPath results were short and differed from run to run on multi-chunk recordings.** Chunks are
   parsed in parallel and every query's consumer updated plain shared state from the chunk threads:
   `events/T | count()` returned 316,700 to 317,233 for 320,000 events of a 32-chunk recording, and
   `sum`, `stats`, `groupBy`, plain row listings, projections, decorations and flame graphs shared
   the defect. The consumers now guard their state (#204)
-- **Untyped parsers made from one `ParsingContext` share their generated deserializers.** The
-  context returned a new deserializer cache for every `run()`, so two untyped parsers of one
-  context, or two runs of one parser, each generated every event deserializer again, although the
-  documentation said the context shares them. The context now owns one cache for all its untyped
-  parses, strategies and `withParallelism` views; it is emptied when it holds more than 4096
-  deserializers. `UntypedJafarParser.open(path)`, which takes no context, keeps a cache per parse
-- **A corrupted or truncated JFR recording is rejected with an `IOException` that says what is
-  wrong with it.** The Java parser followed sizes, counts and offsets from the file without
-  checking them, so a damaged recording failed with whatever the JDK threw on the way
-  (`BufferUnderflowException`, `IllegalArgumentException`, `NullPointerException`,
-  `NegativeArraySizeException`, a bare `RuntimeException("unexpected EOF")`), overflowed the stack
-  on deeply nested metadata, or never returned: a chunk header declaring size 0 left the chunk
-  loop reading the same header forever. It now checks, as the Go parser already did: the chunk
-  header (enough bytes for a header, a size between the header and the bytes left, constant pool
-  and metadata offsets inside the chunk), the checkpoint chain (offsets inside the chunk, no
-  cycles), every count against the bytes that are left (string table, attributes, child elements,
-  constant pools and their entries, arrays, string lengths), metadata nesting (64 levels) and
-  inline value nesting (64 levels), and types and string indices the metadata does not declare.
-  Reads past the end of the data are reported as `EOFException` ("Unexpected end of recording
-  data: read of a varint at position 405 of 405"). `UntypedJafarParser.run()` and
-  `TypedJafarParser.run()` still throw `IOException`; the message and the cause chain changed,
-  the type did not. A metadata class without a `name` attribute is now rejected. Found by the
-  nightly fuzz session; pinned by `MalformedRecordingTest` and `AdversarialOutcomeTest`
-- **Deregistering a handler while `run()` is in progress** no longer fails the parse. With two or
-  more handlers registered, a handler deregistering itself or another handler, or another thread
-  deregistering one, made `run()` throw an `IOException` caused by a
-  `ConcurrentModificationException`, in both the typed and the untyped parser. Handlers are now held
-  in a copy-on-write array read once per event: the event being dispatched may still reach a
-  deregistered handler, at most one per parsing thread, and no later event does. Handlers are also
-  called in registration order now; the order was unspecified before
-- **Registering a typed handler while `run()` is in progress**, or from two threads, wrote plain
-  `HashMap`s the chunk threads were reading. The typed parser's type, factory and handler maps are
-  concurrent now. Whether a handler registered mid-run receives events of that run is still
-  unspecified; register before `run()`
-- **The same untyped handler registered twice** occupied one slot, so closing either registration
-  removed it for both. Registrations are counted: the handler is still called once per event and
-  stays until every registration is closed
-- **A parser and its `withParserListener` copies share their handlers.** Before, the typed copy
-  shared the handler sets that existed when it was made but not later ones, and the untyped copy
-  shared nothing, so a registration could not reliably deregister a handler from a copy. Now a
-  handler registered or deregistered through any of them applies to all, and the handlers are
-  released when the last of them is closed
-- **Typed `HandlerRegistration.destroy`** called a second time, or after the parser was closed,
-  threw a `NullPointerException`; it is idempotent now
-- **Untyped `HandlerRegistration.destroy(wrongParser)`** removed the handler anyway unless
-  assertions were enabled (then it threw an `AssertionError`); it does nothing now, as the typed
-  parser already did and the Javadoc says
-- **Documentation said handlers run "synchronously on the parser thread".** They run concurrently
-  on the chunk parsing threads and must be thread-safe; README, Javadoc, tutorials, LIMITATIONS and
-  PERFORMANCE now say so and state the ordering (file order within a chunk, none between chunks).
-  The untyped examples that tested `Values.get(...) instanceof ArrayType` (never true: `Values.get`
-  returns the backing array) and the `chunkInfo().convertTicks(...)` examples (no such method) are
-  corrected, and the README gained a table of the Java value each JFR field type decodes to
 - **Metadata of multi-chunk recordings: one class per name, every chunk's fields.** Each chunk
   carries its own metadata, and chunks can disagree (a recording can join chunks from different
   writers). `metadata` and `metadata/<type>` listed a class once per chunk, or showed whichever
@@ -885,23 +605,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/tmp/jfr-shell-debug.log` for every event projected, in both shells. The leftover debug hook
   (with its undocumented `jfr.shell.debug` / `JFR_SHELL_DEBUG` switch) is removed; the opt-in
   `-Djfr.shell.query.debug` filter tracing is unchanged
-- **The public untyped parser now honours `UntypedStrategy`** (#124). `UntypedJafarParserImpl.run()`
-  always built the generic `EventStream`; the generated, strategy-aware `EventStreamGenerated`
-  was reachable only from tests and benchmarks. It is now selected through an
-  `UntypedEventStreamFactory` SPI (ServiceLoader) whenever `parser-codegen` is on the classpath,
-  which was safe to do only after the generated path was made to match the generic one. Without
-  `parser-codegen`, or with `-Djafar.untyped.generated=false`, the generic reader is used as
-  before. `UntypedStrategyDispatchTest` observes which reader ran
-- **Build-time handlers read inline structures and pooled strings.** Handlers generated by
-  `jafar-processor` decide each field's read from the accessor's Java type, so they could not read
-  `jdk.types.StackTrace.frames` (inline `StackFrame` structures in JVM recordings) or a `String`
-  accessor for a pooled simple type (`Method.name` and `Class.name` as `jdk.types.Symbol`,
-  `ExecutionSample.state` as `jdk.types.ThreadState`), and interfaces with such fields had to use
-  runtime generation. The storage is now taken from the recording's metadata, once per metadata
-  class: an inline value is read in place by the generated handler of the accessor's type, and a
-  pooled simple type is resolved and unwrapped to its string. Every `jdk.ExecutionSample`'s thread,
-  state and frames now match the runtime-generated handlers. A field no read handles still fails
-  naming it. See [Build-Time Handler Generation](README.md#build-time-handler-generation)
 - **An `if`/`elif` condition that fails to evaluate no longer runs the `else` branch.** Both
   shells printed `Condition evaluation failed: ...` and treated the condition as `false`, so the
   `else` branch ran; in `jfr-shell` the script even ended `Script executed successfully` with exit
@@ -917,21 +620,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The `jfr-shell` TUI shows an open if-block.** The command input's title reads
   `Command ...(1, skipping until endif) >` inside a block that is skipping, as the CLI prompt shows
   `...(1)>`; commands typed there used to produce no output and no sign why
-- **`Control.abort()` stops the whole parse.** The abort flag was per thread, and chunks are
-  parsed on parallel threads, so an abort stopped only its own chunk: on the two-chunk
-  `tck-test.jfr` a handler aborting at its 5th event received 40,063 events with a multi-thread
-  pool, and 6 with a one-thread pool (the next chunk delivered one event before checking the
-  flag). The flag is now shared by every chunk of a run and checked at chunk start, at the
-  metadata and checkpoint callbacks (so a chunk mid-way through its constant pools stops there),
-  and before an event is decoded,
-  in the typed parser and both untyped event streams; the untyped parser also stops calling the
-  remaining handlers of an event once one aborts, as the typed parser always did. The contract,
-  including the at-most-one in-flight event per other thread, is in the `Control.abort()` Javadoc
-- **A failed parse says why.** Chunks are parsed on worker threads, so the cause reached the caller
-  several wrappers deep, and both shells print only the outermost message: every corrupted
-  recording was reported as a bare `Error occurred while parsing JFR recording`. The message now
-  carries the cause, for example `Error occurred while parsing JFR recording: Constant pool
-  jdk.types.Symbol, index 16778023: Unexpected string constant id: 127`. The prefix is unchanged
 - **`empty()` in script conditions no longer reports every map as empty.** `if empty(m)` was
   true for any map variable — `set m = {"a": 1, "b": 2}` or a `toMap()` query result — because
   the condition evaluator handled only scalars and query results and treated every other value
@@ -958,12 +646,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.size`, `.key`, `${v}` — while staying lazy. Whether a query produces a map is decided from the
   query (`QueryEvaluator.producesMap`, one definition shared with `jfr-shell`'s `set`), not from
   the rows: a `top(1)` result is also one row holding a map, and its `${v.size}` stays 1
-- **MCP server no longer loses a response when two are sent at once.** The stdio transport emitted
-  into its Reactor sinks from whichever thread finished a request, and a sink accepts only one
-  producer at a time: a concurrent emit failed with `FAIL_NON_SERIALIZED`, was logged as "Failed
-  to enqueue message", and the response was dropped. The client then waited for its timeout.
-  Two tool calls in flight together were enough to trigger it. Emission into both sinks is now
-  serialized, so every response is written
 - **`jafar-shell script <file>` runs in jafar-shell.** On the command line it was handed to
   jfr-shell, which reads only JFR recordings, so a script that opened a heap dump failed with
   "Unknown root: objects". It now runs in the unified shell with jfr-shell's arguments (`-` for
@@ -1037,13 +719,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `jdk.ThreadAllocationStatistics` by a field it does not have; `map-operations.jfrs` echoed a
   `${...}` it never defined. The same queries were corrected in the scripting, script-execution and
   command-recording guides
-- **Published fat jars no longer arrive twice on Maven Central.** Every shadow-jarred module
-  (`jafar-shell`, `jfr-mcp`, `jafar-tools`, `jafar-parser`) published the identical fat jar as both
-  the main artifact and the shadow plugin's `-all` classifier — measured `0.28.0` cost of that
-  was about 77 MiB per release (the shell artifact published ~180 MB per release in total). The
-  publication now carries one jar: the `-all` variant stays only where it is a genuinely
-  different artifact (a self-contained installer jar for the LLM plugin), never a duplicate of
-  the main one
 - **The bundled plugin catalog is actually used now.** `PluginRegistry.get` never looked at the
   catalog bundled in the jar — the advertised offline fallback was dead data, so an offline user
   could not install backends at all unless the remote registry fetch happened to succeed. `get`
@@ -1056,7 +731,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plugin's POM (compile and runtime scopes, nearest-wins conflicts, BOM-managed versions) and
   copies every dependency jar into the plugin's storage, where the plugin classloader already
   looks
-
+- **A broken installed provider jar no longer takes down discovery (#216).** A provider that
+  fails to load (a missing class, a failing static initializer, no usable constructor) threw
+  `ServiceConfigurationError` past every handler, so one bad LLM or JFR backend jar broke every
+  LLM command or JFR backend discovery at start-up. Broken providers are now skipped and reported:
+  `llm status` and `backend list` print a "Failed to load" section, `auto` selection skips them,
+  and an explicit selection of one says which providers failed to load
+- **The JDK backend recovers chunk-local types on multi-chunk recordings (#203).** Recordings whose
+  chunks reuse a type id for different types (Datadog profiler recordings, for example) collapsed
+  under `RecordingFile`'s single id table, so `metadata class <name>` and
+  `show metadata/<name>` reported such types missing. The JDK backend now recovers them from the
+  event stream (a scan capped at 2M events) and warns once per recording, pointing at the jafar
+  backend for exact per-chunk metadata
+- **Heap dump dominators and retained sizes were wrong on long linked lists (#259).** The iterative
+  dominator computation stopped at its stagnation guard on long doubly linked lists and left each
+  node "dominated" by its predecessor (49,977 wrong `LinkedList` nodes on a 1.47M-object dump). It
+  is now Lengauer-Tarjan on dense indexes, checked against a by-definition oracle, and the full
+  dominator tree of that dump takes 573 ms instead of 36.3 s
+- **`jafar-shell`: a bare query runs, and HdumpPath paths to root start at static fields (#126).**
+  A query typed without `show` (`objects | count`) on the current session now runs as one, and
+  `pathToRoot` reaches objects held only by a static field: the path starts at the referenced object,
+  with `static <class>.<field>` as its field name
 
 ### Security
 - **`llm.api-key` is no longer written or shown in full.** In both shells and the TUI: a line
@@ -1065,13 +760,129 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recording writes it as a comment without the value; `set`'s confirmation, `vars` and
   `vars --info` show `<hidden, ends in "TAIL">`. The stored value is unchanged
 
+### Repository and build
+- **Work budgets** (`gradle/work-budgets.properties`, the `workTest` tasks of `parser-core` and
+  `parser-codegen`) - a ratchet gate on how much work a parse does, counted rather than timed:
+  chunks started and read, events read and decoded, varints read, values skipped, constant-pool
+  entries indexed and decoded, for eight untyped and typed entry points on `tck-test.jfr` and
+  `test-ap.jfr`. A test-only agent in `test-support` counts entries into named parser methods; no
+  parser code changes. Counts are exact and identical across runs, chunk-pool sizes and JDKs; a
+  count above its budget fails, one below fails with "re-tighten". Raising a count needs
+  `Work-Budget: <reason>` in the PR body (`scripts/work-budget-check.sh`, the `work-budget` job).
+  Catches algorithmic regressions such as a type filter decoding what it drops; constant-factor
+  ones change no counter. See [doc/plans/work-budgets.md](doc/plans/work-budgets.md)
+- **`perf-ab` workflow** (`.github/workflows/perf-ab.yml`, driver `scripts/perf_ab_run.sh`) - an
+  advisory A/B performance report: a PR with the `perf-ab` label is benchmarked against its merge
+  base on one runner, in base/head/head/base rounds (`QueryPushdownBenchmark`, 3 forks per round),
+  `scripts/perf_ab.py` gives each benchmark a verdict, and a benchmark with a significant change
+  gets one JFR-profiled fork per side (2048-frame stacks) compared with `jfr-shell compare`. The
+  report goes to the job summary and the `perf-ab` artifact; it never fails on a timing result.
+  Also on demand (`workflow_dispatch`, any two refs) and on `perf/*` branches. A benchmark class
+  the PR changed is not compared. Until a calibration is committed every verdict reads
+  `uncalibrated`. See [doc/plans/perf-ab.md](doc/plans/perf-ab.md)
+- **`perf-ab` PR comment** (`.github/workflows/perf-ab-comment.yml`) - after a perf-ab run on a
+  PR, one comment with the verdict table and the significant attributed frames, edited in place
+  on later runs. It runs from the default branch and never runs the PR's code: the comment is
+  rebuilt from the run's `report.json` and attribution JSON by `scripts/perf_ab_comment.py`, which
+  type-checks every value and escapes every name, and `scripts/perf_ab_post.py` takes the PR from
+  the run's metadata, never from the artifact. Active once merged: `workflow_run` fires only for
+  workflows on the default branch
+- **`scripts/perf_ab_calibrate.py`** - derives `perf_ab.py`'s calibration from at least 10 A/A
+  perf-ab runs (base = head): per benchmark, `min_effect` = 1.5 x the largest |ratio - 1| seen and
+  `noise_bound` = 1.5 x the largest spread of fork means, rounded up to 0.005. Refuses runs that
+  are not A/A, too few runs, and inconsistent benchmark sets. The procedure is in
+  [doc/plans/perf-ab.md](doc/plans/perf-ab.md), section 3.8; the calibration file follows once the
+  runs exist on the runner
+- **`scripts/perf-ab-calibration.json`** - the perf-ab calibration from ten A/A runs on GitHub
+  runners (three AMD EPYC models, both round orders, no p < 0.01 in 60 tests): minimum effects of
+  4-5% and noise bounds of 12.5-33.5% per `QueryPushdownBenchmark` method. perf-ab verdicts on PRs
+  now read `slower`, `faster` or `no change detected` instead of `uncalibrated`
+- **The build failed to configure on Gradle 9.9** (#228) with `Could not get unknown property
+  'sourceSets' for project ':parser-core' of type ...DefaultProjectDependency`. Three build files
+  read `project(':parser-core').sourceSets` inside `dependencies {}`; they now resolve it outside
+- **Published fat jars no longer arrive twice on Maven Central.** Every shadow-jarred module
+  (`jafar-shell`, `jfr-mcp`, `jafar-tools`, `jafar-parser`) published the identical fat jar as both
+  the main artifact and the shadow plugin's `-all` classifier — measured `0.28.0` cost of that
+  was about 77 MiB per release (the shell artifact published ~180 MB per release in total). The
+  publication now carries one jar: the `-all` variant stays only where it is a genuinely
+  different artifact (a self-contained installer jar for the LLM plugin), never a duplicate of
+  the main one
+- **Javadoc jars drop ~4 MiB each.** They were up to 90% javadoc's own bundled DejaVu web
+  fonts; excluded at jar-packaging for every published module's docs
+
+## [core/v0.30.0] - 2026-11-29
+
+The core plane: `jafar-parser` (`parser-core`, `parser-codegen`), `jafar-tools` and
+`jafar-gradle-plugin`, with the Go module tagged `go-parser/v0.30.0` at the same commit.
+
+### Added
+- **`@GenerateJfrType`: the typed interface generated from a `jdk.jfr.Event` class (#89)** - on a
+  `jdk.jfr.Event` subclass, `jafar-processor` writes the `@JfrType` interface (`<Class>Jfr`, or
+  the name given) with an accessor per recorded field: the class's non-static, non-transient fields
+  and its superclasses' non-private ones, of a primitive type, `String` or `Thread`, named as JFR
+  names them (a valid `@jdk.jfr.Name`, else the field's name), plus
+  `startTime()`, `duration()` and `eventThread()`; `Thread` values use a `JfrThread` interface
+  generated once per package. Its handler is generated as for any `@JfrType` interface, so events
+  are read lazily into a reused instance: no event class instance is created. See the
+  [README](README.md#or-generate-the-interface-from-your-jdkjfrevent-class).
+- **`UntypedJafarParser.handleHeaders(TypeFilter, EventHeaderHandler)`** - a handler that receives
+  each event's type, size and `startTime` without the event being decoded. An event only header
+  handlers want is skipped like an unwanted one, except that its `startTime` is read: the fields
+  before it are skipped and the value is converted as a decoded event's is, so the two are equal.
+  A type without a `long startTime` field gets `UntypedJafarParser.EventHeaderHandler.NO_START_TIME`. Header and value
+  handlers can share a parse. While a header handler is registered, a start-time range skips no
+  chunk
+- **`UntypedJafarParser.countEvents()` and `countEvents(TypeFilter)`** - event counts per type
+  name, read from the headers; no event's payload is read, not even its `startTime`. On
+  `QueryPushdownBenchmark`'s 124.8 MB, 32-chunk recording: 91 ms, against 451-477 ms when every
+  event is decoded and counted in a handler
+- **Go parser: `Options.OnEventHeader`, `Options.HeaderFilter` and `Parser.CountEvents`** - the same
+  header delivery, with the same `startTime` rule (`jfr.NoStartTime`). On the same recording
+  `CountEvents`, which reads no `startTime` either, took 140-161 ms in 23 of 24 runs (one 206 ms),
+  decoding every event 1,883-2,032 ms. Skipping the `startTime` read made `CountEvents` 32% faster
+  (`benchstat`, n=10, p=0.000)
+- **`EventStream`, `EventStreamGenerated` and `UntypedEventStreamFactory.Sink` have a
+  `select(context, typeId, type, size, ctl)` hook** next to the three-argument one, which it calls
+  by default. It is called with the chunk's stream at the start of the event's payload, and an
+  override may read from it. One that returns a selection must leave the stream there, since the
+  event is decoded from there; one that returns `null` may leave it anywhere within the event, and
+  the stream is put back at the payload's start before the chunk parser listener sees the event
+- **`UntypedJafarParser.handle(TypeFilter, EventHandler)`** - registers a handler for the event
+  types a filter accepts. An event is decoded only if some registered handler wants its type, so
+  the others cost their header and nothing more. The filter is asked once per chunk and type. An
+  undecodable event of a type nobody wants is no longer reported, because it is never decoded. The
+  Go parser's `Options.TypeFilter` has done the same since it was written
+- **`TypeFilter.named(...)`** - a filter accepting event types by exact name, for the common case
+- **`UntypedJafarParser.handle(TypeFilter, TimeRange, EventHandler)` and `TimeRange`** - a handler
+  can say which start times it wants, and the parser skips every chunk that ends before the range
+  begins: such a chunk costs its header and metadata, and its constant pools and events are not
+  read. The range is a hint, so the handler still checks `startTime`. Only the range's lower bound
+  skips anything: an event is written when it is committed and can start long before its chunk
+  (36 minutes, for `datadog.HeapLiveObject` in a Datadog recording), so a chunk that starts after
+  the range is always read
+- **Go parser: `Options.StartTime` and `Options.OnChunkSkipped`** - the same chunk skipping, with
+  the same rule
+- **`ParsingContext.withParallelism(int)`** - a context sharing the original's caches whose parsers
+  read chunks on the given number of threads. `withParallelism(1)` delivers events one at a time, in
+  file order, so handlers need no synchronization. The default is one thread per processor (see Changed)
+- **`ParsingContext.parallelism()`** - the value given to `withParallelism`, or `0` for the default.
+  `JFRSession`'s own scans (metadata, chunk ids, constant pool types) now size their chunk pool
+  from it; they used the default pool whatever the session's context said
+- **`HandlerRegistration` is `AutoCloseable`**: `close()` deregisters the handler without the
+  parser argument `destroy(JafarParser)` needed. `destroy` is deprecated
+- **`Values.resolvedDeepCollapsed(Map)` and `ComplexType.isSimpleType()`** (#108). Resolves
+  constant-pool references to JFR simple types (`jdk.types.ThreadState`, ...) to their scalar, as
+  the typed API does, decided by the recording's metadata rather than a `size() == 1` guess.
+  `resolvedDeep` and `getValue()` are unchanged
+
 ### Changed
-- **`count()` without a filter reads event headers only, and analyses count once** - an
-  unfiltered `count()` and `countAllEventTypes` count from the event headers
-  (`UntypedJafarParser.countEvents`) instead of decoding every event, and each top-level
-  analysis (`diagnose`, `summary`, `exceptions`, `hotmethods`, `use`, `tsa`) counts the recording
-  once instead of once per detector and nested analysis (10 times in one `diagnose`). Phase 0 of
-  [doc/plans/jfr-sidecar-index.md](doc/plans/jfr-sidecar-index.md)
+- **The parser uses one thread per processor by default** - `StreamingChunkParser.defaultParallelism()`
+  was `max(availableProcessors - 2, 1)`, 2 threads on 4 processors; it is now
+  `availableProcessors`. On a 4-processor machine and a 4.16 GB recording, 4 threads walked the
+  headers, decoded one type and decoded every event 1.6-1.7x faster than 2, and 6 or 8 were no
+  faster than 4. Pass `ParsingContext.withParallelism(n)` to keep processors free. The allocation
+  gate now pins `-XX:ActiveProcessorCount=2` (still a 2-thread pool). See
+  [doc/performance/ParserParallelism.md](doc/performance/ParserParallelism.md)
 - **Varints are decoded by a loop the JIT inlines, and a header's `startTime` costs less.** The
   unrolled decoder (354 bytes of bytecode) was too large to inline, and in its compiled body the
   reads of bytes 2 to 9 stayed calls, so every multi-byte varint, a `startTime` among them, paid
@@ -1083,25 +894,229 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Decoding every event was 436-453 → 378-388 ms in the first run but within the noise in the
   second; the skip-only path did not change measurably. Reading the 8 bytes at a varint's start at once and decoding them without branches
   was measured too and was slower than the loop
-- **`chunks/<n>` and `chunk <n> show` address a chunk by the `index` `chunks` lists** (1-based,
-  in file order), which is also what tab completion offers and what `chunks --range` filters on.
-  They took a 0-based position, so `chunks/1` showed the second chunk and the last chunk could
-  not be shown by its listed index. `chunks/0` now matches no chunk
-- **`constants --summary` and `constants/<type>` no longer read the event section.** They need
-  only a chunk's constant pools, which are complete after its last checkpoint; on a 10.8 MB,
-  800,000-event recording each call takes about a quarter of the time it did
-- **`llm.*` settings in `jafar-shell` are scoped like other variables**, as they are in
-  `jfr-shell`: set while a session is open they belong to that session; `set --global` keeps them
-  for the whole shell. The LLM commands read the session's value first, then the global one
-- **`CommandRecorder` moved** from `jfr-shell`'s `io.jafar.shell.cli` to `shell-core`'s
-  `io.jafar.shell.core.scripting`; jfr-shell's recordings are unchanged
-- **`ScriptRunner`, `VariableSubstitutor`, `ConditionEvaluator` and `ConditionalState` moved** from
-  `jfr-shell`'s `io.jafar.shell.cli` to `shell-core`'s `io.jafar.shell.core.scripting`;
-  `ScriptRunner` now takes a line dispatcher (`dispatcher::dispatch`) instead of a
-  `CommandDispatcher` and an unused `IO`
-- **Javadoc jars drop ~4 MiB each.** They were up to 90% javadoc's own bundled DejaVu web
-  fonts; excluded at jar-packaging for every published module's docs
-- **The MCP server jar drops from 38.2 MiB to 13.2 MiB.**** Four cuts, all content-level (the jar
+- **An undecodable event fails the untyped parse (#135).** Before, the event's half-built map was
+  delivered and the rest of the chunk silently skipped (a corrupted string in event 7 of 20 lost
+  12 events, and the parse returned normally). The parse now fails with the reason, or the event
+  is skipped explicitly where a listener asks for that
+
+### Fixed
+- **Docs: `jafar-processor` must be built from the parser's own version.** The README paired the
+  0.29.0 parser with a processor built from `main`, whose generated factories do not compile
+  against 0.29.0; it now builds the processor at the release tag, or publishes the parser from
+  the same checkout. `@GenerateJfrType`, which 0.29.0 lacks, has a reproducible walk-through in
+  the [Typed API tutorial](doc/parser/TypedAPITutorial.md#generating-the-interface-from-your-event-class).
+- **jfr2pprof named a frame without a class `.sendto`** - with the default `{class}.{method}`
+  format a native frame (no class) kept the separator. It is now `sendto`, the same as the name read
+  from the recording; the text between `{class}` and `{method}` goes with a missing class in any
+  format
+- **`StreamingChunkParser.parse(InputStream)` failed on JDK 13 and later, and read only the first
+  chunk on every JDK.** The Java 13 and 21 versions of `CustomByteBuffer` in the multi-release jar
+  had no `wrap(byte[])`, so the call threw `NoSuchMethodError`; the tests, which run against the
+  plain classes, never saw it. `MultiReleaseOverlayTest` now fails when a versioned class lacks a
+  public or protected member of the class it replaces. On JDK 8, where it ran, the method
+  returned after the first chunk (40,058 of `tck-test.jfr`'s 67,657 events), numbered every chunk
+  1, and parsed nothing from a stream whose `available()` was 0, as a pipe's is while it waits
+  for data. It now reads every chunk until the stream ends, and a stream that ends inside a chunk
+  fails the parse. Each chunk's `ChunkHeader.offset` is its offset in the stream, as on the path
+  parse; and a chunk's buffer grows as its bytes arrive, so a header declaring up to
+  2 GiB on a short stream fails with an `IOException` instead of allocating the whole chunk first
+  (an `OutOfMemoryError`, "Requested array size exceeds VM limit", for the largest size)
+- **`jfr2pprof` lost samples, wrote malformed profiles or crashed on recordings of more than one
+  chunk.** The parser calls the converter's handler from one thread per chunk at the same time, and
+  the converter added samples to an unsynchronized builder. A 32-chunk recording converted to a
+  profile that `go tool pprof` rejected ("multiple functions with same id"), or failed with a
+  `ConcurrentModificationException`; a 9-chunk test recording counted 394,828 of its 400,000
+  samples. The builder is now updated under a lock, with each stack resolved and rendered outside
+  it. The converter now also decodes only the event types its mapping names, and takes
+  `time_nanos` and `duration_nanos` from the chunk headers: the earliest chunk start, to the
+  nanosecond, and the sum of all chunk durations, including chunks without a mapped event.
+  `time_nanos` used to be the start, in whole milliseconds, of whichever chunk delivered an event
+  first
+- **A typed parse no longer returns `null` for a constant-pool field when another chunk of the
+  recording does not declare the field's type.** The typed parser indexes only the constant pools
+  of types its handlers reference, and kept that set of types, computed from one chunk's metadata,
+  in a field shared by the threads parsing the chunks. When two chunks computed it at the same
+  time, the set from a chunk without the type could be applied to the chunk that has it: its pool
+  was skipped and every reference into it read as `null`, with no error (in `tck-test.jfr`, all
+  1,892 `jdk.GCHeapSummary.when` values of an affected parse). The set is now computed per
+  chunk. A side effect: chunks after the first are filtered too, where they used to
+  index every pool
+- **A typed parser made from `ParsingContextImpl.EMPTY` handed every handler a `null` event.** The
+  constant was initialized before its class had looked up the deserializer factory, so its typed
+  parses had none. `TypedJafarParser.open(path)` and `ParsingContext.create()` were not affected
+- **A chunk's duration was converted as ticks; it is nanoseconds.** `Control.ChunkInfo.duration()`
+  and the Go parser's `ChunkInfo.Duration()` multiplied the header's duration by the tick length.
+  That is the same number only at 1e9 ticks per second: on a JDK 21 recording with a tick
+  frequency of 2.1e9, a chunk that lasted 119.3 ms was reported as 56.8 ms. Both now return the
+  header value. `jfr2pprof` sums these durations for the profile's duration, which was short by
+  the same factor on such recordings
+- **Untyped parsers made from one `ParsingContext` share their generated deserializers.** The
+  context returned a new deserializer cache for every `run()`, so two untyped parsers of one
+  context, or two runs of one parser, each generated every event deserializer again, although the
+  documentation said the context shares them. The context now owns one cache for all its untyped
+  parses, strategies and `withParallelism` views; it is emptied when it holds more than 4096
+  deserializers. `UntypedJafarParser.open(path)`, which takes no context, keeps a cache per parse
+- **A corrupted or truncated JFR recording is rejected with an `IOException` that says what is
+  wrong with it.** The Java parser followed sizes, counts and offsets from the file without
+  checking them, so a damaged recording failed with whatever the JDK threw on the way
+  (`BufferUnderflowException`, `IllegalArgumentException`, `NullPointerException`,
+  `NegativeArraySizeException`, a bare `RuntimeException("unexpected EOF")`), overflowed the stack
+  on deeply nested metadata, or never returned: a chunk header declaring size 0 left the chunk
+  loop reading the same header forever. It now checks, as the Go parser already did: the chunk
+  header (enough bytes for a header, a size between the header and the bytes left, constant pool
+  and metadata offsets inside the chunk), the checkpoint chain (offsets inside the chunk, no
+  cycles), every count against the bytes that are left (string table, attributes, child elements,
+  constant pools and their entries, arrays, string lengths), metadata nesting (64 levels) and
+  inline value nesting (64 levels), and types and string indices the metadata does not declare.
+  Reads past the end of the data are reported as `EOFException` ("Unexpected end of recording
+  data: read of a varint at position 405 of 405"). `UntypedJafarParser.run()` and
+  `TypedJafarParser.run()` still throw `IOException`; the message and the cause chain changed,
+  the type did not. A metadata class without a `name` attribute is now rejected. Found by the
+  nightly fuzz session; pinned by `MalformedRecordingTest` and `AdversarialOutcomeTest`
+- **Deregistering a handler while `run()` is in progress** no longer fails the parse. With two or
+  more handlers registered, a handler deregistering itself or another handler, or another thread
+  deregistering one, made `run()` throw an `IOException` caused by a
+  `ConcurrentModificationException`, in both the typed and the untyped parser. Handlers are now held
+  in a copy-on-write array read once per event: the event being dispatched may still reach a
+  deregistered handler, at most one per parsing thread, and no later event does. Handlers are also
+  called in registration order now; the order was unspecified before
+- **Registering a typed handler while `run()` is in progress**, or from two threads, wrote plain
+  `HashMap`s the chunk threads were reading. The typed parser's type, factory and handler maps are
+  concurrent now. Whether a handler registered mid-run receives events of that run is still
+  unspecified; register before `run()`
+- **The same untyped handler registered twice** occupied one slot, so closing either registration
+  removed it for both. Registrations are counted: the handler is still called once per event and
+  stays until every registration is closed
+- **A parser and its `withParserListener` copies share their handlers.** Before, the typed copy
+  shared the handler sets that existed when it was made but not later ones, and the untyped copy
+  shared nothing, so a registration could not reliably deregister a handler from a copy. Now a
+  handler registered or deregistered through any of them applies to all, and the handlers are
+  released when the last of them is closed
+- **Typed `HandlerRegistration.destroy`** called a second time, or after the parser was closed,
+  threw a `NullPointerException`; it is idempotent now
+- **Untyped `HandlerRegistration.destroy(wrongParser)`** removed the handler anyway unless
+  assertions were enabled (then it threw an `AssertionError`); it does nothing now, as the typed
+  parser already did and the Javadoc says
+- **Documentation said handlers run "synchronously on the parser thread".** They run concurrently
+  on the chunk parsing threads and must be thread-safe; README, Javadoc, tutorials, LIMITATIONS and
+  PERFORMANCE now say so and state the ordering (file order within a chunk, none between chunks).
+  The untyped examples that tested `Values.get(...) instanceof ArrayType` (never true: `Values.get`
+  returns the backing array) and the `chunkInfo().convertTicks(...)` examples (no such method) are
+  corrected, and the README gained a table of the Java value each JFR field type decodes to
+- **The public untyped parser now honours `UntypedStrategy`** (#124). `UntypedJafarParserImpl.run()`
+  always built the generic `EventStream`; the generated, strategy-aware `EventStreamGenerated`
+  was reachable only from tests and benchmarks. It is now selected through an
+  `UntypedEventStreamFactory` SPI (ServiceLoader) whenever `parser-codegen` is on the classpath,
+  which was safe to do only after the generated path was made to match the generic one. Without
+  `parser-codegen`, or with `-Djafar.untyped.generated=false`, the generic reader is used as
+  before. `UntypedStrategyDispatchTest` observes which reader ran
+- **Build-time handlers read inline structures and pooled strings.** Handlers generated by
+  `jafar-processor` decide each field's read from the accessor's Java type, so they could not read
+  `jdk.types.StackTrace.frames` (inline `StackFrame` structures in JVM recordings) or a `String`
+  accessor for a pooled simple type (`Method.name` and `Class.name` as `jdk.types.Symbol`,
+  `ExecutionSample.state` as `jdk.types.ThreadState`), and interfaces with such fields had to use
+  runtime generation. The storage is now taken from the recording's metadata, once per metadata
+  class: an inline value is read in place by the generated handler of the accessor's type, and a
+  pooled simple type is resolved and unwrapped to its string. Every `jdk.ExecutionSample`'s thread,
+  state and frames now match the runtime-generated handlers. A field no read handles still fails
+  naming it. See [Build-Time Handler Generation](README.md#build-time-handler-generation)
+- **`Control.abort()` stops the whole parse.** The abort flag was per thread, and chunks are
+  parsed on parallel threads, so an abort stopped only its own chunk: on the two-chunk
+  `tck-test.jfr` a handler aborting at its 5th event received 40,063 events with a multi-thread
+  pool, and 6 with a one-thread pool (the next chunk delivered one event before checking the
+  flag). The flag is now shared by every chunk of a run and checked at chunk start, at the
+  metadata and checkpoint callbacks (so a chunk mid-way through its constant pools stops there),
+  and before an event is decoded,
+  in the typed parser and both untyped event streams; the untyped parser also stops calling the
+  remaining handlers of an event once one aborts, as the typed parser always did. The contract,
+  including the at-most-one in-flight event per other thread, is in the `Control.abort()` Javadoc
+- **A failed parse says why.** Chunks are parsed on worker threads, so the cause reached the caller
+  several wrappers deep, and both shells print only the outermost message: every corrupted
+  recording was reported as a bare `Error occurred while parsing JFR recording`. The message now
+  carries the cause, for example `Error occurred while parsing JFR recording: Constant pool
+  jdk.types.Symbol, index 16778023: Unexpected string constant id: 127`. The prefix is unchanged
+- **Untyped parsing decodes int arrays and stores primitive array elements unboxed (#133)**, in
+  Java and Go, and the generated untyped path reads them as the generic path does
+- **Constant pool gaps are reported, not silent (#143, #149, #157).** In Go, a reference to an
+  entry after an unreadable one resolved to nil; it is now an event error, and a checkpoint's
+  constant pool error reaches `OnError` once, not twice. In Java, a pool of a type the metadata does
+  not declare fails the parse. Both parsers now check that a checkpoint's constant pools end where
+  its size says (`Checkpoint at N: constant pools end at X, but the event size S says it ends at
+  Y`), as the JDK does; that check exposed a `TypeSkipper` bug that skipped a `byte[]` field of a
+  simple type as one byte
+- **Typed parsing: build-time and runtime handlers on real recordings (#211, #214, #230, #231,
+  #238, #239, #241, #243, #244, #245, #246, #251).** The referenced-type closure and pool type ids
+  are resolved per chunk; a build-time factory no longer silences handlers of another interface;
+  build-time handlers resolve pools and skip fields as the runtime generator does (a typed-parity
+  gate now checks the two together); several accessors may read one JFR field, pooled or inline;
+  an accessor may return a simple type's interface; interfaces from child class loaders are
+  implemented; default methods are left alone and unreadable accessors get clear stubs; and
+  `jafar-processor` emits straight-line reads for known field layouts
+
+## [mcp/v0.30.0] - 2026-11-29
+
+The `jfr-mcp` server. It embeds the updated shell-core and the parser 0.30.0: the JfrPath,
+HdumpPath, pprof and OTLP query changes under v0.30.0 apply to `jfr_query`, `hdump_query`,
+`pprof_query` and `otlp_query` as well, and the parser's under core/v0.30.0.
+
+### Added
+- **MCP tools for live streams: `jfr_stream_open`, `jfr_stream_next`, `jfr_stream_close` (#186)**
+  jfr-mcp reads a running JVM's events, by `pid` on the server's machine or over `jmx`
+  (`host:port`), with jfr-shell's `tail` filters. MCP has no push for tool results, so the client
+  pulls: `jfr_stream_next` returns the events since the last call (up to `maxEvents`, waiting up
+  to `waitMs`), or the aggregate over every matching event so far, with the drop count and
+  whether the stream ended. A stream belongs to the client that opened it; a client may have 8 open, the server 32.
+  The live-streaming classes (discovery, the live session, JMX attach) moved from jfr-shell to
+  shell-core, and `tail` and the tools share one engine, `LiveQuery`. See
+  [Live streams](doc/mcp/Tutorial.md#live-streams-jfr_stream_open-jfr_stream_next-jfr_stream_close).
+- **Cross-format compare: `profile_compare` and pprof sides in `compare`** - a JFR recording or a
+  pprof profile can be compared against either. The MCP tool `profile_compare` takes
+  `{format: jfr|pprof, sessionId}` per side (each format numbers its sessions from 1), plus
+  `sampleType`, `minDeltaPct`, `limit`, `inclusiveFrames` and `allowMixedSamplers`; `jfr_compare`
+  is unchanged apart from dotted method names (see Changed). `compare` reads a pprof side when run
+  from the `jafar-shell` jar, with `--sample-type`, `--baseline-sample-type`,
+  `--candidate-sample-type`, `--allow-mixed-samplers` and `--list-sample-types` (a JFR side is
+  listed by its bare event type, as `--event-type` takes it); misusing an option exits 2 with the
+  usage. Shares come from the chosen sample type's values, the significance test from observation
+  counts: the column itself when it counts samples, its producer partner (`samples/count` beside
+  `cpu/nanoseconds`, `<x>-samples` beside `<x>-time`), or the summed values divided by the period
+  once; allocation object counts (`alloc_objects`) are scaled estimates and never count as trials.
+  With none of these nothing is called significant. Sample types named `cpu*` are CPU and `wall*`
+  wall clock. With a pprof side, CPU against wall clock is refused unless allowed, allocation
+  against CPU or wall always; two recordings are compared as `jfr_compare` compares them (a note,
+  exit 0), by both `compare` and `profile_compare`. The default pprof sample type is the first CPU
+  one, else the first, and the result says which and where its counts came from. Slashed Java names
+  in a pprof profile are dotted only when the profile looks JVM-originated (a `<init>`, `<clinit>`,
+  `$$Lambda` or `.java`/`.kt`/`.scala` function), so Go names such as `encoding/json.Marshal` stay
+  as stored, and a trailing `:<line>` (jfr2pprof's `includeLineNumbers`) is not part of a frame's
+  name. pprof records no truncation, so inclusive moves are judged with a note. The comparison is now `ProfileCompare` in
+  `io.jafar.shell.core.compare`; `JfrCompare` reads recordings, `PprofProfileReader` (`pprof-shell`)
+  reads profiles, and a module offers its reader through `ShellModule.profileReader()`. See
+  [doc/plans/cross-format-compare.md](doc/plans/cross-format-compare.md)
+- **OTLP profiles in `compare` and `profile_compare`** - an OTLP profiles file (`.otlp`) can be
+  compared against a JFR recording, a pprof profile or another OTLP file: `compare` reads it from
+  the `jafar-shell` jar, and `profile_compare` takes `{format: otlp, sessionId}` for a session
+  `otlp_open` opened. `OtlpProfileReader` (`otlp-shell`) follows the pprof reader's rules. A file's
+  sample types are its profiles' distinct `type/unit` pairs (`--list-sample-types`,
+  `--sample-type`); the selected type reads every profile of that type. Counts come from a `count`
+  sample type (not an allocation or lock one), one per sample timestamp, or values over the period.
+  async-profiler's agent sample-type names (`perf_events` with a `perf_events/ns` period, `itimer`,
+  `ctimer`, `wall`, `object_sampler`, `malloc_tracer`, `lock_tracer`) have their kinds, and its
+  frame-type marks (`byte[]_[i]`, `_[k]`) are not part of a frame's name. Checked against real
+  async-profiler 4.6 files (`otlp-shell/src/test/resources/real/`): one run as JFR, OTLP and pprof
+  gives identical frames and counts
+- **`pprof_open` reads uncompressed profiles (#128)**, detected from the file's first bytes rather
+  than its name: Go writes gzip, other producers write the same protobuf uncompressed
+- **The MCP guidance contract (#121)**: tool names, descriptions and schemas, prompts and resources
+  are pinned in `jfr-mcp/src/test/resources/mcp-contract.json`, so a change to any of them is a
+  reviewed diff
+
+### Changed
+- **`jfr_compare` and `jfr-shell compare` report dotted class names** - a frame's `method` was the
+  class name as the recording stores it, `java/lang/String.indexOf`; it is now
+  `java.lang.String.indexOf`, so it matches the same frame read from a pprof profile. Native frames
+  keep their symbol. A script that matches `method` values against slashed names must change
+- **The MCP server jar drops from 38.2 MiB to 13.2 MiB.** Four cuts, all content-level (the jar
   stays self-contained for `java -jar` and the E2E harness): the heap tools depend on
   `it.unimi.dsi:fastutil-core` (the subset fastutil itself publishes — the full jar was 51% of
   the server jar); the embedded fastutil copy is then trimmed to the exact static closure of
@@ -1116,24 +1131,218 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inside `shell-core` now loads lazily — backend discovery only reads the plugin directory.
   jetty (the `--attach` SSE bridge) and the MCP SDK's jackson/reactor/schema stack remain by
   design
-- **No LLM backend ships inside the shell.** The Anthropic backend's SDK alone outweighed the
-  rest of the release jar; the OpenAI-compatible backend (`openai` and `ollama` — two profiles
-  of one small JDK-HttpClient adapter) never needed the jar at all. Both are standalone
-  artifacts on the llm releases now (`llm-anthropic`, `llm-openai`), cataloged and installed at
-  the first explicit use: select a backend (`set llm.backend = anthropic | openai | ollama`)
-  and the first `ask` prints the same "Downloading from Maven repositories..." step the JFR
-  backend selection already has; `llm.backend = auto` never installs anything; air-gapped
-  machines install from files (`--install-plugin`, recipe in doc/cli/LlmSetup.md). The
-  no-backend configuration remains fully supported — the SPI degrades to a clear message.
-  `jafar-shell` drops to a 9.3 MiB artifact whose manifest's `Embedded-Modules` line names every
-  io.btrace module and version the build embedded
-- **Release versioning is tag-derived** — the project version comes from git tags
-  (`gradle/version-from-tag.gradle`), not from a number baked into `build.gradle`. A build exactly
-  on `vX.Y.Z` reports `X.Y.Z`; any other build reports `<newest vX.Y.Z tag>-SNAPSHOT`. Releasing
-  means cutting a tag; the manual version bumps in `build.gradle`,
-  `jafar-gradle-plugin/build.gradle`, the post-release SNAPSHOT bump and the pre-tag
-  `jfr-shell-plugins.json` edit are all gone — the release workflow commits the plugin catalog
-  update to `main` itself
+- **`jfr_open` counts events only with `scan=true` (#128)**: otherwise `totalEvents` is null and
+  `countsNote` says how to get real counts
+
+### Fixed
+- **Docs: when a shared daemon releases a departed client's sessions.** doc/mcp/Daemon.md said a
+  client's sessions close when it disconnects; they close when the next client connects, or when
+  the daemon stops (the daemon learns which clients are gone only then). It now says so, and
+  covers live streams too.
+- **`jfr_use`'s summary called recordings healthy without grounds (#297).** `overallAssessment`
+  weighed only the resources' saturation shares, which only the CPU section reports (thread-state
+  blocking or container throttling, in percent). With none (a JDK recording outside a container,
+  whose CPU saturation is not measured, or one without `jdk.CPULoad` whose samples are all RUNNABLE) it said `HEALTHY`,
+  and the insights "system appears healthy"; and it said `HEALTHY` or `ACCEPTABLE` beside the
+  bottlenecks the insights listed (memory pressure, contention, queue saturation). Any listed
+  bottleneck now makes it `NEEDS_ATTENTION`, named in `summary.bottlenecks`; with no share and no
+  bottleneck it is `UNKNOWN`, with a `note` pointing to each resource's utilization and assessment,
+  and the insight says there is no verdict. A measured share of 0% with no bottleneck is still
+  `HEALTHY`.
+- **The thread-state analyses never matched a JDK recording's states (#276).** JDK recordings name
+  HotSpot's thread statuses (`STATE_RUNNABLE`, `STATE_BLOCKED_ON_MONITOR_ENTER`, `STATE_SLEEPING`,
+  ...), and `jfr_tsa` (and the `tsa` analysis of jfr-shell's `ask`), its thread assessments and
+  `jfr_use`'s thread-state CPU fallback compared them with `RUNNABLE`, `BLOCKED`, `WAITING`, so
+  nothing matched: without `jdk.CPULoad`, `jfr_use` reported 0% of samples runnable. A state is now
+  named by the `Thread.State` it is (a sleep or a timed park or wait is `TIMED_WAITING`, a park or
+  wait `WAITING`, a monitor enter `BLOCKED`), and so are the Datadog profiler's `CONTENDED`
+  (`BLOCKED`), `PARKED` (`WAITING`) and `SLEEPING` (`TIMED_WAITING`); `jfr_tsa`'s
+  `stateDistribution`, `topThreadsByState` and `stateBreakdown` keys change with them (`RUNNABLE`
+  for `STATE_RUNNABLE`). HotSpot's samplers record running threads only, so a JDK recording's
+  samples are all `RUNNABLE` whatever the threads did. When every sample is `RUNNABLE` the analyses
+  no longer read anything into it: `jfr_tsa` adds a `stateNote`, reports each thread's assessment as
+  `NOT_APPLICABLE`, emits no state pattern or problematic thread (the `jdk.JavaMonitorEnter`
+  correlation still applies), and the `jfr_use` fallback reports utilization and saturation as `N/A`
+  with the reason. JfrPath filters still compare the names the recording holds (#288). `jfr_use` on
+  a recording that does not declare `jdk.CPULoad` at all (one not written by the JDK) failed with
+  "Event type 'jdk.CPULoad' not found"; it now falls back to the thread states too (the memory and
+  I/O sections still fail that way: #291).
+- **`jfr-mcp --attach` waited out its handshake timeout when a reconnect's stream ended (#321).**
+  If the daemon's stream ended while the bridge waited for the answer to its replayed `initialize`,
+  nothing woke the wait: the client's request waited the whole timeout (10 seconds) before the bridge
+  tried a new session. The wait now ends with the stream, and the retry follows at once.
+- **OTLP: stacks, attributes and values of real files** - OtlpPath (`show samples`, the `otlp_*`
+  MCP tools) took OTLP table indices as one-based and resolved every stack, location, function and
+  attribute to the entry before it; opentelemetry-proto v1.10.0 puts each table's zero value at
+  index 0 and async-profiler 4.6 writes it, so indices are absolute. A sample's value is now the sum
+  of its values, or its timestamp count when it has none (`jfrconv -o otlp` writes one value per
+  timestamp, or none), not its first value. The OTLP parser refuses older `v1development` layouts
+  (opentelemetry-proto v1.7.0, which async-profiler 4.1 writes; v1.8.0 and v1.9.0 samples with
+  attributes) instead of misreading them
+- **Compare judged Go mutex and block profiles on scaled contention counts** - Go writes period 1
+  for both whatever the sampling rate, and each sampled contention is already multiplied by the
+  rate, so `contentions` divided by the period read as a count of samples (1,430 "samples" for 286
+  sampled events at `SetMutexProfileFraction(5)`) and moves were called significant. Lock columns,
+  like allocation ones, now never give counts: shares are reported, nothing is judged. Found on real
+  Go 1.24 profiles, now fixtures in `pprof-shell/src/test/resources/real/`
+- **async-profiler's allocation, lock and native-memory pprof columns had no sampler kind** -
+  `jfrconv` (4.1) names them `allocations`, `locks` and `malloc`; read as `UNKNOWN`, an
+  async-profiler allocation profile was compared against a CPU profile with a note instead of being
+  refused. They are now allocation and lock kinds. The "observation counts unknown" reason and note
+  no longer claim a count column or period is missing when the profile has one that does not count
+  samples
+- **`jfr-mcp --attach` could send the client a second response to its `initialize` (#318).** When
+  the bridge reconnects after losing its session (a restarted daemon, a dropped stream) it replays
+  the client's `initialize` and hides the daemon's reply. It kept one hidden id for all its
+  connections and cleared it when a replay timed out, so a reply that came late, on the stream of
+  the attempt that had given up, went to the client as a second response with the `initialize` id;
+  read while the next attempt waited, it would have released that attempt before its own session was
+  initialized. The hidden id and its wait now belong to each connection, and a timed-out attempt
+  keeps hiding its late reply.
+- **The jfr-mcp `leak-hunt` prompt's retained-size queries did not run (#289).** `classes` rows have
+  no `retained` column, and step 3 (`classes | sortBy(retained desc) | top(20)`) failed with "Field
+  'retained' is not available on classes". Step 6 joined classes `by=class` (on the `classes` root
+  that names `className`, which a classes row does not have, so every `allocCount` was null) and
+  then filtered on `retained > 10MB`, which returned no rows at all. Both now rank `objects |
+  groupBy(className, agg=sum, value=retainedSize)`, and step 6 joins those groups `by=className` and
+  keeps the classes with allocation samples. The same broken examples in the LLM language reference
+  (`ask`), doc/cli/AskTutorial.md and doc/hdumppath.md are corrected.
+- **jfr-mcp wrote the parser's wrappers as Java beans (#283).** `jfr_query` rows hold the untyped
+  parser's `ArrayType` and `ComplexType`, which the result's Jackson mapper, and the MCP SDK for the
+  structured content, wrote as beans: a stack trace's `frames` came out as `{"array": [...], "type":
+  "[Ljava.lang.Object;"}` and every constant as `{"simpleType": ..., "value": ...}`. Every tool
+  result is now made of plain values first: a wrapper becomes what it holds, an array becomes a
+  list, map keys keep their order, and a non-finite `double` or `float` becomes `null` (Jackson
+  wrote the string `"NaN"` or `"Infinity"` where a number belongs). Constants nested inside keep
+  their wrapper maps (`"name": {"string": "libmPow"}`), as the cells of `show --format json` do
+- **`jfr_use` memory and I/O failed on recordings that do not declare the JDK's types (#291).** A
+  JfrPath query naming an event type the recording does not declare throws "Event type ... not
+  found", and `jfr_use` queried `jdk.GCHeapSummary`, `jdk.GCPhasePause` and the four I/O types by
+  name, so on a recording not written by the JDK the memory and I/O sections reported "Failed to
+  analyze ..." instead of no data. They now query only the types the recording declares, and with no
+  heap figures the memory section's `assessment` is `UNKNOWN` instead of `HEALTHY`. The CPU
+  section's `jdk.CPULoad` query gets the same guard in PR #292.
+- **Compare kept the hidden-class address in the form `Handler$$Lambda.0x00007fd6a823c220`** - the
+  address after a dot, as `tck-test.jfr` stores hidden lambda classes, was not removed, so the same
+  lambda had a different name in each run. It is now removed like the `/0x...` form
+- **`jfr_use` and `jfr_diagnose` called a count "% of CPU time spent waiting or blocked" (#263).**
+  `cpu.saturation.value` held the sum of the `jdk.ContainerCPUThrottling` counters
+  (`"unit": "slices"`) or, without `jdk.CPULoad`, the number of samples in blocking states, and the
+  insight and the finding read it as a percentage: on `test-dd.jfr` "Investigate thread blocking:
+  16356.0% of CPU time spent waiting/blocked". The sum was wrong too: those counters are the
+  cgroup's running totals, so throttling is the change between readings. The value is now a
+  percentage (`"unit": "%"`) with `"source"` saying what it measures:
+  - `"containerThrottling"`: the share of CFS periods throttled between the throttling readings
+    nearest the window, which can cover more than the window (`measuredFromEpochNanos`/
+    `measuredToEpochNanos`); on `test-dd.jfr` 84.3%, 506 of 600 periods over 59.9 s. Intervals
+    with inconsistent counters (one decreased, more periods throttled than elapsed, or periods
+    counted between two readings at the same instant) are skipped
+    and counted in `intervalsSkipped`. The value is `"N/A"` for a window that ends before it
+    starts, with fewer than two readable readings, when no interval covers the window, when every
+    interval is skipped, or when no period elapsed.
+  - `"threadStates"`: the share of samples in blocking states.
+
+  Throttling is reported as such, with raising the container's CPU limit as the action, instead of
+  sending the agent to `jfr_tsa`, and the summary's `overallAssessment` only weighs a saturation
+  given in percent
+- **Case-insensitive matching broke under a Turkish locale (#264).** Every `toLowerCase()` and
+  `toUpperCase()` in the shipped modules used the JVM default locale, and under tr-TR `"I"`
+  lower-cases to a dotless `"ı"` and `"i"` upper-cases to a dotted `"İ"`. `jfr_list_types` with
+  `filter=initial` found no types (`jdk.InitialSystemProperty` became `jdk.ınitialsystemproperty`),
+  and `gcroots/jni_global | count` gave 0: `JNİ_GLOBAL` names no root type, and the lookup
+  swallows the error and returns no rows. All 155 calls in `*/src/main` (one of them in
+  `test-recordings`) and the two `String::toLowerCase`/`toUpperCase` method references now pass
+  `Locale.ROOT`, and arch rule (j) fails the build on a new case mapping without a locale
+  (`doc/agents/Gates.md`)
+- **`jfr_close` left the recording locked on Windows (#227).** In 0.29.0 a static cache keyed by
+  metadata class (`TemporalNormalizer.NORM_CACHE`) kept the memory-mapped buffers of recordings
+  that `jfr_summary` or `jfr_exceptions` had read reachable, so a closed `.jfr` stayed mapped, and
+  on Windows could not be deleted, moved or overwritten, until the MCP server exited; `jcmd GC.run`
+  did not help. #131 removed that cache. Three causes remained:
+  - Resolving a constant-pool value after its chunk was closed (as `jfr_query` does for its result
+    rows, or any caller that keeps events past `run()`) cached a slice of the file in the resolving
+    thread's `ThreadLocal`, which kept the file mapped until that thread exited.
+    `RecordingStream.close()` now empties every thread's cache, and a closed stream no longer
+    caches.
+  - A heap dump read on one thread and closed on another stayed mapped the same way: `HeapDump`
+    kept each thread's view of the buffer in a `ThreadLocal` that `close()` cleared only for the
+    closing thread. The MCP server runs tool calls on a pool of long-lived threads, so this was
+    the usual case. `close()` now releases every thread's view.
+  - A closed file stayed mapped until the next garbage collection, since the JDK unmaps a buffer
+    only after one. `jfr_close` and `hdump_close` now request a collection, and so does the
+    `--attach` server when it releases the sessions of clients that disconnected (which it does
+    when the next client connects). The request is `System.gc()`: a full, stop-the-world
+    collection with the default collector, which does nothing under `-XX:+DisableExplicitGC`.
+
+  The buffer is not unmapped at close directly: event values resolve constant-pool entries from it
+  lazily, and a read after an explicit unmap could crash the JVM
+- **A closed recording could stay mapped after `jfr_close` (#279).** `CloseReleasesMappedFileTest`
+  failed on CI: the file was still mapped after the collection `jfr_close` requests. It was not
+  reproduced on demand (6 of 150 runs once, then 0 of 750), so the two changes below close the gaps
+  found rather than a confirmed cause:
+  - `StreamingChunkParser.close()` shut its chunk parsing pool down without waiting, so its worker
+    threads, whose thread-locals hold the last parse's data, could outlive the call. When a parse
+    failed, `close()` could return while another chunk's task was still running on the file.
+    `close()` now waits up to 5 seconds in all for the pool to terminate and its threads to end,
+    then interrupts the tasks still running and logs a warning for each thread still alive. An
+    interrupted `close()` stops waiting and keeps the interrupt; a `close()` called from one of the
+    parser's own threads (a listener) does not wait. The threads are now named
+    `jafar-chunk-parser-<n>`, numbered across parsers.
+  - `jfr_close`, `hdump_close` and the `--attach` server's release of disconnected clients' sessions
+    request a follow-up collection 500 ms after the last close, on a daemon thread, in case a buffer
+    was still briefly held while the first collection ran. It is requested on every close (closes
+    within 500 ms of each other share one): there is no portable way to ask the JVM whether the file
+    is still mapped
+- **Numbers in tool payloads, reports and shell output followed the JVM default locale (#224).**
+  On a ru-RU or de-DE host `jfr_summary` returned `"pct": "66,6%"` and `"topMethod": "... (34,9%)"`,
+  `jfr_use` `"Heap 6,3% full after GC"` and `hdump_summary` `"heapSize": "8,9 MB"`, next to JSON
+  numbers written with a dot, so a client parsing the strings failed or misread them. Every
+  `String.format`, `formatted` and `printf` in the shipped modules now passes `Locale.ROOT`, and so
+  does every fixed `DateTimeFormatter.ofPattern`. A `timerange(format=...)`/`asDateTime(format=...)`
+  pattern is formatted in `Locale.US` on every machine: with `MMM` or `EEE` it printed "Aug." and
+  "Di." under de-DE and Cyrillic names under ru-RU. Output is unchanged on an en-US machine; other
+  English locales now get the US conventions too (`PM` rather than `pm`/`p.m.`, US week numbering
+  for `w`/`W`/`Y`/`e`/`c`, US zone abbreviations). The time zone is still the machine's. Under a
+  locale with non-ASCII digits (ar-EG, fa-IR, ...) jafar-processor's `%d` template generated
+  `requireStorage(metadata, metaField, ٠, ...)`, which does not compile; it now writes ASCII
+  digits. Arch rule (j) fails the build on a new default-locale call (`doc/agents/Gates.md`)
+- **`jfr_compare` and `jfr-shell compare` treated a JVM-generated frame as a different frame in
+  each recording.** Hidden classes carry a per-run address (`LambdaForm$MH/0x00007f2e141a1000`) and
+  lambda classes a per-run number (`Foo$$Lambda$14`), so every such frame read as gone from one
+  recording and new in the other: in a comparison of two JVM runs they took the top four
+  inclusive rows at about 99 points each. Both parts are now left out of frame names, so the same
+  frame keeps one name; lambdas of one class that differ only in them become one frame. So are
+  javac's per-compilation numbers in synthetic accessors (`access$300`, for code compiled for Java
+  8) and lambda bodies (`lambda$main$0`): between two builds of #250 the same accessor was
+  `access$400` and then `access$300`, and read as -53 and +57 points
+- **`jfr_tsa` put every execution sample under one thread named "unknown"** (#222). It read the
+  thread from `eventThread`, which `jdk.ExecutionSample` and `jdk.NativeMethodSample` do not have;
+  they carry `sampledThread`. Per-thread profiles, `totalThreads` and the active-thread count of
+  `jfr_use` now follow the sampled thread, and events without `sampledThread` (such as
+  `jdk.JavaMonitorEnter` in the blocking correlation) still use `eventThread`. `jfr_diagnose`
+  merges `jfr_tsa`, so it was affected too
+- **Stack profiles named a sample's thread differently from `jfr_tsa`.** They read `eventThread`
+  before `sampledThread` and the OS name before the Java name; both now use the same rule
+- **The time window of `jfr_use` and `jfr_tsa` selected nothing.** `startTime` and `endTime` are
+  nanoseconds from the recording's start, and were compared with event start times, which are
+  nanoseconds since the epoch, without converting: a `startTime` excluded nothing and an `endTime`
+  excluded every event. They are now added to the recording's start. An epoch-nanosecond value,
+  as in an event's `startTime`, is accepted too, and the result's `timeWindow` reports
+  `recordingStartEpochNanos`, `startTimeEpochNanos` and `endTimeEpochNanos`, so the reading is
+  visible
+- **MCP server no longer loses a response when two are sent at once.** The stdio transport emitted
+  into its Reactor sinks from whichever thread finished a request, and a sink accepts only one
+  producer at a time: a concurrent emit failed with `FAIL_NON_SERIALIZED`, was logged as "Failed
+  to enqueue message", and the response was dropped. The client then waited for its timeout.
+  Two tool calls in flight together were enough to trigger it. Emission into both sinks is now
+  serialized, so every response is written
+- **`jfr-mcp --attach` failed a request it was redelivering after a dropped session (#153).** When
+  the daemon dropped the session, the bridge could fail the client's next request while it was
+  still being retried on a new session; it is now left to that retry
+
+## [0.11.0 to 0.29.0]
+
+Changes released in 0.11.0 through 0.29.0, which were cut without a section of their own.
 
 ### Added
 - **`ask` — an LLM inside the shell** (`llm-anthropic` and `llm-openai` modules,
@@ -1292,6 +1501,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already means mebibytes. Size suffixes are unchanged.
 
 ### Changed
+- **Release versioning is tag-derived** — the project version comes from git tags
+  (`gradle/version-from-tag.gradle`), not from a number baked into `build.gradle`. A build exactly
+  on `vX.Y.Z` reports `X.Y.Z`; any other build reports `<newest vX.Y.Z tag>-SNAPSHOT`. Releasing
+  means cutting a tag; the manual version bumps in `build.gradle`,
+  `jafar-gradle-plugin/build.gradle`, the post-release SNAPSHOT bump and the pre-tag
+  `jfr-shell-plugins.json` edit are all gone — the release workflow commits the plugin catalog
+  update to `main` itself
 - **`jfr_diagnose` runs the analyses it previously only recommended** - it now executes the USE and TSA
   passes in-process and merges their findings. New `depth` parameter (`quick` skips both). The response
   keeps `recommendations` and moves the old human-readable strings to `headlines`; `findings` is now the
@@ -1304,6 +1520,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `doc/agents/Verification.md` records how to know a change works in this repository — eight rules,
   each with the case file that produced it, drawn from bugs that shipped or nearly shipped while
   their tests were green.
+- **Modular structure / API-SPI separation** for the pprof and HPROF format support
+  - Heap dump analysis operations (dominator tree, retained sizes, class-instances index)
+    promoted to the `io.jafar.hdump.api.HeapDump` interface; `hdump-shell` no longer
+    references `io.jafar.hdump.impl` classes
+  - Protobuf wire-format decoding (`ProtoUtil`) moved from `shell-core` to `parser-core`
+    (`io.jafar.utils`), removing the parser-on-shell dependency for pprof/OTLP readers
+- **Backend plugin versioning** - Plugins now follow main project version
+  - `jfr-shell-jdk` and `jfr-shell-jafar` sync with main project version
+  - API compatibility enforced via japicmp for breaking change detection
 
 ### Fixed
 - **`groupBy` on a field the event type does not have returned zero rows and no complaint.** An
@@ -1351,7 +1576,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Documentation understated the MCP server** - `jfr-mcp/README.md` and `doc/mcp/Tutorial.md` listed 13
   JFR-only tools; the server registers 37 across JFR, HPROF, pprof and OTLP. `AGENTS.md` omitted the
   `hdump_*` family.
-
 - **go-parser module** - Pure Go port of the untyped JFR parser (`github.com/btraceio/jafar/go-parser`)
   - Standalone Go module in `go-parser/`, kept out of the Gradle build; no external dependencies
   - Same value model as the Java untyped API: events as `map[string]any`, lazy per-chunk
@@ -1375,19 +1599,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `pprof-shell`, `jfr-mcp`, and `jfr2pprof` now consume the parser API instead of shell internals
 - **otlp-parser module** - Standalone OTLP profiling parser extracted from `otlp-shell`
   - Public API in `io.jafar.otlp.api` (`OtlpParser`, `OtlpProfile`); wire decoding in `io.jafar.otlp.internal`
-
-### Changed
-- **Modular structure / API-SPI separation** for the pprof and HPROF format support
-  - Heap dump analysis operations (dominator tree, retained sizes, class-instances index)
-    promoted to the `io.jafar.hdump.api.HeapDump` interface; `hdump-shell` no longer
-    references `io.jafar.hdump.impl` classes
-  - Protobuf wire-format decoding (`ProtoUtil`) moved from `shell-core` to `parser-core`
-    (`io.jafar.utils`), removing the parser-on-shell dependency for pprof/OTLP readers
-- **Backend plugin versioning** - Plugins now follow main project version
-  - `jfr-shell-jdk` and `jfr-shell-jafar` sync with main project version
-  - API compatibility enforced via japicmp for breaking change detection
-
-### Fixed
 - **CI dependency resolution** - `jfr-shell` now depends on the released `dev.tamboui:*:0.2.0`
   instead of the expired `0.2.0-SNAPSHOT`, which is no longer resolvable from any snapshot repository
 - **jfr-mcp publishing** - Fixed Maven Central artifact to use shadowJar
