@@ -38,9 +38,12 @@ push it to `main`.
 
 Run `scripts/release.sh [--dry-run] [plane] <major|minor|patch>` - it derives the version from
 that plane's newest tag, applies the branch policy (release branches are a shell-plane thing;
-every other plane tags from the default branch) and pushes. Dry-run first. Hand-tagging
-`git tag <plane>/vX.Y.Z` is a fallback for when the script cannot be used (see the bootstrap in
-"Version planes"); do not hand-tag as a habit.
+every other plane tags from the default branch) and pushes. Dry-run first. A plane's first tag
+needs nothing special: a plane never tagged derives its number from the newest `vX.Y.Z` (see
+"Version planes"), and the script tags it like any other. Hand-tagging is a fallback for when
+the script cannot run (no `gh` login, for example): run what its dry run prints, `git tag -a
+<tag> -m "Release X.Y.Z"` and `git push origin <tag>` (for a shell minor, the `release/X.Y._`
+branch too). Do not hand-tag as a habit.
 
 **A plane's tag triggers the release workflow**, which publishes **that plane's artifacts
 only** (that is the point of the split: a tag re-ships what changed in it, not every artifact at

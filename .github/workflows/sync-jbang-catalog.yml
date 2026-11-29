@@ -14,22 +14,32 @@ jobs:
   sync-pending-updates:
     runs-on: ubuntu-latest
     steps:
-      - name: Get latest release
+      - name: Get the newest shell-plane release
         id: latest-release
         uses: actions/github-script@v7
         with:
           script: |
-            const latestRelease = await github.rest.repos.getLatestRelease({
+            // The newest shell-plane release (bare vX.Y.Z), not GitHub's "latest"
+            // release: since the plane split a core/, mcp/ or llm-*/ release can be
+            // the latest one, and this retry would then never run for the shell's
+            // aliases. Each plane's own aliases are updated by release.yml when it
+            // releases; this only retries when Maven Central lagged then.
+            const releases = await github.paginate(github.rest.repos.listReleases, {
               owner: context.repo.owner,
               repo: context.repo.repo,
+              per_page: 100,
             });
-
-            const tagName = latestRelease.data.tag_name;
-            if (!/^v\d+\.\d+\.\d+$/.test(tagName)) {
-              console.log(`Latest release tag '${tagName}' is not a valid semver tag`);
+            const shell = releases
+              .filter((r) => !r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name))
+              .map((r) => ({ r, v: r.tag_name.slice(1).split('.').map(Number) }))
+              .sort((a, b) => b.v[0] - a.v[0] || b.v[1] - a.v[1] || b.v[2] - a.v[2]);
+            if (shell.length === 0) {
+              console.log('No shell-plane release (vX.Y.Z) found');
               return { version: null };
             }
+            const latestRelease = { data: shell[0].r };
 
+            const tagName = latestRelease.data.tag_name;
             const version = tagName.replace(/^v/, '');
             const createdAt = latestRelease.data.created_at;
 

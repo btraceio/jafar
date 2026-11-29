@@ -30,8 +30,9 @@ lands. No version number is ever edited; a release is made by tagging.
    version from the newest tag of the plane, tags, pushes. Dry-run first is the standing
    practice.
 
-Do **not** hand-run `git tag` unless the automation cannot do it (see the bootstrap case in
-RELEASING.md). The tag pushes trigger the release workflow, which:
+Do **not** hand-run `git tag` unless the script cannot run; then run exactly what its dry run
+prints (RELEASING.md, "Tag the plane's release"). The tag pushes trigger the release workflow,
+which:
 - publishes **only that plane's artifacts** to Maven Central (Sonatype)
 - moves **only that plane's entries** in `jfr-shell-plugins.json` (committed to `main`, never a
   downgrade) and in [btraceio/jbang-catalog](https://github.com/btraceio/jbang-catalog) (its
