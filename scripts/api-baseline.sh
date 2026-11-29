@@ -135,6 +135,32 @@ is_cached() {
     [[ "$want" == "$have" ]]
 }
 
+# maven_url <artifactId> <version>: where the baseline jar lives
+maven_url() {
+    printf '%s/io/btrace/%s/%s/%s-%s.jar\n' \
+        "${JAFAR_MAVEN_REPO_URL:-https://repo1.maven.org/maven2}" "$1" "$2" "$1" "$2"
+}
+
+# maven_absent <artifactId> <version>: the repository answers that the jar does not exist (HTTP
+# 404, or no such file in a file:// repository). Any other failure (429, 5xx, no network) is not
+# absence: the caller then fails on the fetch, rather than quietly moving the baseline
+maven_absent() {
+    local code rc=0
+    code=$(curl -sS -r 0-0 -o /dev/null -w '%{http_code}' "$(maven_url "$1" "$2")" 2>/dev/null) || rc=$?
+    [[ "$code" == 404 ]] || [[ "$rc" == 37 ]]
+}
+
+# previous_tag <tag>: the newest well-formed tag of the same shape (bare vX.Y.Z,
+# or <plane>/vX.Y.Z) older than <tag>; empty when there is none
+previous_tag() {
+    local tag="$1" prefix=""
+    [[ "$tag" == */* ]] && prefix="${tag%/*}/"
+    git for-each-ref "refs/tags/${prefix}v[0-9]*" --format='%(refname:short)' \
+        | grep -E "^${prefix}v[0-9]+\.[0-9]+\.[0-9]+\$" \
+        | sort -rV \
+        | awk -v t="$tag" 'found { print; exit } $0 == t { found = 1 }'
+}
+
 # fetch_maven <surface> <artifactId> <version> <tag>
 fetch_maven() {
     local s="$1" a="$2" v="$3" tag="$4"
@@ -287,6 +313,25 @@ main() {
             tag_rows="$tag_rows$tag"$'\t'"$surface"$'\t'"$project"$'\n'
         else
             version=$(derive "$plane" --baseline "$surface")
+            # A release tag whose artifact is not on Maven Central yet (still
+            # syncing, or its publish failed) is not a baseline anyone can
+            # depend on: compare against the release before it, saying so. One
+            # step only; when that one is missing too, fetch_maven fails on the
+            # newest URL as before
+            if maven_absent "${baseline#maven:}" "$version"; then
+                local prev prev_version
+                prev=$(previous_tag "$tag")
+                # the version of 'v0.29.0' and of 'core/v0.29.0' alike: drop any plane, then the v
+                prev_version="${prev##*/}"
+                prev_version="${prev_version#v}"
+                if [[ -n "$prev" ]] && ! maven_absent "${baseline#maven:}" "$prev_version"; then
+                    printf 'api-baseline: %s: %s is not on Maven Central (%s: not found);' \
+                        "$surface" "$tag" "$(maven_url "${baseline#maven:}" "$version")"
+                    printf ' comparing against %s, the release before it\n' "$prev"
+                    tag="$prev"
+                    version="$prev_version"
+                fi
+            fi
             fetch_maven "$surface" "${baseline#maven:}" "$version" "$tag"
         fi
     done <<<"$rows"

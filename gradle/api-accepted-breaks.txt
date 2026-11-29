@@ -17,13 +17,5 @@
 # as extracted from build/reports/api-compat/<surface>.txt, produced by
 # scripts/api-baseline.sh && ./gradlew apiCompat.
 #
-# The day-one list below is the minimal set of incompatible changes the
-# branch base (b160129a) already carries against its derived baselines
-# (measured by the step-1 base run): three members of the pprof Sample API.
-# The step-1 PR body carries an API-Break: statement for it (D5).
-# reason: pre-gate change — ec635ff7 "pprof: single-phase decode with unboxed sample arrays (#123)" removed the List-based Sample constructor (git log v0.29.0..b160129a -- pprof-parser/src/main/java/io/jafar/pprof/api/PprofProfile.java)
-pprof|***! MODIFIED CLASS: PUBLIC STATIC FINAL io.jafar.pprof.api.PprofProfile$Sample  (not serializable)|---! REMOVED CONSTRUCTOR: PUBLIC(-) PprofProfile$Sample(java.util.List<java.lang.Long>, java.util.List<java.lang.Long>, java.util.List<io.jafar.pprof.api.PprofProfile$Label>)
-# reason: pre-gate change — ec635ff7 switched the accessor from List<Long> to unboxed long[] (git log v0.29.0..b160129a -- pprof-parser/src/main/java/io/jafar/pprof/api/PprofProfile.java)
-pprof|***! MODIFIED CLASS: PUBLIC STATIC FINAL io.jafar.pprof.api.PprofProfile$Sample  (not serializable)|***! MODIFIED METHOD: PUBLIC long[](<- <java.lang.Long>) (<-java.util.List(<- <java.lang.Long>)) locationIds()
-# reason: pre-gate change — ec635ff7 switched the accessor from List<Long> to unboxed long[] (git log v0.29.0..b160129a -- pprof-parser/src/main/java/io/jafar/pprof/api/PprofProfile.java)
-pprof|***! MODIFIED CLASS: PUBLIC STATIC FINAL io.jafar.pprof.api.PprofProfile$Sample  (not serializable)|***! MODIFIED METHOD: PUBLIC long[](<- <java.lang.Long>) (<-java.util.List(<- <java.lang.Long>)) values()
+# No accepted breaks: the day-one pprof Sample entries (ec635ff7, #123) were deleted once
+# v0.30.0, which carries that change, became the shell plane's baseline tag.

@@ -256,6 +256,48 @@ EOF
 OUT=$( (parse_surfaces "$R/surfaces-badproj.txt") 2>&1 ) && RC=0 || RC=$?
 expect "project without ':' refused" "1" "$RC"
 
+# Fallback: a newest release tag whose jar is not on Maven Central (still syncing, or its publish
+# failed, as v0.30.0's shell publish did) is replaced by the release before it, saying so; one
+# step only.
+mkrepo
+tag v0.29.0
+commit next
+tag v0.30.0
+tag core/v0.29.0
+commit after-tags
+mk_m2 jafar-shell 0.29.0 # v0.30.0's jar never reached the repository
+cat >"$R/surfaces-fallback.txt" <<'EOF2'
+shell :shell-core shell maven:jafar-shell pkg:io.jafar.shell.backend
+EOF2
+OUT=$( (cd "$R" && JAFAR_MAVEN_REPO_URL="file://$R/m2" \
+    "$script" --surfaces "$R/surfaces-fallback.txt" --out "$R/out-fallback") 2>&1 ) && RC=0 || RC=$?
+expect "missing newest baseline falls back: exits 0" "0" "$RC"
+expect "fallback says which tag is missing and what replaces it" "1" \
+    "$(grep -c 'shell: v0.30.0 is not on Maven Central.*comparing against v0.29.0, the release before it' <<<"$OUT")"
+expect "fallback stamp: version" "0.29.0" "$(stamp_get "$R/out-fallback/shell/BASELINE" version)"
+expect "fallback stamp: tag" "v0.29.0" "$(stamp_get "$R/out-fallback/shell/BASELINE" tag)"
+
+# ... but only one step: with v0.29.0's jar missing too, the newest URL is still the failure
+rm -rf "$R/m2"
+OUT=$( (cd "$R" && JAFAR_MAVEN_REPO_URL="file://$R/m2" \
+    "$script" --surfaces "$R/surfaces-fallback.txt" --out "$R/out-fallback2") 2>&1 ) && RC=0 || RC=$?
+expect "both missing: exits 1" "1" "$RC"
+expect "both missing: names the newest URL" "1" \
+    "$(grep -cF "failed to fetch file://$R/m2/io/btrace/jafar-shell/0.30.0/jafar-shell-0.30.0.jar" <<<"$OUT")"
+
+# An unreachable repository is not absence: no fallback, the fetch of the newest fails
+OUT=$( (cd "$R" && JAFAR_MAVEN_REPO_URL="http://127.0.0.1:9/m2" \
+    "$script" --surfaces "$R/surfaces-fallback.txt" --out "$R/out-fallback3") 2>&1 ) && RC=0 || RC=$?
+expect "unreachable repository: exits 1" "1" "$RC"
+expect "unreachable repository: no fallback" "0" "$(grep -c 'comparing against' <<<"$OUT")"
+expect "unreachable repository: names the newest URL" "1" \
+    "$(grep -cF "failed to fetch http://127.0.0.1:9/m2/io/btrace/jafar-shell/0.30.0/jafar-shell-0.30.0.jar" <<<"$OUT")"
+
+# A plane tag falls back within its own plane, never to another plane's or a bare tag
+expect "previous_tag stays in the plane" "core/v0.29.0" \
+    "$( (cd "$R" && source "$script" && git tag core/v0.30.0 && previous_tag core/v0.30.0) )"
+expect "previous_tag of the oldest is empty" "" "$( (cd "$R" && source "$script" && previous_tag v0.29.0) )"
+
 rm -rf "$R" 2>/dev/null || true
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
