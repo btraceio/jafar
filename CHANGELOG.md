@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   files a "Maven Central sync failed" issue once per release, not on every run. The catalog edits
   are `scripts/jbang-catalog.sh`, shared with `release.yml`, and never move an entry down: an
   older line's release, or a catalog moved ahead by hand, is left as it is
+- **`install.sh --dev` installs the development snapshot again (#348).** `jfr-mcp/install.sh`
+  (run by `install.sh --dev` and `JFR_MCP_DEV=1`) installed `jfr-mcp-dev@btraceio`, an alias the
+  JBang catalog renamed to `jfr-mcp-latest`, and its Claude Desktop and Claude Code hints named it
+  too. It now installs `jfr-mcp-latest@btraceio` as the `jfr-mcp-dev` command (`jbang app install
+  --name jfr-mcp-dev`), so the command, the `jafar-mcp-dev` daemon unit and the stable `jfr-mcp`
+  are as before, and the hints name `jfr-mcp-latest@btraceio`
 
 ## [v0.30.0] - 2026-11-29
 
