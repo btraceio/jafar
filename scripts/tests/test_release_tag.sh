@@ -39,5 +39,22 @@ else
     echo "FAIL release.yml does not take the plane and version from scripts/release-tag.sh"; fail=$((fail + 1))
 fi
 
+# Releasing an existing tag again (workflow_dispatch release_tag): every job that builds or
+# reads the release checks out the tag, not the branch the run was started from. The jobs that
+# do: publish-maven, publish-backends-only, create-release and the Go module tag (4); prepare
+# reads only scripts/ from the run's ref, update-plugin-catalog commits to main on purpose
+tag_checkouts=$(grep -c 'ref: \${{ needs.prepare.outputs.version_tag }}' "$wf")
+if grep -q '^      release_tag:' "$wf" && grep -q 'RELEASE_TAG_INPUT' "$wf" && [ "$tag_checkouts" -ge 4 ]; then
+    echo "ok   release_tag dispatch: the input, and the tag checked out by the 4 release jobs"; pass=$((pass + 1))
+else
+    echo "FAIL release_tag dispatch wiring: input or tag checkouts missing ($tag_checkouts of 4)"; fail=$((fail + 1))
+fi
+if grep -q 'GITHUB_REF_NAME\|github.sha' "$wf"; then
+    echo "FAIL release.yml reads the run's own ref or commit, which a release_tag dispatch does not release"
+    fail=$((fail + 1))
+else
+    echo "ok   release.yml names the release by the tag, never by the run's own ref"; pass=$((pass + 1))
+fi
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

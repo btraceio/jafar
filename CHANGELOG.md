@@ -779,7 +779,11 @@ attribute names each embedded module and version.
   is, so the publish job compared the derived `0.30.0` with `v0.30.0` and stopped before
   publishing; it had not run on a shell tag since the plane split (#122). The plane and version
   now come from `scripts/release-tag.sh`, tested, and the GitHub release is created only after
-  the plane's artifacts are published (it was created even when the publish failed)
+  the plane's artifacts are published (it was created even when the publish failed). A tag
+  whose run failed in the workflow is released again with the manual run's new `release_tag`
+  input, which builds from the tag with the current workflow (RELEASING.md). The API gate's
+  baseline (`scripts/api-baseline.sh`) falls back one release, saying so, when the newest
+  release's jar is not on Maven Central (still syncing, or never published)
 - **Work budgets** (`gradle/work-budgets.properties`, the `workTest` tasks of `parser-core` and
   `parser-codegen`) - a ratchet gate on how much work a parse does, counted rather than timed:
   chunks started and read, events read and decoded, varints read, values skipped, constant-pool

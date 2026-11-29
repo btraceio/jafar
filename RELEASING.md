@@ -59,6 +59,16 @@ order core, shell, then the others. The order of the two steps matters for two r
 refuses that branch. With the script, return to the default branch between the two runs. When
 hand-tagging, create all the tags first, then push them in that order.
 
+**A tag whose run failed in the workflow itself** (not in the build) is released again with
+the workflow's manual run: Actions, Release, Run workflow on `main`, with `release_tag` set to
+the tag (e.g. `v0.30.0`) and the other fields empty. Every job then checks out the tag, as its
+own push would, while the workflow file is the current one; re-running the failed run instead
+reuses the tag's copy of the workflow, bug included. Do not move the tag to a newer commit to
+pick up a workflow fix: the plane is then built where the other planes' tags are not, so their
+modules derive `X.Y.Z-SNAPSHOT`, and the published POMs would depend on SNAPSHOT versions
+(for the shell, `jfr-shell-jafar` on `jafar-parser:X.Y.Z-SNAPSHOT`). Delete only an empty GitHub
+release the failed run created.
+
 **A plane's tag triggers the release workflow**, which publishes **that plane's artifacts
 only** (that is the point of the split: a tag re-ships what changed in it, not every artifact at
 a shared root version):

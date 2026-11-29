@@ -12,9 +12,13 @@ on:
       - 'llm-openai/v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
     inputs:
+      release_tag:
+        description: 'Release an existing tag again (e.g. v0.30.0): builds and publishes from the tag with this workflow, for a tag whose own run failed. Leave the other fields empty.'
+        required: false
+        type: string
       version:
-        description: 'Version to publish/update (e.g., 0.9.0)'
-        required: true
+        description: 'Version to publish/update (e.g., 0.9.0), for the two repair modes below'
+        required: false
         type: string
       publish_backends_only:
         description: 'Publish only backend artifacts (jfr-shell-jdk, jfr-shell-jafar, llm-anthropic)'
@@ -54,10 +58,27 @@ jobs:
           # Manual-input versions are user-supplied; keep them out of the script
           # text and validate the format before they are echoed anywhere
           INPUT_VERSION: ${{ github.event.inputs.version }}
+          RELEASE_TAG_INPUT: ${{ github.event.inputs.release_tag }}
           PUBLISH_BACKENDS_ONLY_INPUT: ${{ github.event.inputs.publish_backends_only }}
           UPDATE_CATALOG_ONLY_INPUT: ${{ github.event.inputs.update_catalog_only }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "$RELEASE_TAG_INPUT" ]; then
+            # Release an existing tag again, as its own push would: every job checks out
+            # the tag, so the artifacts are built from the tagged commit (where the other
+            # planes' tags sit too) while this run's workflow file is the current one. For a
+            # tag whose own run failed in the workflow itself, which a re-run cannot fix: a
+            # re-run uses the tag's copy of this file.
+            TAG="$RELEASE_TAG_INPUT"
+            read -r PLANE VERSION < <(scripts/release-tag.sh "$TAG")
+            [ -n "$VERSION" ] || exit 1
+            if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+              echo "::error::tag '$TAG' does not exist on origin; push it first"; exit 1
+            fi
+            IS_MANUAL="false"
+            PUBLISH_BACKENDS_ONLY="false"
+            UPDATE_CATALOG_ONLY="false"
+            echo "Releasing existing tag $TAG again: plane $PLANE, version $VERSION"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             # Manual trigger - only the two repair modes below; publishing a
             # release (any plane) and the catalog update need the tag push
             VERSION="$INPUT_VERSION"
@@ -76,7 +97,7 @@ jobs:
             else
               # Every other job is skipped for manual runs; fail rather than
               # report a release that published nothing
-              echo "::error::A manual run only publishes backends or updates the JBang catalog; tick one of those. To release a plane, push its tag from main: scripts/release.sh <shell|core|mcp|llm-anthropic|llm-openai> <major|minor|patch>"
+              echo "::error::A manual run publishes backends, updates the JBang catalog, or releases an existing tag again (release_tag); choose one. To release a plane, push its tag from main: scripts/release.sh <shell|core|mcp|llm-anthropic|llm-openai> <major|minor|patch>"
               exit 1
             fi
           else
@@ -114,6 +135,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # The tag, also when a dispatch releases an existing tag (the run's own ref is
+          # then the branch it was started from)
+          ref: ${{ needs.prepare.outputs.version_tag }}
           # Full history and tags: the project version is derived from git tags
           # by gradle/version-from-tag.gradle
           fetch-depth: 0
@@ -160,7 +184,7 @@ jobs:
           # version their planes never published.
           scripts/bump-plugin-catalog.sh jfr-shell-plugins.json "$RELEASE_PLANE" "$RELEASE_VERSION"
           cat jfr-shell-plugins.json
-          echo "### Bundled plugin catalog deviation from tag ${GITHUB_REF_NAME:-}" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Bundled plugin catalog deviation from tag ${{ needs.prepare.outputs.version_tag }}" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           git diff -- jfr-shell-plugins.json >> "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
@@ -486,6 +510,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The tag's CHANGELOG and scripts, also when a dispatch releases an existing tag
+          ref: ${{ needs.prepare.outputs.version_tag }}
 
       - name: Extract changelog for this version
         id: changelog
