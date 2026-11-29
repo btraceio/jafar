@@ -13,7 +13,7 @@ The simplest way to use the MCP server is to run it directly without any setup:
 jbang jfr-mcp@btraceio
 
 # Development snapshots (latest features)
-jbang jfr-mcp-dev@btraceio
+jbang jfr-mcp-latest@btraceio
 
 # From Maven Central coordinates (specific version)
 jbang io.btrace:jfr-mcp:0.29.0
@@ -28,12 +28,12 @@ For repeated use, install the MCP server as a permanent command:
 jbang app install jfr-mcp@btraceio
 
 # Or install development version
-jbang app install jfr-mcp-dev@btraceio
+jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
 
 # Now use like a native command
 jfr-mcp                    # HTTP mode on port 3000
 jfr-mcp --stdio            # STDIO mode for Claude Desktop
-jfr-mcp -Dmcp.port=8080    # Custom port
+JAVA_TOOL_OPTIONS=-Dmcp.port=8080 jfr-mcp   # Custom port (a JVM property, not an argument)
 
 # Uninstall
 jbang app uninstall jfr-mcp
@@ -83,10 +83,10 @@ Start the server for web-based MCP clients:
 jbang jfr-mcp@btraceio
 
 # Custom port
-jbang jfr-mcp@btraceio -Dmcp.port=8080
+jbang -Dmcp.port=8080 jfr-mcp@btraceio
 
 # Development snapshot
-jbang jfr-mcp-dev@btraceio
+jbang jfr-mcp-latest@btraceio
 ```
 
 Server endpoints:
@@ -107,7 +107,7 @@ For Claude Desktop integration:
 jbang jfr-mcp@btraceio --stdio
 
 # Development version
-jbang jfr-mcp-dev@btraceio --stdio
+jbang jfr-mcp-latest@btraceio --stdio
 ```
 
 Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
@@ -138,7 +138,7 @@ jbang jfr-mcp@btraceio
 # Exits immediately without error
 
 # Use a different port if needed
-jbang jfr-mcp@btraceio -Dmcp.port=8080
+jbang -Dmcp.port=8080 jfr-mcp@btraceio
 ```
 
 **Note:** Port detection only applies to HTTP mode. STDIO mode always starts a fresh instance.
@@ -152,7 +152,7 @@ jbang jfr-mcp@btraceio -Dmcp.port=8080
 - Updated on each official release
 - Recommended for most users
 
-**Development Snapshots (`jfr-mcp-dev@btraceio`):**
+**Development Snapshots (`jfr-mcp-latest@btraceio`):**
 - Latest features from main branch
 - Published on every commit
 - For testing new features or bug fixes
@@ -164,10 +164,10 @@ jbang jfr-mcp@btraceio -Dmcp.port=8080
 jbang io.btrace:jfr-mcp:0.29.0
 
 # Use latest development snapshot
-jbang jfr-mcp-dev@btraceio
+jbang jfr-mcp-latest@btraceio
 
 # Force refresh to get absolute latest snapshot
-jbang --fresh jfr-mcp-dev@btraceio
+jbang --fresh jfr-mcp-latest@btraceio
 ```
 
 ### Updating
@@ -177,7 +177,7 @@ jbang --fresh jfr-mcp-dev@btraceio
 jbang app install --force jfr-mcp@btraceio
 
 # Update development version
-jbang app install --force jfr-mcp-dev@btraceio
+jbang app install --force --name jfr-mcp-dev jfr-mcp-latest@btraceio
 
 # Clear cache and reinstall
 jbang cache clear
@@ -190,7 +190,7 @@ jbang app install jfr-mcp@btraceio
 ```bash
 # Both can coexist as different commands
 jbang app install jfr-mcp@btraceio
-jbang app install jfr-mcp-dev@btraceio
+jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
 
 # Use stable
 jfr-mcp --stdio
@@ -203,7 +203,7 @@ jfr-mcp-dev --stdio
 ```bash
 # Switch to dev
 jbang app uninstall jfr-mcp
-jbang app install jfr-mcp-dev@btraceio
+jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
 
 # Switch back to stable
 jbang app uninstall jfr-mcp-dev
@@ -232,8 +232,9 @@ jbang catalog remove btraceio
 Control server behavior:
 
 ```bash
-# Custom port via environment
-MCP_PORT=8080 jbang jfr-mcp@btraceio
+# Custom port: a JVM system property, so -D goes before the alias (after it, JBang passes it to
+# the server as an argument, which it ignores; there is no MCP_PORT variable)
+jbang -Dmcp.port=8080 jfr-mcp@btraceio
 
 # Use specific Java version
 export JAVA_HOME=/path/to/java-26
@@ -251,7 +252,7 @@ Create convenient shell aliases:
 ```bash
 # Bash/Zsh
 echo 'alias jfr-mcp="jbang jfr-mcp@btraceio"' >> ~/.bashrc
-echo 'alias jfr-mcp-dev="jbang jfr-mcp-dev@btraceio"' >> ~/.bashrc
+echo 'alias jfr-mcp-dev="jbang jfr-mcp-latest@btraceio"' >> ~/.bashrc
 source ~/.bashrc
 
 # Now use as:
@@ -268,7 +269,7 @@ network isolation stands in for the loopback restriction:
 ```bash
 # JBang works in containers
 docker run -it --rm -p 3000:3000 jbangdev/jbang-action \
-  jbang jfr-mcp@btraceio -Dmcp.host=0.0.0.0
+  jbang -Dmcp.host=0.0.0.0 jfr-mcp@btraceio
 ```
 
 ### GitHub Actions
@@ -304,7 +305,7 @@ Use in CI/CD pipelines. The server also requires a bearer token on every request
 
 **Solution**: The server automatically detects running instances and exits silently. You can:
 - Use the existing instance on port 3000
-- Start on a different port: `jbang jfr-mcp@btraceio -Dmcp.port=8080`
+- Start on a different port: `jbang -Dmcp.port=8080 jfr-mcp@btraceio`
 - Stop the existing instance and restart
 
 **Manual check:**
@@ -351,24 +352,24 @@ jbang catalog add btraceio \
 jbang catalog list
 ```
 
-Or use the full GitHub URL directly:
+Or run the released jar by its Maven coordinates, without the catalog:
 
 ```bash
-jbang https://github.com/btraceio/jbang-catalog/blob/main/jfr-mcp.java
+jbang io.btrace:jfr-mcp:0.30.0
 ```
 
 ---
 
 ### Development Snapshot Not Updating
 
-**Problem**: `jfr-mcp-dev` doesn't have latest changes
+**Problem**: `jfr-mcp-latest@btraceio` (or the `jfr-mcp-dev` command) doesn't have the latest changes
 
 **Solution**: Force a fresh fetch:
 
 ```bash
 # Clear cache and reinstall
 jbang cache clear
-jbang --fresh jfr-mcp-dev@btraceio
+jbang --fresh jfr-mcp-latest@btraceio
 ```
 
 ---
@@ -504,10 +505,10 @@ EOF
 ```bash
 # Switch to development version
 jbang app uninstall jfr-mcp
-jbang app install jfr-mcp-dev@btraceio
+jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
 
 # Update Claude Desktop config to use dev version
-# (change "jfr-mcp@btraceio" to "jfr-mcp-dev@btraceio")
+# (change "jfr-mcp@btraceio" to "jfr-mcp-latest@btraceio")
 
 # Test new features
 # When done, switch back to stable

@@ -17,6 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   files a "Maven Central sync failed" issue once per release, not on every run. The catalog edits
   are `scripts/jbang-catalog.sh`, shared with `release.yml`, and never move an entry down: an
   older line's release, or a catalog moved ahead by hand, is left as it is
+- **Docs name the JBang aliases the catalog has (#349).** The MCP docs ran `jfr-mcp-dev@btraceio`,
+  an alias the catalog renamed to `jfr-mcp-latest`; the jfr-shell JBang guide pinned JitPack
+  coordinates (`io.github.btraceio:jfr-shell`), ran a `jfr-shell-latest` alias and linked a
+  `jfr-shell.java` that do not exist; the README opened a heap dump with `jfr-shell`, which reads
+  JFR only (now `jafar-shell`, at the `hdump>` prompt). `-Dmcp.port`/`-Dmcp.host` were written after
+  the alias or command, where JBang passes them to the server as arguments it ignores (the server
+  stayed on port 3000): they now go before the alias (`jbang -Dmcp.port=8080 jfr-mcp@btraceio`), or
+  in `JAVA_TOOL_OPTIONS` for an installed command; the `MCP_PORT` variable the docs named was never
+  read. `doc/mcp/JBANGCatalogSetup.md` describes the catalog as it is
 
 ## [v0.30.0] - 2026-11-29
 

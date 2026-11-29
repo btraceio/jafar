@@ -813,26 +813,26 @@ JAFAR now supports **heap dump (HPROF) analysis** using the same interactive she
 
 ```bash
 # Open a heap dump
-jfr-shell dump.hprof
+jafar-shell dump.hprof
 
-jfr> objects | count
+hdump> objects | count
 | count   |
 |---------|
 | 1923456 |
 
-jfr> objects | groupBy(class, agg=count) | top(10, count)
+hdump> objects | groupBy(class, agg=count) | top(10, count)
 | class                      | count   |
 |---------------------------|---------|
 | java.util.HashMap$Node    | 249,734 |
 | java.lang.String          | 238,750 |
 | java.lang.Object[]        | 156,234 |
 
-jfr> objects/byte[][shallow > 1KB] | stats(shallow)
+hdump> objects/byte[][shallow > 1KB] | stats(shallow)
 | count | sum       | min  | max    | avg    |
 |-------|-----------|------|--------|--------|
 | 1,234 | 2,456,789 | 1024 | 65,536 | 1,991  |
 
-jfr> gcroots | groupBy(type) | sortBy(count desc)
+hdump> gcroots | groupBy(type) | sortBy(count desc)
 | type         | count |
 |-------------|-------|
 | JAVA_FRAME  | 2,345 |

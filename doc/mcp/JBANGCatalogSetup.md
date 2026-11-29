@@ -1,124 +1,39 @@
-# JBang Catalog Setup for jfr-mcp
+# The JBang Catalog (btraceio/jbang-catalog)
 
-This document describes the files that need to be created in the external **btraceio/jbang-catalog** repository to enable JBang distribution of the Jafar MCP server.
+Jafar's JBang aliases (`jbang <alias>@btraceio`) live in the external
+[btraceio/jbang-catalog](https://github.com/btraceio/jbang-catalog) repository. This page describes
+what is there, which files jafar's release automation moves, and how to check an alias by hand. The
+catalog's own [README](https://github.com/btraceio/jbang-catalog#readme) is the user-facing guide.
 
-## Required Files
+## Layout
 
-The following files need to be added to https://github.com/btraceio/jbang-catalog:
+`jbang-catalog.json` defines the aliases. An alias either names a Maven coordinate, which runs the
+jar's own `Main-Class`, or a launcher script in the repository, whose `//MAIN` names the class:
 
-### 1. jfr-mcp.java (Stable Releases)
+| Alias | `script-ref` | Runs |
+|---|---|---|
+| `jafar-shell` | `io.btrace:jafar-shell:<version>` | the jar's `Main-Class`, `io.jafar.shell.unified.Main` (the unified shell) |
+| `jafar-shell-latest` | `jafar-shell-latest.java` | `//DEPS io.btrace:jafar-shell:<version>-SNAPSHOT`, `//MAIN io.jafar.shell.unified.Main` |
+| `jfr-shell` | `jafar-shell.java` | `//DEPS io.btrace:jafar-shell:<version>`, `//MAIN io.jafar.shell.Main` (jfr-shell, JFR only) |
+| `jfr-mcp` | `io.btrace:jfr-mcp:<version>` | the jar's `Main-Class`, `io.jafar.mcp.Main` |
+| `jfr-mcp-latest` | `jfr-mcp-latest.java` | `//DEPS io.btrace:jfr-mcp:<version>-SNAPSHOT`, `//MAIN io.jafar.mcp.JafarMcpServer` |
+| `jafar-tools-latest` | `jafar-tools-latest.java` | `//DEPS io.btrace:jafar-tools:<version>-SNAPSHOT`, `//MAIN io.jafar.tools.Main` |
+| `btrace`, `btrace-latest` | `btrace.java`, `btrace-latest.java` | BTrace; not moved by jafar |
 
-**Path:** `jfr-mcp.java`
+The `-latest` launchers resolve snapshots from
+`https://central.sonatype.com/repository/maven-snapshots/` (their `//REPOS` line). Their
+`<version>-SNAPSHOT` is the plane's newest release plus `-SNAPSHOT`, the version main builds
+(`gradle/version-from-tag.gradle`).
 
-**Content:**
-```java
-///usr/bin/env jbang "$0" "$@" ; exit $?
-//DEPS io.btrace:jfr-mcp:0.10.0
-//DESCRIPTION Jafar MCP Server - AI-assisted JFR analysis via Model Context Protocol (Stable)
-//JAVA 26+
-
-/**
- * Jafar MCP Server launcher (stable releases).
- *
- * <p>Usage:
- * - HTTP mode:  jbang jfr-mcp@btraceio
- * - STDIO mode: jbang jfr-mcp@btraceio --stdio
- * - Custom port: jbang jfr-mcp@btraceio -Dmcp.port=8080
- *
- * <p>For development snapshots, use: jbang jfr-mcp-dev@btraceio
- */
-public class jfr_mcp {
-    public static void main(String[] args) throws Exception {
-        // Simple pass-through to actual server
-        // Port detection is built into JafarMcpServer
-        io.jafar.mcp.JafarMcpServer.main(args);
-    }
-}
-```
-
-**Notes:**
-- Version number (`0.10.0`) will be auto-updated by the release workflow
-- This is a simple pass-through since port detection is built into the server
-- The `{{VERSION}}` placeholder will be replaced during releases
-
----
-
-### 2. jfr-mcp-dev.java (Development Snapshots)
-
-**Path:** `jfr-mcp-dev.java`
-
-**Content:**
-```java
-///usr/bin/env jbang "$0" "$@" ; exit $?
-//DEPS io.btrace:jfr-mcp:main-SNAPSHOT
-//REPOS mavencentral,ossrh-snapshots=https://s01.oss.sonatype.org/content/repositories/snapshots
-//DESCRIPTION Jafar MCP Server - AI-assisted JFR analysis (Development Snapshots)
-//JAVA 26+
-
-/**
- * Jafar MCP Server launcher (development snapshots).
- *
- * <p>Always uses the latest main-SNAPSHOT build from Sonatype.
- *
- * <p>Usage:
- * - HTTP mode:  jbang jfr-mcp-dev@btraceio
- * - STDIO mode: jbang jfr-mcp-dev@btraceio --stdio
- * - Custom port: jbang jfr-mcp-dev@btraceio -Dmcp.port=8080
- *
- * <p>For stable releases, use: jbang jfr-mcp@btraceio
- */
-public class jfr_mcp_dev {
-    public static void main(String[] args) throws Exception {
-        io.jafar.mcp.JafarMcpServer.main(args);
-    }
-}
-```
-
-**Notes:**
-- Always uses `main-SNAPSHOT` (no version updates needed)
-- Requires OSSRH snapshots repository
-- Pulls latest snapshot on each `jbang --fresh` invocation
-
----
-
-### 3. Update jbang-catalog.json
-
-**Path:** `jbang-catalog.json`
-
-**Add these entries to the `aliases` section:**
-
-```json
-{
-  "aliases": {
-    "jfr-shell": {
-      "script-ref": "jfr-shell.java",
-      "description": "Interactive JFR analysis shell (stable)"
-    },
-    "jfr-shell-latest": {
-      "script-ref": "jfr-shell-latest.java",
-      "description": "Interactive JFR analysis shell (latest snapshot)"
-    },
-    "jfr-mcp": {
-      "script-ref": "jfr-mcp.java",
-      "description": "Jafar MCP Server for AI-assisted JFR analysis (stable)"
-    },
-    "jfr-mcp-dev": {
-      "script-ref": "jfr-mcp-dev.java",
-      "description": "Jafar MCP Server for AI-assisted JFR analysis (development)"
-    }
-  }
-}
-```
-
-**Notes:**
-- The `jfr-mcp` alias points to the stable release script
-- The `jfr-mcp-dev` alias points to the development snapshot script
-
----
+There is no `jfr-mcp-dev` alias any more (the catalog renamed it to `jfr-mcp-latest`). The installer
+`jfr-mcp/install.sh` with `JFR_MCP_DEV=1` installs `jfr-mcp-latest@btraceio` as the `jfr-mcp-dev`
+command (`jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio`).
 
 ## Automated Updates
 
-The jafar repository's GitHub Actions workflows will automatically update these files:
+The jafar repository's GitHub Actions workflows update these files. Both make their edits with
+`scripts/jbang-catalog.sh`, which changes only the `script-ref` version of an alias and the version
+token of a `//DEPS io.btrace:...` line; it never touches `//MAIN`, `//REPOS` or descriptions.
 
 ### Release Workflow (release.yml)
 
@@ -149,157 +64,52 @@ plane, shell, mcp and core, one after another. Each job:
    failed" issue for that release, unless one (open or closed) already exists. A catalog already
    past the plane's newest release is left as it is
 
-**Note:** `jfr-mcp-dev.java` is never updated (always uses `main-SNAPSHOT`).
+Anything else in the catalog (a new alias, a description, a `//MAIN` line) is changed by a pull
+request to btraceio/jbang-catalog.
 
----
+## Checking an Alias
 
-## Testing the Setup
-
-After creating these files, test them:
-
-### Test Stable Version
 ```bash
-# Direct execution
+# Released versions
 jbang jfr-mcp@btraceio --stdio
+jbang jafar-shell@btraceio --version
 
-# Install as command
-jbang app install jfr-mcp@btraceio
-jfr-mcp --stdio
+# Development snapshots
+jbang jfr-mcp-latest@btraceio --stdio
+jbang jafar-shell-latest@btraceio --version
+
+# What JBang resolves for an alias
+jbang info tools jfr-mcp@btraceio
 ```
-
-### Test Development Version
-```bash
-# Direct execution
-jbang jfr-mcp-dev@btraceio --stdio
-
-# Install as command
-jbang app install jfr-mcp-dev@btraceio
-jfr-mcp-dev --stdio
-```
-
-### Verify Version Resolution
-```bash
-# Check what version JBang resolves
-jbang info jfr-mcp@btraceio
-jbang info jfr-mcp-dev@btraceio
-```
-
-### Test Claude Desktop Integration
-```json
-{
-  "mcpServers": {
-    "jafar": {
-      "command": "jbang",
-      "args": ["jfr-mcp@btraceio", "--stdio"],
-      "env": {}
-    }
-  }
-}
-```
-
-Restart Claude Desktop and verify the MCP server is detected.
-
----
 
 ## Troubleshooting
 
-### Version Not Updating
+### An alias still runs the previous release
 
-**Problem:** Stable version still shows old version after release
-
-**Solution:**
-1. Check if artifact is available on Maven Central:
+1. Check that Maven Central serves the release, e.g. for jfr-mcp 0.30.0:
    ```bash
-   curl -I https://repo1.maven.org/maven2/io/btrace/jfr-mcp/0.10.0/jfr-mcp-0.10.0.pom
+   curl -I https://repo1.maven.org/maven2/io/btrace/jfr-mcp/0.30.0/jfr-mcp-0.30.0.pom
+   ```
+   The catalog moves once it does (release workflow, or the next sync run).
+2. Make JBang re-read the catalog and dependencies:
+   ```bash
+   jbang --fresh jfr-mcp@btraceio --stdio
    ```
 
-2. Clear JBang cache and retry:
-   ```bash
-   jbang cache clear
-   jbang --fresh jfr-mcp@btraceio
-   ```
+### A `-latest` alias cannot find its snapshot
 
-### Development Snapshots Not Found
+Check that the snapshot is published, e.g.:
 
-**Problem:** `jfr-mcp-dev` can't find `main-SNAPSHOT`
-
-**Solution:**
-1. Verify snapshot publishing to OSSRH:
-   ```bash
-   curl -I https://s01.oss.sonatype.org/content/repositories/snapshots/io/btrace/jfr-mcp/main-SNAPSHOT/
-   ```
-
-2. Check if snapshot publishing is enabled in `build.gradle`
-
-### Catalog Not Found
-
-**Problem:** `jfr-mcp@btraceio` not resolving
-
-**Solution:**
-1. Add catalog explicitly:
-   ```bash
-   jbang catalog add btraceio https://github.com/btraceio/jbang-catalog/blob/main/jbang-catalog.json
-   ```
-
-2. Verify catalog is accessible:
-   ```bash
-   jbang catalog list
-   jbang alias list btraceio
-   ```
-
----
-
-## Files Summary
-
-| File | Purpose | Auto-Updated | Notes |
-|------|---------|--------------|-------|
-| `jfr-mcp.java` | Stable release launcher | Yes (on release) | Version auto-updated by workflow |
-| `jfr-mcp-dev.java` | Dev snapshot launcher | No (always main-SNAPSHOT) | Pulls latest snapshot |
-| `jbang-catalog.json` | Alias registry | Yes (on release) | Defines both stable and dev aliases |
-
----
-
-## Pull Request Template
-
-When submitting the PR to btraceio/jbang-catalog, use this template:
-
-**Title:** Add Jafar MCP Server JBang distribution
-
-**Description:**
-Add JBang distribution for the Jafar MCP Server, enabling AI-assisted JFR analysis via Model Context Protocol.
-
-**Changes:**
-- Add `jfr-mcp.java` - Stable release launcher (auto-updated on releases)
-- Add `jfr-mcp-dev.java` - Development snapshot launcher (always uses main-SNAPSHOT)
-- Update `jbang-catalog.json` - Register both stable and dev aliases
-
-**Usage:**
 ```bash
-# Stable
-jbang app install jfr-mcp@btraceio
-jfr-mcp --stdio
-
-# Development
-jbang app install jfr-mcp-dev@btraceio
-jfr-mcp-dev --stdio
+curl -I https://central.sonatype.com/repository/maven-snapshots/io/btrace/jfr-mcp/0.30.0-SNAPSHOT/maven-metadata.xml
 ```
 
-**Automated Updates:**
-The jafar repository's release workflow will automatically update `jfr-mcp.java` with new version numbers on each release.
+The version in that path is the one the launcher's `//DEPS` line names.
 
-**Related:**
-- Jafar repository: https://github.com/btraceio/jafar
-- MCP Server docs: https://github.com/btraceio/jafar/blob/main/doc/mcp/Tutorial.md
+### `<alias>@btraceio` does not resolve
 
----
-
-## Checklist
-
-- [ ] Create `jfr-mcp.java` with current version
-- [ ] Create `jfr-mcp-dev.java` with main-SNAPSHOT
-- [ ] Update `jbang-catalog.json` with new aliases
-- [ ] Test stable version: `jbang jfr-mcp@btraceio --stdio`
-- [ ] Test dev version: `jbang jfr-mcp-dev@btraceio --stdio`
-- [ ] Verify Claude Desktop integration
-- [ ] Submit pull request to btraceio/jbang-catalog
-- [ ] Update jafar docs with JBang installation instructions (already done)
+```bash
+jbang catalog add --name btraceio https://raw.githubusercontent.com/btraceio/jbang-catalog/main/jbang-catalog.json
+jbang catalog list
+jbang alias list btraceio
+```

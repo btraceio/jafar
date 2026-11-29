@@ -13,7 +13,7 @@ The simplest way to use jfr-shell is to run it directly without any setup:
 jbang jfr-shell@btraceio recording.jfr
 
 # From GitHub script URL
-jbang https://github.com/btraceio/jbang-catalog/blob/main/jfr-shell.java recording.jfr
+jbang https://github.com/btraceio/jbang-catalog/blob/main/jafar-shell.java recording.jfr
 
 ```
 
@@ -166,8 +166,8 @@ jbang jfr-shell@btraceio tail 12345 "events/jdk.ExecutionSample | groupBy(state)
 jbang jfr-shell@btraceio tail --jmx db-host:9091 "events/jdk.ExecutionSample | count()" --every 10s
 ```
 
-Live streaming (`ps`, `connect`, `tail`) and `--jmx` came after 0.29.0, so the catalog alias, which
-runs the latest release, has them once a release after 0.29.0 is out. See
+Live streaming (`ps`, `connect`, `tail`) and `--jmx` are in 0.30.0 and later, which the catalog
+alias runs. See
 [Live Event Streaming](../cli/Usage.md#live-event-streaming) and
 [Remote JVMs over JMX](../cli/Usage.md#remote-jvms-over-jmx).
 
@@ -176,13 +176,13 @@ runs the latest release, has them once a release after 0.29.0 is out. See
 ### Using Specific Versions
 
 ```bash
-# Pin to a specific version
-jbang io.github.btraceio:jfr-shell:0.1.0 recording.jfr
+# Pin to a specific release. jfr-shell ships in the io.btrace:jafar-shell jar, whose own main
+# class is jafar-shell, so name jfr-shell's (io.jafar.shell.Main) with --main
+jbang --main io.jafar.shell.Main io.btrace:jafar-shell:0.30.0 recording.jfr
 
-# Use latest development snapshot
-jbang jfr-shell-latest@btraceio recording.jfr
-# Or equivalently:
-jbang io.github.btraceio:jfr-shell:main-SNAPSHOT recording.jfr
+# The latest development snapshot runs as jafar-shell, the unified shell (it also opens heap
+# dumps and pprof/OTLP profiles); the catalog has no jfr-shell snapshot alias
+jbang jafar-shell-latest@btraceio recording.jfr
 ```
 
 ### Updating
@@ -319,7 +319,7 @@ jbang catalog list
 Or use the full GitHub URL directly:
 
 ```bash
-jbang https://github.com/btraceio/jbang-catalog/blob/main/jfr-shell.java recording.jfr
+jbang https://github.com/btraceio/jbang-catalog/blob/main/jafar-shell.java recording.jfr
 ```
 
 ---
