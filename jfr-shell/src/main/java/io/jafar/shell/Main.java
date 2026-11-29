@@ -281,6 +281,7 @@ public final class Main implements Callable<Integer> {
 
     // Default: run interactive readline mode
     try (Shell shell = new Shell()) {
+      shell.setQuiet(quiet);
       shell.openIfPresent(jfrPath);
       shell.run();
       return 0;

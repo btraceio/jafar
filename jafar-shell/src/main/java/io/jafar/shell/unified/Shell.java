@@ -273,6 +273,8 @@ public final class Shell implements AutoCloseable {
     this.completer = dynamicCompleter;
   }
 
+  private boolean quiet;
+
   /** The prompt's completer, for tests that check completion offers only what runs. */
   org.jline.reader.Completer completer() {
     return completer;
@@ -283,8 +285,15 @@ public final class Shell implements AutoCloseable {
     return lineReader;
   }
 
+  /** {@code -q}/{@code --quiet}: start the prompt without the banner (#355). */
+  void setQuiet(boolean quiet) {
+    this.quiet = quiet;
+  }
+
   public void run() {
-    printBanner();
+    if (!quiet) {
+      printBanner();
+    }
 
     while (running) {
       try {

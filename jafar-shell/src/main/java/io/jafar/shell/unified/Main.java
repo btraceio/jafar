@@ -376,6 +376,7 @@ public final class Main implements Callable<Integer> {
     }
 
     try (Shell shell = new Shell()) {
+      shell.setQuiet(quiet);
       if (targetPath != null) {
         shell.openIfPresent(targetPath);
       }
