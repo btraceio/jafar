@@ -682,7 +682,7 @@ a:hover{color:var(--color-bg)}
     <div style="display:flex;gap:22px;overflow-x:auto;margin-right:auto;scrollbar-width:none;padding:4px 0;font-family:'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.06em">
       <sc-for list="{{ nav }}" as="n" hint-placeholder-count="6"><a href="{{ n.href }}" aria-current="{{ n.cur }}" style="white-space:nowrap;font-size:12px;color:{{ n.color }}">{{ n.label }}</a></sc-for>
     </div>
-    <a href="#install" class="btn btn-primary" style="white-space:nowrap;color:var(--color-bg);font-family:'JetBrains Mono',monospace;font-size:12px;text-transform:uppercase;letter-spacing:.06em;box-shadow:0 0 20px color-mix(in srgb,var(--color-accent) 45%,transparent)" style-hover="background:var(--color-accent-500)">Install jfr-shell</a>
+    <a href="#install" class="btn btn-primary" style="white-space:nowrap;color:var(--color-bg);font-family:'JetBrains Mono',monospace;font-size:12px;text-transform:uppercase;letter-spacing:.06em;box-shadow:0 0 20px color-mix(in srgb,var(--color-accent) 45%,transparent)" style-hover="background:var(--color-accent-500)">Install</a>
   </nav>
   <div style="height:2px;position:relative;margin-top:-2px"><div ref="{{ progRef }}" style="height:2px;width:0;background:var(--color-accent);box-shadow:0 0 10px var(--color-accent)"></div></div>
 </div>
@@ -700,9 +700,9 @@ a:hover{color:var(--color-bg)}
     </h1>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:40px 72px;align-items:start;margin-top:40px">
       <div>
-        <p data-hero="2" style="font-size:19px;line-height:30px;max-width:56ch;margin:0;color:var(--color-neutral-300)">Jafar is a fast JFR parser for the JVM with a small API. It includes <strong style="color:var(--color-bg);font-family:'JetBrains Mono',monospace;font-weight:600">jfr-shell</strong>, an interactive shell for JFR recordings and heap dumps. Ask a question in plain words. The shell writes JfrPath queries, runs them, and shows each query and its result.</p>
+        <p data-hero="2" style="font-size:19px;line-height:30px;max-width:56ch;margin:0;color:var(--color-neutral-300)">Jafar is a fast JFR parser for the JVM with a small API. It includes <strong style="color:var(--color-bg);font-family:'JetBrains Mono',monospace;font-weight:600">jafar-shell</strong>, an interactive shell for JFR recordings and heap dumps. Ask a question in plain words. The shell writes JfrPath queries, runs them, and shows each query and its result.</p>
         <div data-hero="3" style="display:flex;flex-wrap:wrap;gap:12px;margin-top:32px">
-          <a href="#install" class="btn btn-primary" style="min-width:240px;justify-content:space-between;padding:14px 16px;font-family:'JetBrains Mono',monospace;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--color-bg);box-shadow:0 0 28px color-mix(in srgb,var(--color-accent) 50%,transparent)" style-hover="background:var(--color-accent-500)">Install jfr-shell <svg width="18" height="18" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
+          <a href="#install" class="btn btn-primary" style="min-width:240px;justify-content:space-between;padding:14px 16px;font-family:'JetBrains Mono',monospace;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--color-bg);box-shadow:0 0 28px color-mix(in srgb,var(--color-accent) 50%,transparent)" style-hover="background:var(--color-accent-500)">Install jafar-shell <svg width="18" height="18" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
           <a href="#parser" class="btn btn-secondary" style="padding:14px 16px;font-family:'JetBrains Mono',monospace;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--color-bg);border-color:var(--color-neutral-600)" style-hover="background:color-mix(in srgb,var(--color-bg) 8%,transparent);border-color:var(--color-bg)">&gt;_ Use the parser API</a>
         </div>
       </div>
@@ -716,7 +716,7 @@ a:hover{color:var(--color-bg)}
     <div data-reveal="0" style="position:relative;margin-top:72px;border:2px solid var(--color-neutral-700);background:color-mix(in oklch,var(--color-text),black 45%);box-shadow:0 0 60px color-mix(in srgb,var(--color-accent) 12%,transparent)">
       <span style="position:absolute;top:-2px;left:-2px;width:18px;height:18px;border-top:2px solid var(--color-accent);border-left:2px solid var(--color-accent)"></span><span style="position:absolute;top:-2px;right:-2px;width:18px;height:18px;border-top:2px solid var(--color-accent);border-right:2px solid var(--color-accent)"></span><span style="position:absolute;bottom:-2px;left:-2px;width:18px;height:18px;border-bottom:2px solid var(--color-accent);border-left:2px solid var(--color-accent)"></span><span style="position:absolute;bottom:-2px;right:-2px;width:18px;height:18px;border-bottom:2px solid var(--color-accent);border-right:2px solid var(--color-accent)"></span>
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:10px 16px;border-bottom:2px solid var(--color-neutral-700);font-family:'JetBrains Mono',monospace">
-        <span style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--color-neutral-300)">[ jfr-shell :: recording.jfr ]</span>
+        <span style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--color-neutral-300)">[ jafar-shell :: recording.jfr ]</span>
         <span style="display:flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--color-accent-400)"><span style="width:8px;height:8px;background:var(--color-accent);box-shadow:0 0 8px var(--color-accent);animation:{{ pulseAnim }}"></span>{{ stageLabel }}</span>
         <button type="button" sc-camel-on-click="{{ replay }}" style="margin-left:auto;font-family:'JetBrains Mono',monospace;font-size:12px;text-transform:uppercase;letter-spacing:.08em;display:flex;gap:6px;align-items:center;background:transparent;color:var(--color-accent-400);border:1px solid var(--color-accent);padding:5px 10px;cursor:pointer" style-hover="background:var(--color-accent);color:var(--color-bg)"><svg width="13" height="13" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg>Replay</button>
       </div>
@@ -725,7 +725,7 @@ a:hover{color:var(--color-bg)}
         <span style="display:inline-block;width:9px;height:17px;background:var(--color-accent);box-shadow:0 0 10px var(--color-accent);vertical-align:middle;animation:bt-blink 1s steps(1) infinite"></span>
       </div>
     </div>
-    <p style="font-family:'JetBrains Mono',monospace;font-size:12px;line-height:20px;margin:12px 0 0;color:var(--color-neutral-500)">// From the Jafar README. The model writes the queries. The shell runs them on your machine. <a href="https://github.com/btraceio/jafar/blob/main/doc/cli/LlmPrivacy.md">What leaves your machine →</a></p>
+    <p style="font-family:'JetBrains Mono',monospace;font-size:12px;line-height:20px;margin:12px 0 0;color:var(--color-neutral-500)">// The example from the Jafar docs, as jafar-shell prints it. The model writes the queries. The shell runs them on your machine. <a href="https://github.com/btraceio/jafar/blob/main/doc/cli/LlmPrivacy.md">What leaves your machine →</a></p>
   </div>
 </section>
 
@@ -859,7 +859,7 @@ a:hover{color:var(--color-bg)}
     <span style="display:block;font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;margin-bottom:24px">&gt; end of recording_</span>
     <h2 data-reveal="0" style="font-family:'Oxanium',var(--font-heading);font-weight:700;text-transform:uppercase;font-size:clamp(44px,8vw,128px);line-height:.9;letter-spacing:-0.015em;margin:0 0 0 -0.04em"><span style="display:block">Open. Query.</span><span style="display:block;color:var(--color-text)">Conclude.</span></h2>
     <div data-reveal="1" style="display:flex;flex-wrap:wrap;gap:12px;margin-top:44px">
-      <a href="#install" class="btn" style="background:var(--color-text);color:var(--color-bg);padding:14px 16px;font-family:'JetBrains Mono',monospace;font-size:13px;text-transform:uppercase;letter-spacing:.06em;min-width:240px;justify-content:space-between" style-hover="background:var(--color-neutral-900)">Install jfr-shell <svg width="18" height="18" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
+      <a href="#install" class="btn" style="background:var(--color-text);color:var(--color-bg);padding:14px 16px;font-family:'JetBrains Mono',monospace;font-size:13px;text-transform:uppercase;letter-spacing:.06em;min-width:240px;justify-content:space-between" style-hover="background:var(--color-neutral-900)">Install jafar-shell <svg width="18" height="18" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></a>
       <a href="https://github.com/btraceio/jafar" class="btn" style="color:var(--color-bg);border:2px solid var(--color-bg);padding:12px 16px;font-family:'JetBrains Mono',monospace;font-size:13px;text-transform:uppercase;letter-spacing:.06em" style-hover="background:var(--color-bg);color:var(--color-accent-700)">View on GitHub</a>
     </div>
   </div>
@@ -882,10 +882,11 @@ const OUT = [
   { at: 1, k: 'cmd', text: 'jfr> ? why is this workload slow' },
   { at: 3, k: 'hl', text: '> events/jdk.ExecutionSample | groupBy(sampledThread/javaName) | top(3, by=count)' },
   { at: 4, k: 'dim', text: '  3 rows' },
-  { at: 5, k: 'n', text: '| count | key      |' },
-  { at: 5, k: 'n', text: '+-------+----------+' },
-  { at: 6, k: 'cmd', text: '| 8412  | main     |' },
-  { at: 6, k: 'n', text: '| 210   | worker-1 |' },
+  { at: 5, k: 'n', text: 'count | key' },
+  { at: 5, k: 'dim', text: '------+----------' },
+  { at: 6, k: 'cmd', text: '8412  | main' },
+  { at: 6, k: 'n', text: '210   | worker-1' },
+  { at: 6, k: 'n', text: '97    | scheduler' },
   { at: 8, k: 'n', text: ' ' },
   { at: 8, k: 'n', text: 'The samples concentrate on one thread, so the next step is that thread\'s call sites' },
   { at: 8, k: 'n', text: 'rather than more parallelism.' },
