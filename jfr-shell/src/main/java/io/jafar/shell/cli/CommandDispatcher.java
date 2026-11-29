@@ -109,9 +109,11 @@ public class CommandDispatcher {
   // Live streaming (issue #92): injectable so tests drive connect/tail with fakes.
   private LiveStreams liveStreams = DefaultLiveStreams.INSTANCE;
   private JmxPasswords jmxPasswords = CommandDispatcher::defaultJmxPassword;
-  // Host shells that do not ship live streaming (the unified jafar-shell) flag it off; jfr-shell
-  // hosts never call the setter (default true).
+  // On unless a host turns it off (setLiveStreamingEnabled); jfr-shell and jafar-shell both keep it
   private boolean liveStreaming = true;
+  // A host that runs scripts through its own runner (the unified jafar-shell) says when one runs,
+  // so tail's script-mode rule holds there too; this dispatcher's own scripts count scriptDepth
+  private java.util.function.BooleanSupplier hostRunsScript = () -> false;
   // >0 while dispatch is executing inside runScript — tail requires --limit there because
   // script output is buffered to script end and no interrupt path exists. Atomic: dispatch()
   // reads it on TUI executor threads while the shell thread writes it.
@@ -516,9 +518,18 @@ public class CommandDispatcher {
     this.liveStreams = java.util.Objects.requireNonNull(liveStreams, "liveStreams");
   }
 
-  /** Hosts that exclude live streaming (the unified jafar-shell) call this before any dispatch. */
+  /** A host that excludes live streaming calls this before any dispatch. */
   public void setLiveStreamingEnabled(boolean enabled) {
     this.liveStreaming = enabled;
+  }
+
+  /**
+   * For a host that runs scripts through its own runner rather than {@link #runScript}: {@code
+   * running} answers whether one of its scripts is running now, so {@code tail} requires {@code
+   * --limit} there as it does in this dispatcher's scripts (a script has no interrupt path).
+   */
+  public void setHostScriptState(java.util.function.BooleanSupplier running) {
+    this.hostRunsScript = java.util.Objects.requireNonNull(running, "running");
   }
 
   /** Whether {@code connect}/{@code tail} are available on this dispatcher's surface. */
@@ -1039,18 +1050,14 @@ public class CommandDispatcher {
           return true;
         case "connect":
           if (!liveStreaming) {
-            io.error(
-                "connect is not supported in this shell (live streaming ships in jfr-shell, issue"
-                    + " #92)");
+            io.error("connect is not supported in this shell (live streaming is turned off here)");
             return true;
           }
           cmdConnect(args);
           return true;
         case "tail":
           if (!liveStreaming) {
-            io.error(
-                "tail is not supported in this shell (live streaming ships in jfr-shell, issue"
-                    + " #92)");
+            io.error("tail is not supported in this shell (live streaming is turned off here)");
             return true;
           }
           cmdTail(args);
@@ -1543,7 +1550,7 @@ public class CommandDispatcher {
         }
       }
     }
-    if (scriptDepth.get() > 0 && limit <= 0) {
+    if ((scriptDepth.get() > 0 || hostRunsScript.getAsBoolean()) && limit <= 0) {
       io.error("tail in script mode requires --limit (no interrupt path while a script runs)");
       return;
     }

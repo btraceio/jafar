@@ -588,7 +588,10 @@ Press Tab at any point to see context-appropriate suggestions.
 ## Live Event Streaming
 
 Attach to a running JVM and watch its JFR events as they arrive (JEP-349 style, local machine,
-no attach API — the shell reads the target's on-disk event repository):
+no attach API — the shell reads the target's on-disk event repository). `jfr-shell` (which the
+`jafar-shell@btraceio` JBang alias runs) and the unified `jafar-shell` (`java -jar
+jafar-shell-<version>.jar`) both have it, at the prompt and as the one-shot `ps` and `tail`; the
+examples below write `jfr-shell`, and `jafar-shell` takes the same commands:
 
 ```bash
 jfr-shell

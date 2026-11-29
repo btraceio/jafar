@@ -52,6 +52,8 @@ public final class ShellCompleter implements Completer {
     "endif",
     "script",
     "record",
+    "connect",
+    "tail",
     // JFR-only (Shell.JFR_COMMANDS): offered with no session or a JFR one, see offersJfrCommands
     "metadata",
     "chunks",

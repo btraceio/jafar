@@ -258,11 +258,13 @@ With a live session current, file-bound commands are **guarded**, not broken:
   `Main.java`. They bypass `executeNonInteractive` (which buffers all output) and use
   `PrintSink` on `System.out`. Backend-validation duplication in `Main`'s
   subcommands is extracted while adding these.
-- **Live-streaming capability**: live streaming ships in jfr-shell only — the unified
-  `jafar-shell` is an explicit Phase-1 exclusion (issue #92). The unified shell flags its
-  dispatcher off (`setLiveStreamingEnabled(false)`), routes `connect`/`tail` to that dispatcher
-  so the refusal names the reason (never a bare "Unknown command"), and strips the two words
-  from first-word completion — Tab never offers a command the prompt refuses.
+- **Live-streaming capability**: Phase 1 shipped live streaming in jfr-shell only, with the
+  unified `jafar-shell` excluded (issue #92). Since 0.30.0 `jafar-shell` has it too: it routes
+  `connect`/`tail` to the JFR dispatcher it already holds (the live session registers in the
+  shell's own session manager), passes its one-shot `ps`/`tail` to jfr-shell's `Main`, and tells
+  the dispatcher when one of its scripts runs (`setHostScriptState`), so `tail` needs `--limit`
+  there too. A query at a live session is refused with the reason, as jfr-shell refuses it.
+  `setLiveStreamingEnabled(false)` remains for a host that wants the commands off.
 
 ### Signal handling [R-M5]
 

@@ -21,6 +21,8 @@ import picocli.CommandLine;
       "JFR commands: show, metadata, chunks, constants (cp).",
       "compare <baseline> <candidate> [options]: compare two JFR recordings, pprof or",
       "  OTLP profiles, in any pairing (see 'jafar-shell compare --help').",
+      "ps: list local JVMs. tail <pid> [filter] | tail --jmx <host:port> [filter]: stream a",
+      "  running JVM's events until Ctrl-C (see 'jafar-shell tail --help').",
       "JFR options: --backend, --plugin-dir, --install-plugin.",
       "--offline (anywhere before '--'): never use the network for plugins; a backend that is",
       "  not installed is not downloaded (also -Djfr.shell.offline=true, JFRSHELL_OFFLINE=true)."
@@ -33,8 +35,9 @@ public final class Main implements Callable<Integer> {
   // io.jafar.shell.Main directly and never comes through here.) 'compare' runs there too: it
   // picks each side's reader from the modules this jar's ServiceLoader finds, so through this jar
   // it compares pprof and OTLP profiles as well as recordings.
+  // 'ps' and 'tail' (live streaming) run there too: they read no file and need no module.
   private static final Set<String> JFR_COMMANDS =
-      Set.of("show", "metadata", "chunks", "constants", "cp", "compare");
+      Set.of("show", "metadata", "chunks", "constants", "cp", "compare", "ps", "tail");
   private static final Set<String> JFR_OPTIONS =
       Set.of("-b", "--backend", "--plugin-dir", "--install-plugin");
 

@@ -944,8 +944,9 @@ What to know:
 - While the live session is current, file-bound commands (`show`, `metadata`, `chunks`, `cp`)
   are rejected with a pointer to `tail`; `sessions` / `use` / `close` work as usual. Switching
   away with `use` and back restores full access.
-- One-shot form for scripting: `jfr-shell ps` and `jfr-shell tail <pid> [filter] [--limit N]
-  [--every D] [--max-rows N]` (Ctrl-C exits 0; the target JVM exiting ends the stream cleanly).
+- One-shot form for scripting (`jafar-shell` takes the same): `jfr-shell ps` and
+  `jfr-shell tail <pid> [filter] [--limit N] [--every D] [--max-rows N]` (Ctrl-C exits 0; the
+  target JVM exiting ends the stream cleanly).
 
 ### Remote JVMs (JMX)
 

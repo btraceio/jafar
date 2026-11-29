@@ -215,10 +215,9 @@ public final class Shell implements AutoCloseable {
     // global names from the dispatcher's store, which would otherwise be a private empty one.
     CommandDispatcher jfrDispatcher =
         new CommandDispatcher(sessions, ioAdapter, sessionChangeListener, null, globalStore);
-    // Live streaming (connect/tail, issue #92) ships in jfr-shell only — the unified shell is an
-    // explicit Phase-1 exclusion (doc/design/jfr-event-streaming.md). Flagged off so the routing
-    // branch in execute() refuses them loudly instead of running them.
-    jfrDispatcher.setLiveStreamingEnabled(false);
+    // Live streaming (connect/tail) runs on this dispatcher; this shell's scripts run through its
+    // own runScript, so the dispatcher is told when one runs: tail needs --limit in a script
+    jfrDispatcher.setHostScriptState(() -> scriptDepth > 0);
     this.moduleContext = jfrDispatcher;
 
     // Create fallback completer for basic commands
@@ -247,7 +246,6 @@ public final class Shell implements AutoCloseable {
                 }
                 moduleCompleter.complete(reader, line, candidates);
                 if (line.wordIndex() == 0) {
-                  candidates.removeIf(c -> UNRUN_FIRST_WORDS.contains(c.value()));
                   fallbackCompleter.addShellCommands(line, candidates);
                 }
                 return;
@@ -592,9 +590,9 @@ public final class Shell implements AutoCloseable {
       return true;
     }
 
-    // Live-streaming commands are refused loudly here, not silently unknown: route them to
-    // the JFR dispatcher whose live-streaming flag is off (issue #92), so its guard names
-    // the reason instead of the shell printing a bare 'Unknown command'.
+    // Live streaming: connect attaches a live session to a running JVM (locally or over JMX)
+    // and tail streams it, on the JFR dispatcher, which registers the session in this shell's
+    // session manager like any other
     if (matchesCommand(input, "connect") || matchesCommand(input, "tail")) {
       jfrDispatcher().dispatch(input);
       return true;
@@ -643,16 +641,6 @@ public final class Shell implements AutoCloseable {
 
   // The same names as an array, for the per-line match below: iterating it allocates nothing.
   private static final String[] JFR_COMMAND_NAMES = JFR_COMMANDS.toArray(new String[0]);
-
-  /**
-   * First words jfr-shell's CommandCompleter offers that this shell never runs: live streaming
-   * (connect/tail, issue #92) ships in jfr-shell only — the unified shell is an explicit Phase-1
-   * exclusion (doc/design/jfr-event-streaming.md; the dispatch side of the same exclusion is the
-   * flag-off + routing branch in execute()). Stripped from module first-word completion so Tab
-   * never offers a command the prompt refuses (Verification.md R1).
-   */
-  private static final java.util.Set<String> UNRUN_FIRST_WORDS =
-      java.util.Set.of("connect", "tail");
 
   /**
    * True for {@code metadata --summary} or {@code chunks}; false for a query that starts with the
@@ -732,6 +720,12 @@ public final class Shell implements AutoCloseable {
 
   private void handleJfrCommand(String command, String input) {
     Optional<SessionManager.SessionRef<Session>> current = sessions.getCurrent();
+    if (current.isPresent()
+        && current.get().session instanceof io.jafar.shell.live.LiveStreamView) {
+      // The words jfr-shell uses for a file-bound command at a live session
+      printError(command + " is not supported for a live session (use tail)");
+      return;
+    }
     if (current.isEmpty() || !(current.get().session instanceof JFRSession)) {
       printError(
           "'"
@@ -900,7 +894,13 @@ public final class Shell implements AutoCloseable {
     if (current.isEmpty()) {
       return false;
     }
-    ShellModule module = moduleById.get(current.get().session.getType());
+    // A live session has no module of its own: a JFR query typed at it is still a query, which
+    // handleShow refuses with the reason, rather than an unknown command
+    String type =
+        current.get().session instanceof io.jafar.shell.live.LiveStreamView
+            ? "jfr"
+            : current.get().session.getType();
+    ShellModule module = moduleById.get(type);
     QueryEvaluator evaluator = module != null ? module.getQueryEvaluator() : null;
     return evaluator != null && startsWithRoot(input, evaluator.getRootTypes());
   }
@@ -1134,6 +1134,12 @@ public final class Shell implements AutoCloseable {
     }
 
     SessionManager.SessionRef<Session> ref = current.get();
+    if (ref.session instanceof io.jafar.shell.live.LiveStreamView) {
+      // As jfr-shell says it: a live session streams events, it holds no recording to query
+      error("Queries are not supported for a live session (use tail)");
+      flush();
+      return;
+    }
     ShellModule module = moduleById.get(ref.session.getType());
     if (module == null) {
       error("Error: Module not found for session type: " + ref.session.getType());
@@ -1696,6 +1702,15 @@ public final class Shell implements AutoCloseable {
     out.println("  chunk <index> show  Show one chunk's details");
     out.println("  constants|cp [<type>] [--summary] [--range N-M] [--limit N]  Constant pools");
     out.println("  backend [list]     Show the JFR backend, or list them");
+    out.println();
+    out.println("Live JVMs:");
+    out.println("  connect            List local JVMs ([jfr]: a JFR repository is discoverable)");
+    out.println("  connect <pid> [--alias NAME] [--repository DIR]  Attach a live session");
+    out.println("  connect --jmx <host:port> [--user NAME] [--alias NAME]  Attach over JMX");
+    out.println("  tail [filter] [--limit N] [--format table|json] [--every D] [--max-rows N]");
+    out.println("                     Stream the live session's events until Ctrl-C; a filter");
+    out.println("                     with count()/groupBy()/top() aggregates (in a script,");
+    out.println("                     --limit is required)");
     out.println();
     out.println("Ask (LLM, optional):");
     out.println("  ask <question>     Several queries, read each, conclude ('?' for short)");
