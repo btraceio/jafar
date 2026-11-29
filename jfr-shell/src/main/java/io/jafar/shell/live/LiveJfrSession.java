@@ -14,7 +14,8 @@ import jdk.jfr.consumer.EventStream;
 import jdk.jfr.consumer.RecordedEvent;
 
 /**
- * A shell session bound to a RUNNING target JVM's JFR event repository (live tail, issue #92).
+ * A shell session bound to a RUNNING target JVM's JFR events (live tail, issue #92): read from its
+ * event repository on this machine, or over JMX from a remote one (issue #186, {@link #remote}).
  *
  * <p>Lifecycle contract (deliberate, do not "simplify"):
  *
@@ -44,6 +45,8 @@ public final class LiveJfrSession implements LiveStreamView {
 
   private final int pid;
   private final Path repository;
+  private final JmxTarget jmx;
+  private final AutoCloseable connection;
   private final String type;
 
   private final BlockingQueue<Object> queue = new LinkedBlockingQueue<>(1024);
@@ -52,6 +55,8 @@ public final class LiveJfrSession implements LiveStreamView {
   private final AtomicReference<String> streamState = new AtomicReference<>("starting");
   private final long attachTimeMillis = System.currentTimeMillis();
   private volatile boolean closed;
+  private final java.util.concurrent.atomic.AtomicBoolean closing =
+      new java.util.concurrent.atomic.AtomicBoolean();
   private volatile boolean ended;
   private final EventStream stream;
   private final Set<String> availableTypes = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -65,10 +70,35 @@ public final class LiveJfrSession implements LiveStreamView {
    */
   public LiveJfrSession(int pid, Path repository, String type, EventStreamFactory streamFactory)
       throws IOException {
+    this(pid, repository, null, null, type, streamFactory.open(repository));
+  }
+
+  /**
+   * A session over a remote JVM's stream (issue #186).
+   *
+   * @param pid the target's PID as its runtime MXBean reports it, or -1 when unknown
+   * @param target the JMX address the session was opened with
+   * @param connection closed after the stream when the session closes (the JMX connector)
+   * @param stream the not yet started stream ({@code jdk.management.jfr.RemoteRecordingStream})
+   */
+  public static LiveJfrSession remote(
+      int pid, JmxTarget target, AutoCloseable connection, EventStream stream) {
+    return new LiveJfrSession(pid, null, target, connection, "jfr-live", stream);
+  }
+
+  private LiveJfrSession(
+      int pid,
+      Path repository,
+      JmxTarget jmx,
+      AutoCloseable connection,
+      String type,
+      EventStream stream) {
     this.pid = pid;
     this.repository = repository;
+    this.jmx = jmx;
+    this.connection = connection;
     this.type = type;
-    this.stream = streamFactory.open(repository);
+    this.stream = stream;
     // MUST stay false: reuse rotates per-type RecordedEvent instances in place, and this
     // session queues raw events for deferred conversion (see class javadoc).
     this.stream.setReuse(false);
@@ -189,7 +219,12 @@ public final class LiveJfrSession implements LiveStreamView {
    */
   @Override
   public Path getFilePath() {
-    return Path.of("live-pid-" + pid);
+    return Path.of(jmx != null ? "live-jmx-" + jmx.label() : "live-pid-" + pid);
+  }
+
+  /** The JMX address of a remote session, or null for one on this machine. */
+  public JmxTarget getJmxTarget() {
+    return jmx;
   }
 
   @Override
@@ -205,8 +240,13 @@ public final class LiveJfrSession implements LiveStreamView {
   @Override
   public Map<String, Object> getStatistics() {
     Map<String, Object> stats = new java.util.LinkedHashMap<>();
-    stats.put("pid", pid);
-    stats.put("repository", repository.toString());
+    if (jmx != null) {
+      stats.put("jmx", jmx.toString());
+      stats.put("pid", pid > 0 ? pid : "unknown");
+    } else {
+      stats.put("pid", pid);
+      stats.put("repository", repository.toString());
+    }
     stats.put("eventsSeen", received.get());
     stats.put("dropped", dropped.get());
     stats.put("state", streamState.get());
@@ -220,20 +260,77 @@ public final class LiveJfrSession implements LiveStreamView {
    */
   @Override
   public void close() {
-    if (closed) return;
+    // once: a user's close and connectionLost's closer thread can race
+    if (!closing.compareAndSet(false, true)) return;
     closed = true;
-    try {
-      stream.close();
-    } catch (Throwable ignored) {
-      // closing a stream whose target died can throw; the session is closed either way
+    if (connection == null) {
+      closeStreamAndConnection();
+    } else {
+      // Remote: closing calls the target (it closes the recording there), and a call to a host
+      // that stopped answering blocks until TCP gives up, minutes later. Wait a bounded time;
+      // the daemon thread finishes or is dropped at exit.
+      try {
+        JmxWatchdog.call(
+            () -> {
+              closeStreamAndConnection();
+              return null;
+            },
+            REMOTE_CLOSE_WAIT);
+      } catch (java.util.concurrent.TimeoutException e) {
+        streamState.updateAndGet(
+            state ->
+                state.startsWith("error")
+                    ? state
+                    : "error: the target did not answer the close within "
+                        + REMOTE_CLOSE_WAIT.toSeconds()
+                        + "s");
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      } catch (java.util.concurrent.ExecutionException ignored) {
+        // closeStreamAndConnection swallows its own failures
+      }
     }
-    streamState.set("closed");
+    // An error that ended the stream stays its state: tail names it as the reason it ended
+    streamState.updateAndGet(state -> state.startsWith("error") ? state : "closed");
     // Force the end-marker in even when the queue is full: evict oldest backlog events
     // (each eviction counted, consistent with the drop-oldest policy) until the marker fits.
     while (!queue.offer(END_MARKER)) {
       Object evicted = queue.poll();
       if (evicted != null && evicted != END_MARKER) dropped.incrementAndGet();
     }
+  }
+
+  /** How long closing a remote session waits for the target. */
+  static final java.time.Duration REMOTE_CLOSE_WAIT = java.time.Duration.ofSeconds(5);
+
+  private void closeStreamAndConnection() {
+    try {
+      stream.close();
+    } catch (Throwable ignored) {
+      // closing a stream whose target died can throw; the session is closed either way
+    }
+    if (connection != null) {
+      try {
+        connection.close();
+      } catch (Throwable ignored) {
+        // a lost connection's close throws (ConnectException); it is closed either way
+      }
+    }
+  }
+
+  /**
+   * Ends a remote session whose connection failed: the state becomes {@code error: <reason>} and
+   * the session closes (on another thread: closing calls the target, which may block until it times
+   * out). A {@code RemoteRecordingStream} whose target died neither closes nor reports an error.
+   */
+  public void connectionLost(String reason) {
+    if (closed) {
+      return;
+    }
+    streamState.updateAndGet(state -> state.startsWith("error") ? state : "error: " + reason);
+    Thread closer = new Thread(this::close, "jfr-live-close");
+    closer.setDaemon(true);
+    closer.start();
   }
 
   /** Sorted type-name snapshot for display. */

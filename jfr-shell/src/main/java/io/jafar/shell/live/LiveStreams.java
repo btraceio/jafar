@@ -28,6 +28,14 @@ public interface LiveStreams {
    */
   LiveStreamView attach(int pid, Path repository) throws IOException;
 
+  /**
+   * Creates and starts a live session over a remote JVM's JMX agent (issue #186).
+   *
+   * @param user the JMX user, or null when the agent does not authenticate
+   * @param password the user's password (null without a user); the caller clears it afterwards
+   */
+  LiveStreamView attachJmx(JmxTarget target, String user, char[] password) throws IOException;
+
   /** The perf-data base directory discovery searches — surfaced in user-facing text. */
   Path searchedBase();
 }

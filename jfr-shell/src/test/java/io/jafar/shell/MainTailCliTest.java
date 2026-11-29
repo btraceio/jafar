@@ -142,4 +142,75 @@ class MainTailCliTest {
     assertTrue(c.outText().contains("--repository"), c.outText());
     assertTrue(c.outText().contains("--limit"), c.outText());
   }
+
+  private Object[] run(String... args) {
+    Captured c = new Captured();
+    System.setOut(c.outStream());
+    System.setErr(c.errStream());
+    try {
+      Integer rc = new CommandLine(new Main()).execute(args);
+      return new Object[] {rc, c.errText()};
+    } finally {
+      System.setOut(c.origOut);
+      System.setErr(c.origErr);
+    }
+  }
+
+  // ---- tail --jmx (#186): argument checks, before any connection ----
+
+  @Test
+  void tailJmxTakesAFilterButNoPid() {
+    Object[] r = run("tail", "--jmx", "localhost:1", "1234");
+    assertEquals(2, r[0]);
+    assertTrue(
+        ((String) r[1]).contains("with --jmx, give only the filter (no PID): 1234"), (String) r[1]);
+    r = run("tail", "--jmx", "localhost:1", "1234", "events/jdk.X");
+    assertEquals(2, r[0]);
+    assertTrue(
+        ((String) r[1]).contains("with --jmx, give only the filter (no PID)"), (String) r[1]);
+  }
+
+  @Test
+  void tailJmxRefusesARepositoryAndABadAddress() {
+    Object[] r = run("tail", "--jmx", "localhost:1", "--repository", tmp.toString());
+    assertEquals(2, r[0]);
+    assertTrue(
+        ((String) r[1]).contains("--repository is for a JVM on this machine"), (String) r[1]);
+    r = run("tail", "--jmx", "localhost");
+    assertEquals(2, r[0]);
+    assertTrue(((String) r[1]).contains("--jmx takes host:port"), (String) r[1]);
+  }
+
+  @Test
+  void tailUserNeedsJmxAndAPidIsStillRequiredWithoutIt() {
+    Object[] r = run("tail", "--user", "ops", "1");
+    assertEquals(2, r[0]);
+    assertTrue(((String) r[1]).contains("--user applies to --jmx"), (String) r[1]);
+    r = run("tail");
+    assertEquals(2, r[0]);
+    assertTrue(
+        ((String) r[1]).contains("give the target's PID, or --jmx host:port"), (String) r[1]);
+    r = run("tail", "events/jdk.ExecutionSample");
+    assertEquals(2, r[0]);
+    assertTrue(
+        ((String) r[1])
+            .contains("the first argument is the target's PID, got: events/jdk.ExecutionSample"),
+        (String) r[1]);
+  }
+
+  @Test
+  void tailJmxBadFilterFailsBeforeConnecting() {
+    // nothing listens on port 1: a connection attempt would say "cannot reach"
+    Object[] r = run("tail", "--jmx", "localhost:1", "metadata/jdk.X");
+    assertEquals(1, r[0]);
+    assertFalse(((String) r[1]).contains("cannot reach"), (String) r[1]);
+  }
+
+  @Test
+  void tailJmxReportsAnUnreachableAgent() {
+    Object[] r = run("tail", "--jmx", "localhost:1", "--limit", "1");
+    assertEquals(1, r[0]);
+    assertTrue(
+        ((String) r[1]).contains("Error: cannot reach a JMX agent at localhost:1:"), (String) r[1]);
+  }
 }

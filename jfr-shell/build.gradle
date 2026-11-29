@@ -254,7 +254,10 @@ tasks.register('jlinkDist') {
         def jlinkCmd = [
             "${javaHome}/bin/jlink",
             '--module-path', jmodsDir.absolutePath,
-            '--add-modules', 'java.base,java.logging,java.management,jdk.unsupported,jdk.crypto.ec',
+            // jdk.jfr: live streaming and the jdk backend; jdk.management.jfr, java.management.rmi,
+            // java.rmi and jdk.naming.rmi: connect/tail --jmx (#186)
+            '--add-modules', 'java.base,java.logging,java.management,jdk.unsupported,jdk.crypto.ec,'
+                + 'jdk.jfr,jdk.management.jfr,java.management.rmi,java.rmi,jdk.naming.rmi',
             '--strip-debug',
             '--compress', '2',
             '--no-header-files',

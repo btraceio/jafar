@@ -452,6 +452,8 @@ public final class Shell implements AutoCloseable {
         "  open <path> [--alias NAME]     Open a recording as a new session (\"quote\" a path");
     w.println("                                 if it contains ' --alias')");
     w.println("  connect [<pid>] [--alias NAME]  List local JVMs / attach a live JFR session");
+    w.println(
+        "  connect --jmx <host:port>      Attach over a remote JVM's JMX agent [--user NAME]");
     w.println("  tail [filter] [--limit N]      Stream events from a live session");
     w.println("  sessions                       List all sessions");
     w.println("  use <id|alias>                 Switch current session");

@@ -947,6 +947,52 @@ What to know:
 - One-shot form for scripting: `jfr-shell ps` and `jfr-shell tail <pid> [filter] [--limit N]
   [--every D] [--max-rows N]` (Ctrl-C exits 0; the target JVM exiting ends the stream cleanly).
 
+### Remote JVMs (JMX)
+
+A JVM on another machine streams over its JMX agent (#186). Start a target with the agent on port
+9091 (here without authentication or TLS, for a try on one machine; `Busy.java` is the program in
+[Live aggregation](Usage.md#live-aggregation), committing a `test.Busy` event every 10 ms):
+
+```bash
+java -Dcom.sun.management.jmxremote.port=9091 -Dcom.sun.management.jmxremote.authenticate=false \
+     -Dcom.sun.management.jmxremote.ssl=false Busy.java &
+```
+
+```bash
+jfr> connect --jmx localhost:9091
+Connected to localhost:9091 over JMX (PID 14422); use 'tail' to stream events, 'close' to detach
+jfr> tail "events/test.Busy | groupBy(group)" --limit 300
+final result at 18:40:38.383 over 300 events (0 dropped by the live session):
+| key | count |
++-----+-------+
+| g1  | 100   |
+| g2  | 100   |
+| g0  | 100   |
+tail finished (limit reached): 300 events aggregated, 0 filtered, 0 dropped by the live session
+jfr> info
+Session Information:
+  Type: jfr-live
+  File: live-jmx-localhost-9091
+  jmx: localhost:9091
+  pid: 14422
+  eventsSeen: 1464
+  dropped: 140
+  state: running
+  attachedAt: 2026-11-28T18:40:30.438Z
+jfr> close
+Closed session #1
+```
+
+The PID, times, counts and the order of the groups are your target's. Events keep arriving between two `tail`s; the
+session keeps the newest 1024 and counts the rest as `dropped`.
+
+The target needs no recording of its own: the shell starts one with no settings, which records
+the events enabled by default (your own event classes), and closes it with the session. To also
+stream the JDK's events, start the target with `-XX:StartFlightRecording`. With an agent that
+authenticates, add `--user NAME`; the password comes from `JFRSHELL_JMX_PASSWORD` or a prompt.
+The same works one-shot: `jfr-shell tail --jmx localhost:9091 "events/test.Busy" --limit 3`.
+See [Remote JVMs over JMX](Usage.md#remote-jvms-over-jmx) for TLS and a lost connection.
+
 ## Non-Interactive Mode
 
 Execute queries without entering the shell - perfect for scripts and CI:

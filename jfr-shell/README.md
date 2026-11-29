@@ -678,9 +678,12 @@ See [doc/JFRPath.md](../doc/cli/JFRPath.md) for complete reference.
 - `connect [<pid>] [--alias NAME] [--repository <dir>]` - List local JVMs, or attach to one's JFR event repository
 - `tail [filter] [--limit N] [--format table|json] [--every D] [--max-rows N]` - Stream its events; a filter with
   `count()`, `groupBy()`, `top()`, ... aggregates and prints the result every `--every` (default 5s)
-- One-shot: `jfr-shell ps`, `jfr-shell tail <pid> [filter] [options]`
+- `connect --jmx <host:port> [--user NAME] [--alias NAME]` - Attach to a remote JVM over its JMX agent
+- One-shot: `jfr-shell ps`, `jfr-shell tail <pid> [filter] [options]`,
+  `jfr-shell tail --jmx <host:port> [--user NAME] [filter] [options]`
 
-See [Live aggregation](../doc/cli/Usage.md#live-aggregation).
+See [Live aggregation](../doc/cli/Usage.md#live-aggregation) and
+[Remote JVMs over JMX](../doc/cli/Usage.md#remote-jvms-over-jmx).
 
 ### Scripting
 - `script list` - List available scripts in `~/.jfr-shell/scripts`

@@ -50,6 +50,7 @@ jfr> events/jdk.FileRead/bytesRead --limit 5
   (`open "/data/my recordings/app.jfr"`) when it also contains ` --alias`.
 - `connect`: List local JVMs (`[jfr]` marks one with a discoverable disk-backed JFR event repository).
 - `connect <pid> [--alias NAME] [--repository <dir>]`: Attach a live session to a running JVM's JFR event repository (local machine only, no attach API). While a live session is current, file-bound commands (`show`, `metadata`, `chunks`, `cp`, `backend`) are not available — use `tail`.
+- `connect --jmx <host:port> [--user NAME] [--alias NAME]`: Attach a live session to a remote JVM over its JMX agent: see [Remote JVMs over JMX](#remote-jvms-over-jmx).
 - `tail [filter] [--limit N] [--format table|json] [--every D] [--max-rows N]`: Stream events from the live session until Ctrl-C, the target JVM exits, or the limit is reached. The filter is a JfrPath expression. With per-event operators only (`filter`, `select`, transforms) each matching event is printed; with a row-set operator (`count()`, `groupBy()`, `top()`, `stats()`, …) the tail aggregates instead: see [Live aggregation](#live-aggregation).
 - `sessions`: List all sessions; marks the current one.
 - `use <id|alias>` (or `session`): Switch current session.
@@ -148,6 +149,8 @@ jfr-shell ps
 
 # Stream live events from a running JVM until Ctrl-C (exit 0 on interrupt)
 jfr-shell tail <pid> ["events/<type>[filter] | filter(...)"] [--repository <dir>] [--limit N] [--format table|json] [--every D] [--max-rows N]
+# ... or from a remote JVM's JMX agent
+jfr-shell tail --jmx <host:port> [--user NAME] ["<filter>"] [--limit N] [--format table|json] [--every D] [--max-rows N]
 
 # Show command - Execute JfrPath queries
 jfr-shell show <jfr-file> "<expression>" [options]
@@ -617,11 +620,53 @@ Notes:
   liveness and symlink checks).
 - While a live session is current, file-bound commands (`show`, `metadata`, `chunks`, `cp`,
   `backend`, LLM queries) are rejected with a pointer to `tail`; `sessions`/`use`/`close`/`info`
-  work unchanged. Per-event filters only — aggregations are Phase 2 (see the design doc,
-  `doc/design/jfr-event-streaming.md`).
+  work unchanged. A filter that aggregates is described under
+  [Live aggregation](#live-aggregation).
 - Ctrl-C ends `tail` cleanly: the prompt stays alive (interactive) or the process exits 0
   (one-shot).
 
+
+### Remote JVMs over JMX
+
+`--jmx host:port` streams from a JVM on another machine, or one whose repository this machine
+cannot read, through its JMX agent (#186) — the port of the target's
+`-Dcom.sun.management.jmxremote.port`. The shell uses `jdk.management.jfr.RemoteRecordingStream`:
+
+```bash
+jfr> connect --jmx db-host:9091 --alias db        # interactive
+jfr> tail "events/jdk.GarbageCollection"         # the target records it: -XX:StartFlightRecording
+jfr-shell tail --jmx db-host:9091 "events/test.Busy | count()" --every 10s   # one-shot
+```
+
+- **What streams.** The shell starts a recording of its own on the target (`jcmd <pid>
+  JFR.check` lists it as `Remote Recording Stream: <time>`), with no settings, and closes it
+  when the session or the one-shot tail ends. Events enabled by default stream with it — your own
+  `jdk.jfr.Event` classes, which JFR enables unless they say otherwise — and so does every event
+  the target's own recordings enable (`-XX:StartFlightRecording` streams the JDK's events too).
+  Unlike a local `connect`, the target needs no disk-backed recording of its own. Events start
+  from the connect; earlier ones are not sent.
+- **Credentials.** With `--user NAME` the password is read from `JFRSHELL_JMX_PASSWORD`, else
+  prompted for on the console without echo. The TUI does not prompt: set the variable before
+  starting it. Without `--user` no credentials are sent; an agent that needs them answers
+  `JMX agent at <host:port> requires credentials: give --user NAME`, and a wrong password
+  `JMX agent at <host:port> refused the credentials`.
+- **TLS.** An agent with `-Dcom.sun.management.jmxremote.ssl=true` works when this JVM trusts
+  its certificate, with the usual `javax.net.ssl.trustStore` system properties (for example in
+  `JAVA_TOOL_OPTIONS`). An RMI registry over TLS (`jmxremote.registry.ssl=true`) is not
+  supported: the connect fails with `non-JRMP server at remote endpoint`.
+- **Reaching the agent from another machine.** The agent listens on two ports: the registry
+  (`jmxremote.port`, the one `--jmx` names) and the connector, which is random unless the target
+  sets `-Dcom.sun.management.jmxremote.rmi.port` (set it to the same port to need one open
+  port). The registry hands out the connector's address as the target sees its own host name; if
+  that does not resolve from here, start the target with `-Djava.rmi.server.hostname=<name or
+  address>`. A connect that gets no answer
+  gives up after 30 seconds: `cannot reach a JMX agent at <host:port>: no answer within 30s`.
+- **A lost connection** ends the tail: within a few seconds when the target exits or its agent
+  goes away (`tail finished (error: connection to <host:port> lost)`), and after about 12 seconds
+  when the host stops answering (`... lost: no answer within 10s`; the shell checks every 2
+  seconds and waits 10). A one-shot tail then exits 0, as when a local target exits.
+- `info` shows `jmx: <host:port>` and the target's PID, as its runtime MXBean reports it.
+  `--repository` does not apply to `--jmx`.
 
 ### Live aggregation
 
