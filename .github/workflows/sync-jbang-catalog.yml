@@ -1,8 +1,15 @@
 name: Sync JBang Catalog
 
+# The retry for the JBang catalog when Maven Central lagged at release time: release.yml's
+# update-jbang-catalog waits about 10 minutes for the released artifact, and gives up after that.
+# Each plane is checked on its own (#339): its newest release, its own catalog files
+# (scripts/jbang-catalog.sh), its own artifact on Central, and its own release age for the
+# "sync failed" issue. A shell release says nothing about the mcp or core files, nor the reverse.
+
 on:
   schedule:
-    # Run every 30 minutes
+    # Run every 30 minutes (GitHub runs scheduled workflows less often than that under load;
+    # Actions -> Sync JBang Catalog -> Run workflow runs it at once)
     - cron: '*/30 * * * *'
   workflow_dispatch:  # Allow manual trigger
 
@@ -13,44 +20,52 @@ permissions:
 jobs:
   sync-pending-updates:
     runs-on: ubuntu-latest
+    strategy:
+      # One plane at a time: each pushes to btraceio/jbang-catalog
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        plane: [shell, mcp, core]
     steps:
-      - name: Get the newest shell-plane release
+      - name: Get the plane's newest release
         id: latest-release
         uses: actions/github-script@v7
+        env:
+          PLANE: ${{ matrix.plane }}
         with:
           script: |
-            // The newest shell-plane release (bare vX.Y.Z), not GitHub's "latest"
-            // release: since the plane split a core/, mcp/ or llm-*/ release can be
-            // the latest one, and this retry would then never run for the shell's
-            // aliases. Each plane's own aliases are updated by release.yml when it
-            // releases; this only retries when Maven Central lagged then.
+            // The plane's newest non-draft, non-prerelease release by version: bare vX.Y.Z
+            // for the shell, <plane>/vX.Y.Z for the others. Not GitHub's "latest" release,
+            // which can belong to any plane.
+            const plane = process.env.PLANE;
+            const prefix = plane === 'shell' ? '' : `${plane}/`;
+            const shape = new RegExp(`^${prefix.replace('/', '\\/')}v(\\d+)\\.(\\d+)\\.(\\d+)$`);
             const releases = await github.paginate(github.rest.repos.listReleases, {
               owner: context.repo.owner,
               repo: context.repo.repo,
               per_page: 100,
             });
-            const shell = releases
-              .filter((r) => !r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name))
-              .map((r) => ({ r, v: r.tag_name.slice(1).split('.').map(Number) }))
+            const ofPlane = releases
+              .filter((r) => !r.draft && !r.prerelease && shape.test(r.tag_name))
+              .map((r) => ({ r, v: r.tag_name.match(shape).slice(1).map(Number) }))
               .sort((a, b) => b.v[0] - a.v[0] || b.v[1] - a.v[1] || b.v[2] - a.v[2]);
-            if (shell.length === 0) {
-              console.log('No shell-plane release (vX.Y.Z) found');
-              return { version: null };
+            if (ofPlane.length === 0) {
+              console.log(`No ${plane}-plane release (${prefix}vX.Y.Z) found`);
+              return;
             }
-            const latestRelease = { data: shell[0].r };
-
-            const tagName = latestRelease.data.tag_name;
-            const version = tagName.replace(/^v/, '');
-            const createdAt = latestRelease.data.created_at;
-
-            console.log(`Latest release: ${tagName} (${version})`);
-            console.log(`Created at: ${createdAt}`);
-
+            const newest = ofPlane[0].r;
+            const version = ofPlane[0].v.join('.');
+            console.log(`Newest ${plane} release: ${newest.tag_name} (${version}), created ${newest.created_at}`);
             core.setOutput('version', version);
-            core.setOutput('tag', tagName);
-            core.setOutput('created_at', createdAt);
+            core.setOutput('tag', newest.tag_name);
+            core.setOutput('created_at', newest.created_at);
 
-            return { version, tag: tagName, created_at: createdAt };
+      - name: Checkout scripts
+        if: steps.latest-release.outputs.version != ''
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          path: jafar
 
       - name: Checkout jbang-catalog
         if: steps.latest-release.outputs.version != ''
@@ -60,199 +75,119 @@ jobs:
           token: ${{ secrets.JBANG_CATALOG_PAT || secrets.GITHUB_TOKEN }}
           path: catalog
 
-      - name: Check catalog version
+      - name: Check the catalog, Maven Central and the release age
         if: steps.latest-release.outputs.version != ''
-        id: catalog-version
+        id: process
+        env:
+          PLANE: ${{ matrix.plane }}
+          VERSION: ${{ steps.latest-release.outputs.version }}
+          TAG: ${{ steps.latest-release.outputs.tag }}
+          CREATED_AT: ${{ steps.latest-release.outputs.created_at }}
         run: |
-          cd catalog
-
-          # Only the shell plane's alias: jfr-mcp and jafar-tools version with their own
-          # planes (doc/agents/Release.md "jbang-catalog"), which a shell release says
-          # nothing about; release.yml updates them when those planes release (#339)
-          SHELL_VERSION=$(jq -r '.aliases["jafar-shell"]["script-ref"]' jbang-catalog.json | cut -d: -f3)
-          echo "Current jafar-shell version: $SHELL_VERSION"
-
-          RELEASE_VERSION="${{ steps.latest-release.outputs.version }}"
-          echo "Newest shell-plane release version: $RELEASE_VERSION"
-
-          if [ "$SHELL_VERSION" = "$RELEASE_VERSION" ]; then
-            echo "JBang catalog is up to date"
-            echo "needs-update=false" >> $GITHUB_OUTPUT
-          else
-            echo "JBang catalog needs update: jafar-shell $SHELL_VERSION -> $RELEASE_VERSION"
-            echo "needs-update=true" >> $GITHUB_OUTPUT
+          STATUS=$(jafar/scripts/jbang-catalog.sh status catalog "$PLANE" "$VERSION")
+          echo "JBang catalog for $PLANE at $VERSION ($TAG): $STATUS"
+          if [ "$STATUS" = current ]; then
+            echo "action=none" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
-      - name: Check Maven Central and release age
-        if: steps.catalog-version.outputs.needs-update == 'true'
-        id: process
-        run: |
-          VERSION="${{ steps.latest-release.outputs.version }}"
-          TAG="${{ steps.latest-release.outputs.tag }}"
-          CREATED_AT="${{ steps.latest-release.outputs.created_at }}"
-          SHELL_URL="https://repo1.maven.org/maven2/io/btrace/jafar-shell/${VERSION}/jafar-shell-${VERSION}.pom"
+          ARTIFACT=$(jafar/scripts/jbang-catalog.sh artifact "$PLANE")
+          ARTIFACT_URL="https://repo1.maven.org/maven2/io/btrace/${ARTIFACT}/${VERSION}/${ARTIFACT}-${VERSION}.pom"
+          AGE_HOURS=$(( ($(date +%s) - $(date -d "$CREATED_AT" +%s)) / 3600 ))
+          echo "Release age: ${AGE_HOURS} hours; checking $ARTIFACT_URL"
 
-          echo "Processing update for version $VERSION"
-          echo "Release created at: $CREATED_AT"
-
-          # Calculate age of release
-          RELEASE_TIMESTAMP=$(date -d "$CREATED_AT" +%s 2>/dev/null || date -j -f "%Y-%m-%dT%H:%M:%SZ" "$CREATED_AT" +%s)
-          CURRENT_TIMESTAMP=$(date +%s)
-          AGE_HOURS=$(( ($CURRENT_TIMESTAMP - $RELEASE_TIMESTAMP) / 3600 ))
-
-          echo "Release age: ${AGE_HOURS} hours"
-
-          # Check Maven Central availability (3 attempts with short delays)
-          MAX_ATTEMPTS=3
           AVAILABLE=false
-
-          echo "🔍 Checking Maven Central availability..."
-
-          for ARTIFACT_URL in "$SHELL_URL"; do
-            ARTIFACT_NAME=jafar-shell
-            echo "Checking $ARTIFACT_NAME..."
-
-            ATTEMPT=1
-            ARTIFACT_AVAILABLE=false
-
-            while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
-              echo "  Attempt $ATTEMPT/$MAX_ATTEMPTS: $ARTIFACT_URL"
-
-              HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$ARTIFACT_URL")
-
-              if [ "$HTTP_CODE" = "200" ]; then
-                echo "  ✅ $ARTIFACT_NAME is available!"
-                ARTIFACT_AVAILABLE=true
-                break
-              fi
-
-              echo "  ⏳ Not yet available (HTTP $HTTP_CODE)"
-              sleep 10
-              ATTEMPT=$((ATTEMPT + 1))
-            done
-
-            if [ "$ARTIFACT_AVAILABLE" = "false" ]; then
-              echo "  ❌ $ARTIFACT_NAME not available after $MAX_ATTEMPTS attempts"
-              AVAILABLE=false
+          for ATTEMPT in 1 2 3; do
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$ARTIFACT_URL")
+            if [ "$HTTP_CODE" = "200" ]; then
+              AVAILABLE=true
               break
             fi
+            echo "  attempt $ATTEMPT: HTTP $HTTP_CODE"
+            sleep 10
           done
 
-          if [ "$ARTIFACT_AVAILABLE" = "true" ]; then
-            AVAILABLE=true
-          fi
-
-          # Determine action based on availability and age
           if [ "$AVAILABLE" = "true" ]; then
-            echo "Action: UPDATE_CATALOG"
-            echo "action=update" >> $GITHUB_OUTPUT
-          elif [ $AGE_HOURS -ge 24 ]; then
-            echo "⚠️ Maven Central sync failed after 24 hours"
-            echo "Action: CREATE_ISSUE"
-            echo "action=create_issue" >> $GITHUB_OUTPUT
+            echo "action=update" >> "$GITHUB_OUTPUT"
+          elif [ "$AGE_HOURS" -ge 24 ]; then
+            echo "Maven Central sync failed after 24 hours"
+            echo "action=create_issue" >> "$GITHUB_OUTPUT"
           else
-            echo "⏳ Still waiting for Maven Central sync (${AGE_HOURS}h < 24h)"
-            echo "Action: WAIT"
-            echo "action=wait" >> $GITHUB_OUTPUT
+            echo "Still waiting for Maven Central (${AGE_HOURS}h < 24h)"
+            echo "action=wait" >> "$GITHUB_OUTPUT"
           fi
+          {
+            echo "age_hours=$AGE_HOURS"
+            echo "artifact=$ARTIFACT"
+            echo "artifact_url=$ARTIFACT_URL"
+          } >> "$GITHUB_OUTPUT"
 
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-          echo "created_at=$CREATED_AT" >> $GITHUB_OUTPUT
-          echo "age_hours=$AGE_HOURS" >> $GITHUB_OUTPUT
-          echo "artifact_url=$ARTIFACT_URL" >> $GITHUB_OUTPUT
-
-      - name: Update catalog files
+      - name: Update the plane's catalog files
         if: steps.process.outputs.action == 'update'
+        env:
+          PLANE: ${{ matrix.plane }}
+          VERSION: ${{ steps.latest-release.outputs.version }}
         run: |
-          VERSION="${{ steps.process.outputs.version }}"
-
-          # The JBang -latest wrappers track the current main-branch development
-          # version, which under tag-derived versioning is always the latest
-          # release tag + -SNAPSHOT (gradle/version-from-tag.gradle derives the
-          # same version for main builds). Same approach as the release
-          # workflow's update-jbang-catalog step.
-          NEXT_SNAPSHOT="${VERSION}-SNAPSHOT"
-          echo "Released: $VERSION, latest wrappers track: $NEXT_SNAPSHOT"
-
-          cd catalog
-
-          # The shell plane's files only, as release.yml's shell case moves them
-          jq --arg ver "$VERSION" '.aliases["jafar-shell"]["script-ref"] = "io.btrace:jafar-shell:\($ver)"' jbang-catalog.json > tmp.json && mv tmp.json jbang-catalog.json
-          sed -i.bak "s|//DEPS io.btrace:jafar-shell:.*|//DEPS io.btrace:jafar-shell:$VERSION|g" jafar-shell.java
-          sed -i.bak "s|//DEPS io.btrace:jafar-shell:.*|//DEPS io.btrace:jafar-shell:$NEXT_SNAPSHOT|g" jafar-shell-latest.java
-
-          # Clean up backup files
-          rm -f *.bak
-
-          # Show changes
-          echo "Changes to be committed:"
-          git diff
+          jafar/scripts/jbang-catalog.sh update catalog "$PLANE" "$VERSION"
+          git -C catalog diff
 
       - name: Commit and push catalog updates
         if: steps.process.outputs.action == 'update'
+        env:
+          PLANE: ${{ matrix.plane }}
+          VERSION: ${{ steps.latest-release.outputs.version }}
         run: |
-          VERSION="${{ steps.process.outputs.version }}"
-
           cd catalog
-
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          # Stage all modified catalog files
-          git add jbang-catalog.json jafar-shell.java jafar-shell-latest.java
-
-          if git commit -m "Update jafar-shell to $VERSION; bump its snapshot"; then
-            if git push; then
-              echo "✅ Successfully updated JBang catalog to version $VERSION"
-            else
-              echo "❌ Failed to push catalog updates"
-              exit 1
-            fi
+          git add -A
+          if git commit -m "Update the $PLANE plane's JBang entries to $VERSION; bump its snapshot"; then
+            git push
+            echo "Updated the JBang catalog for $PLANE to $VERSION"
           else
-            echo "⚠️ No changes to commit"
+            echo "No changes to commit"
           fi
 
       - name: Create issue for failed Maven Central sync
         if: steps.process.outputs.action == 'create_issue'
         uses: actions/github-script@v7
+        env:
+          VERSION: ${{ steps.latest-release.outputs.version }}
+          TAG: ${{ steps.latest-release.outputs.tag }}
+          CREATED_AT: ${{ steps.latest-release.outputs.created_at }}
+          AGE_HOURS: ${{ steps.process.outputs.age_hours }}
+          ARTIFACT: ${{ steps.process.outputs.artifact }}
+          ARTIFACT_URL: ${{ steps.process.outputs.artifact_url }}
         with:
           script: |
-            const version = '${{ steps.process.outputs.version }}';
-            const tag = '${{ steps.process.outputs.tag }}';
-            const createdAt = '${{ steps.process.outputs.created_at }}';
-            const ageHours = '${{ steps.process.outputs.age_hours }}';
-            const artifactUrl = '${{ steps.process.outputs.artifact_url }}';
-
-            const body = `## Maven Central Sync Failure
-
-            The release \`${version}\` was published over 24 hours ago, but the artifact is still not available on Maven Central.
-
-            **Details:**
-            - Version: \`${version}\`
-            - Tag: \`${tag}\`
-            - Release created: ${createdAt}
-            - Age: ${ageHours} hours
-            - Artifact: \`io.btrace:jafar-shell:${version}\`
-
-            **Expected URL:**
-            ${artifactUrl}
-
-            **Actions required:**
-            1. Check [Sonatype Central Portal](https://central.sonatype.com/publishing) for publishing status
-            2. Verify the artifact was successfully uploaded
-            3. Check for any validation errors or rejections
-            4. Once resolved, the \`sync-jbang-catalog\` workflow will automatically update the JBang catalog on its next run
-
-            **Related:**
-            - Release: https://github.com/${{ github.repository }}/releases/tag/${tag}
-
-            This issue was automatically created by the \`sync-jbang-catalog\` workflow.`;
-
+            const { VERSION, TAG, CREATED_AT, AGE_HOURS, ARTIFACT, ARTIFACT_URL } = process.env;
+            const title = `Maven Central sync failed for ${TAG}`;
+            // One issue per release: this runs every 30 minutes until Central serves it
+            const open = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'maven-central',
+            });
+            if (open.some((i) => i.title === title)) {
+              console.log(`An open issue already reports ${TAG}`);
+              return;
+            }
+            const body = [
+              '## Maven Central Sync Failure',
+              '',
+              `The release \`${TAG}\` was published over 24 hours ago, but \`io.btrace:${ARTIFACT}:${VERSION}\` is still not available on Maven Central.`,
+              '',
+              `- Release created: ${CREATED_AT} (${AGE_HOURS} hours ago)`,
+              `- Expected URL: ${ARTIFACT_URL}`,
+              '',
+              '**Actions required:**',
+              '1. Check [Sonatype Central Portal](https://central.sonatype.com/publishing) for the deployment status',
+              '2. Check for validation errors or rejections',
+              '3. Once Central serves the artifact, the `sync-jbang-catalog` workflow updates the JBang catalog on its next run',
+              '',
+              `Release: https://github.com/${context.repo.owner}/${context.repo.repo}/releases/tag/${TAG}`,
+              '',
+              'This issue was created by the `sync-jbang-catalog` workflow.',
+            ].join('\n');
             await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: `Maven Central sync failed for ${tag}`,
-              body: body,
-              labels: ['release', 'maven-central']
+              owner: context.repo.owner, repo: context.repo.repo, title, body,
+              labels: ['release', 'maven-central'],
             });

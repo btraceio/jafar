@@ -143,11 +143,16 @@ When a new version is released (e.g., `v0.10.0`):
 
 ### Sync Workflow (sync-jbang-catalog.yml)
 
-Runs every 30 minutes to check if Maven Central has the latest artifacts:
+Runs every 30 minutes (GitHub may run it less often; it can also be run by hand), one job per
+plane, shell, mcp and core, one after another. Each job:
 
-1. Checks both `jafar-shell` and `jfr-mcp` on Maven Central
-2. If both artifacts are available, updates catalog files
-3. Commits and pushes changes
+1. Takes the plane's newest release (`vX.Y.Z`, `mcp/vX.Y.Z` or `core/vX.Y.Z`) and asks
+   `scripts/jbang-catalog.sh status` whether the plane's catalog entries are already at it
+2. If not, checks the plane's artifact on Maven Central (`jafar-shell`, `jfr-mcp` or
+   `jafar-tools`)
+3. If it is there, moves only that plane's files (`scripts/jbang-catalog.sh update`) and pushes;
+   if it is still missing 24 hours after the release, opens one "Maven Central sync failed"
+   issue for that release
 
 **Note:** `jfr-mcp-dev.java` is never updated (always uses `main-SNAPSHOT`).
 

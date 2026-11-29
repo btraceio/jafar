@@ -38,8 +38,9 @@ a malfunction, not a variant.
   if you see it live, the version gate was bypassed by hand, and that is the finding.
 - **Catalog downgrade**: `jfr-shell-plugins.json` entries and jbang aliases must never
   move down; a plane's entries move only when that plane released.
-- **Maven Central lag**: normal up to ~2h; the scheduled sync workflow retries the jbang
-  aliases. Verify with the per-plane artifact URL before escalating.
+- **Maven Central lag**: normal up to ~2h; the scheduled sync workflow retries each plane's
+  jbang entries (shell, mcp, core) by that plane's newest release, and can be run by hand.
+  Verify with the per-plane artifact URL before escalating.
 - **API-breaking change**: every SPI-consuming plane (shell, mcp, llm-anthropic,
   llm-openai) must be tagged the same day. A breaking change released on one plane alone
   strands the plugins.
