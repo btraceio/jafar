@@ -10,8 +10,8 @@
 set -euo pipefail
 [ $# -eq 3 ] || { echo "Usage: $0 <CHANGELOG.md> <tag> <version>" >&2; exit 2; }
 awk -v tag="$2" -v ver="$3" '
+  /^## / && section == 1 { exit }   # the next section, of any form: this one is complete
   /^## \[/ {
-    if (section == 1) { exit }   # the next section: this one is complete
     h = $0
     sub(/^## \[/, "", h)
     sub(/\].*$/, "", h)

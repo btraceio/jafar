@@ -30,6 +30,10 @@ cat > "$work/CHANGELOG.md" <<'MD'
 
 - mcp entry
 
+## Earlier releases
+
+- historical entry
+
 ## [0.10.0] - 2026-02-14
 
 - old entry
@@ -51,7 +55,7 @@ check "a shell tag gets its section only" v0.30.0 0.30.0 \
     "$(printf '## [v0.30.0] - 2026-11-29\n\n- shell entry\n')"
 check "a plane tag gets its section only" core/v0.30.0 0.30.0 \
     "$(printf '## [core/v0.30.0] - 2026-11-29\n\n- core entry\n')"
-check "the last plane section stops at the next one" mcp/v0.30.0 0.30.0 \
+check "the last plane section stops at a heading without brackets" mcp/v0.30.0 0.30.0 \
     "$(printf '## [mcp/v0.30.0] - 2026-11-29\n\n- mcp entry\n')"
 check "a bare-version header still matches (pre-split layout)" v0.10.0 0.10.0 \
     "$(printf '## [0.10.0] - 2026-02-14\n\n- old entry')"
