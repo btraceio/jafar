@@ -468,14 +468,42 @@ class StdioSseBridgeTest {
    */
   @Test
   void aLateReinitializeReplyOnAnAbandonedAttemptIsNotRelayed() throws Exception {
+    runLateReinitializeReply(null);
+  }
+
+  /**
+   * #327: the test above opened a fourth session when a wait it did not force ran out on a slow
+   * runner (a late endpoint announcement here). It forces s2's timeout through a hook and gives
+   * every real wait {@link #UNFORCED_TIMEOUT}, so a slow runner only makes it slower.
+   */
+  @Test
+  void aLateReinitializeReplyIsNotRelayedOnASlowRunner() throws Exception {
+    runLateReinitializeReply("s2");
+  }
+
+  /** Every wait the late-reply test does not force: long enough for any runner. */
+  private static final Duration UNFORCED_TIMEOUT = Duration.ofSeconds(30);
+
+  private void runLateReinitializeReply(String slowSession) throws Exception {
     CountDownLatch lateReplyHandled = new CountDownLatch(1);
-    java.util.concurrent.atomic.AtomicBoolean first =
+    java.util.concurrent.atomic.AtomicBoolean firstReplay =
+        new java.util.concurrent.atomic.AtomicBoolean(true);
+    java.util.concurrent.atomic.AtomicBoolean firstTimeout =
         new java.util.concurrent.atomic.AtomicBoolean(true);
     StdioSseBridge.Hooks hooks =
         new StdioSseBridge.Hooks() {
           @Override
+          public boolean awaitReplayAnswer(CountDownLatch answered, Duration timeout)
+              throws InterruptedException {
+            if (firstReplay.getAndSet(false)) {
+              return false; // s2's replay times out: forced, not waited for
+            }
+            return StdioSseBridge.Hooks.super.awaitReplayAnswer(answered, timeout);
+          }
+
+          @Override
           public void replayTimedOut() {
-            if (first.getAndSet(false)) {
+            if (firstTimeout.getAndSet(false)) {
               // The reply arrives after the wait gave up, before the connection is closed
               daemon.answerInitialize(true); // the next attempt's replay is answered
               List<String> opened = daemon.sessionsOpened();
@@ -496,16 +524,19 @@ class StdioSseBridgeTest {
             }
           }
         };
-    start(true, FakeSseDaemon.TOKEN, hooks, HANDSHAKE_TIMEOUT);
+    start(true, FakeSseDaemon.TOKEN, hooks, UNFORCED_TIMEOUT);
     handshake();
     daemon.answerInitialize(false);
     daemon.dropAllSessions();
+    if (slowSession != null) {
+      daemon.delayEndpoint(slowSession, 3_500); // longer than the 3 s the test used to allow
+    }
 
     send("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
 
     JsonNode delivered = next();
     assertEquals(2, delivered.get("id").asInt(), "a second initialize response: " + delivered);
-    // s2's replay timed out as forced, s3's was answered: a slow runner reads as such, not as #318
+    // s2's replay timed out as forced, s3's was answered
     assertEquals(List.of("s1", "s2", "s3"), daemon.sessionsOpened(), "sessions");
     assertEquals("s3", delivered.get("result").get("session").asString());
     assertTrue(stdoutLines.isEmpty(), "unexpected frames: " + stdoutLines);

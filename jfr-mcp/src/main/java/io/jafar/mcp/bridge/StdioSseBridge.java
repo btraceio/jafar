@@ -116,6 +116,16 @@ public final class StdioSseBridge {
      * was sent on is not yet closed.
      */
     default void replayTimedOut() {}
+
+    /**
+     * On the stdin thread: waits for the answer to the replayed initialize, at most {@code
+     * timeout}; {@code false} when it did not come. A test forces the timeout here instead of
+     * waiting it out (#327).
+     */
+    default boolean awaitReplayAnswer(CountDownLatch answered, Duration timeout)
+        throws InterruptedException {
+      return answered.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+    }
   }
 
   private static final Hooks NO_HOOKS = new Hooks() {};
@@ -397,7 +407,7 @@ public final class StdioSseBridge {
     if (status >= 300) {
       throw new IOException("the daemon rejected the re-initialize: HTTP " + status);
     }
-    if (!c.swallowed.await(handshakeTimeout.toMillis(), TimeUnit.MILLISECONDS)) {
+    if (!hooks.awaitReplayAnswer(c.swallowed, handshakeTimeout)) {
       // c.swallowId stays set: a reply that still comes on this stream is not the client's
       hooks.replayTimedOut();
       throw new IOException(
