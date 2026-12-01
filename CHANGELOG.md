@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`-q`/`--quiet` suppresses the banner (#355).** `jafar-shell` and `jfr-shell` both documented
+  `-q, --quiet  Suppress banner (interactive mode)` and neither read the option, so the banner
+  printed anyway. Both prompts now start without it when the flag is given
+
+## [mcp/v0.31.0] - 2026-12-01
+
+The MCP server, renamed `jafar-mcp`. It embeds shell-core and the parser unchanged since
+mcp/v0.30.0 (no source change under `shell-core/` or `parser*/` since then); the jar's
+`Embedded-Modules` manifest attribute names each embedded module and version.
+
 ### Changed
 - **The MCP server is `jafar-mcp` (it was `jfr-mcp`).** It serves heap dumps, pprof and OTLP
   profiles and live JFR streams besides recordings, and "JFR MCP server" names a category, not this
@@ -23,11 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `io.btrace:jfr-mcp` is published from now on as a POM that relocates Maven and Gradle builds
   to `io.btrace:jafar-mcp` at the same version (releases up to 0.30.0 stay where they are). The
   migration table is in `jfr-mcp/README.md`, "Renamed from jfr-mcp"
-
-### Fixed
-- **`-q`/`--quiet` suppresses the banner (#355).** `jafar-shell` and `jfr-shell` both documented
-  `-q, --quiet  Suppress banner (interactive mode)` and neither read the option, so the banner
-  printed anyway. Both prompts now start without it when the flag is given
 
 ### Repository and build
 - **The JBang catalog retry covers every plane (#339).** `sync-jbang-catalog.yml` retried only
