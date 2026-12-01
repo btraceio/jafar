@@ -9,8 +9,9 @@
 #   2. a link to a catalog file (github.com/btraceio/jbang-catalog/{blob,raw}/main/<file> or
 #      raw.githubusercontent.com/btraceio/jbang-catalog/main/<file>): the file must be
 #      jbang-catalog.json, README.md, or a launcher an alias names (its script-ref)
-#   3. a -D<property> after <alias>@btraceio, or after an installed Jafar command (jfr-mcp,
-#      jfr-mcp-dev, jfr-mcp-latest, jafar-shell, jafar-shell-latest, jfr-shell), in the same
+#   3. a -D<property> after <alias>@btraceio, or after an installed Jafar command (jafar-mcp,
+#      jafar-mcp-dev, jafar-mcp-latest, their former names jfr-mcp, jfr-mcp-dev and jfr-mcp-latest,
+#      jafar-shell, jafar-shell-latest, jfr-shell), in the same
 #      command: JBang passes anything after the script to the program as an argument, so a system
 #      property there is never set (#349)
 #
@@ -24,7 +25,7 @@
 #   tagging a release (doc/agents/Release.md); CI runs it on every PR (the guardrails job).
 set -euo pipefail
 
-usage() { sed -n '2,24p' "$0" >&2; exit 2; }
+usage() { sed -n '2,25p' "$0" >&2; exit 2; }
 
 catalog="https://raw.githubusercontent.com/btraceio/jbang-catalog/main/jbang-catalog.json"
 root=""
@@ -86,7 +87,8 @@ for a in aliases.values():
     if ref and ":" not in ref:          # a launcher in the repository, not a Maven coordinate
         files.add(ref)
 
-INSTALLED = r"(?:jfr-mcp-latest|jfr-mcp-dev|jfr-mcp|jafar-shell-latest|jafar-shell|jfr-shell)"
+INSTALLED = (r"(?:jafar-mcp-latest|jafar-mcp-dev|jafar-mcp|jfr-mcp-latest|jfr-mcp-dev|jfr-mcp"
+             r"|jafar-shell-latest|jafar-shell|jfr-shell)")
 # An alias token (catalog aliases have no dots): not the end of a longer name or of a dotted/e-mail
 # local part, and not followed
 # by more name or a domain (dev@btraceio.org); a sentence-ending '.' still counts

@@ -17,7 +17,10 @@ set -euo pipefail
 #              replace io.btrace:jafar-* with the current project and compare
 #              current code with itself (spec Risk 1 / AC-1.4). When the repo
 #              override is set it is printed, so a test repo is never silent
-#              (R3).
+#              (R3). A row written maven:<artifactId>,<formerArtifactId> names
+#              an artifact that was renamed: a baseline version released
+#              before the rename is on Maven Central under the former
+#              artifactId only, and is fetched from there, saying so.
 #   tag rows   build :<project>:jar in a TEMPORARY git worktree of the plane's
 #              baseline tag — outside the repo tree, so the doc-link and
 #              failing-set scans never see it — then copy the plain jar
@@ -90,10 +93,10 @@ parse_surfaces() {
         case "$baseline" in
             tag) ;;
             maven:*)
-                [[ "${baseline#maven:}" =~ ^[A-Za-z0-9._-]+$ ]] \
+                [[ "${baseline#maven:}" =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)?$ ]] \
                     || die "bad artifactId in baseline column: $line"
                 ;;
-            *) die "baseline column must be 'tag' or 'maven:<artifactId>': $line" ;;
+            *) die "baseline column must be 'tag' or 'maven:<artifactId>[,<formerArtifactId>]': $line" ;;
         esac
         printf '%s\t%s\t%s\t%s\t%s\n' "$surface" "$project" "$plane" "$baseline" "$includes"
     done <"$f"
@@ -148,6 +151,17 @@ maven_absent() {
     local code rc=0
     code=$(curl -sS -r 0-0 -o /dev/null -w '%{http_code}' "$(maven_url "$1" "$2")" 2>/dev/null) || rc=$?
     [[ "$code" == 404 ]] || [[ "$rc" == 37 ]]
+}
+
+# published_as <artifactId> <formerArtifactId> <version>: the artifactId the version's jar is on
+# the repository under: the artifactId itself, else the former one when the row names one and the
+# jar is there (a release from before the artifact was renamed); empty when neither has it
+published_as() {
+    if ! maven_absent "$1" "$3"; then
+        printf '%s\n' "$1"
+    elif [[ -n "$2" ]] && ! maven_absent "$2" "$3"; then
+        printf '%s\n' "$2"
+    fi
 }
 
 # previous_tag <tag>: the newest well-formed tag of the same shape (bare vX.Y.Z,
@@ -313,26 +327,41 @@ main() {
             tag_rows="$tag_rows$tag"$'\t'"$surface"$'\t'"$project"$'\n'
         else
             version=$(derive "$plane" --baseline "$surface")
+            local artifact former="" found
+            artifact="${baseline#maven:}"
+            if [[ "$artifact" == *,* ]]; then
+                former="${artifact#*,}"
+                artifact="${artifact%%,*}"
+            fi
+            found=$(published_as "$artifact" "$former" "$version")
             # A release tag whose artifact is not on Maven Central yet (still
             # syncing, or its publish failed) is not a baseline anyone can
             # depend on: compare against the release before it, saying so. One
             # step only; when that one is missing too, fetch_maven fails on the
             # newest URL as before
-            if maven_absent "${baseline#maven:}" "$version"; then
+            if [[ -z "$found" ]]; then
                 local prev prev_version
                 prev=$(previous_tag "$tag")
                 # the version of 'v0.29.0' and of 'core/v0.29.0' alike: drop any plane, then the v
                 prev_version="${prev##*/}"
                 prev_version="${prev_version#v}"
-                if [[ -n "$prev" ]] && ! maven_absent "${baseline#maven:}" "$prev_version"; then
+                if [[ -n "$prev" ]]; then
+                    found=$(published_as "$artifact" "$former" "$prev_version")
+                fi
+                if [[ -n "$found" ]]; then
                     printf 'api-baseline: %s: %s is not on Maven Central (%s: not found);' \
-                        "$surface" "$tag" "$(maven_url "${baseline#maven:}" "$version")"
+                        "$surface" "$tag" "$(maven_url "$artifact" "$version")"
                     printf ' comparing against %s, the release before it\n' "$prev"
                     tag="$prev"
                     version="$prev_version"
                 fi
             fi
-            fetch_maven "$surface" "${baseline#maven:}" "$version" "$tag"
+            if [[ -n "$found" && "$found" != "$artifact" ]]; then
+                # Not a fallback: this release was published under the former artifactId
+                printf 'api-baseline: %s: %s was released as io.btrace:%s, before it became io.btrace:%s\n' \
+                    "$surface" "$tag" "$found" "$artifact"
+            fi
+            fetch_maven "$surface" "${found:-$artifact}" "$version" "$tag"
         fi
     done <<<"$rows"
 

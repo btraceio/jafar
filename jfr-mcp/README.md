@@ -1,6 +1,8 @@
 # Jafar MCP Server
 
-MCP (Model Context Protocol) server for JFR analysis — enables AI agents to analyze Java Flight Recordings.
+MCP (Model Context Protocol) server for JVM diagnostics: AI agents analyze JFR recordings, heap dumps (HPROF), pprof and OpenTelemetry (OTLP) profiles, and live JFR streams with it.
+
+It is `jafar-mcp`; until 0.30.0 it was `jfr-mcp`, and that name still works ([Renamed from jfr-mcp](#renamed-from-jfr-mcp)).
 
 ## Quick Install
 
@@ -8,20 +10,40 @@ MCP (Model Context Protocol) server for JFR analysis — enables AI agents to an
 curl -Ls https://raw.githubusercontent.com/btraceio/jafar/main/jfr-mcp/install.sh | bash
 ```
 
-This installs [JBang](https://www.jbang.dev) (if needed) and the `jfr-mcp` command in one step.
+This installs [JBang](https://www.jbang.dev) (if needed) and the `jafar-mcp` command in one step.
 
 For development snapshots:
 
 ```bash
-curl -Ls https://raw.githubusercontent.com/btraceio/jafar/main/jfr-mcp/install.sh | JFR_MCP_DEV=1 bash
+curl -Ls https://raw.githubusercontent.com/btraceio/jafar/main/jfr-mcp/install.sh | JAFAR_MCP_DEV=1 bash
 ```
+
+## Renamed from jfr-mcp
+
+The server was called `jfr-mcp` up to 0.30.0. It reads heap dumps, pprof and OTLP profiles and live
+JFR streams as well as recordings, so it is `jafar-mcp` now: the Maven artifact, the jar, the
+installed command and the JBang alias. **The tool names (`jfr_open`, `jfr_query`, ...) did not
+change**, and neither did the name MCP clients are told to register it under (`jafar`). Nothing has
+to be done at once; everything that carried the old name still works:
+
+| You have | It keeps working because | To move to the new name |
+|---|---|---|
+| `jbang jfr-mcp@btraceio ...` in a client configuration (`claude mcp add jafar -- jbang jfr-mcp@btraceio --stdio`) | the catalog keeps `jfr-mcp` and `jfr-mcp-latest` as aliases of `jafar-mcp` and `jafar-mcp-latest` | write `jafar-mcp@btraceio` |
+| the `jfr-mcp` (or `jfr-mcp-dev`) command, installed by JBang | it runs `jfr-mcp@btraceio`, see above | run the installer again: it installs `jafar-mcp` (`jafar-mcp-dev`) and replaces `jfr-mcp` (`jfr-mcp-dev`) with a wrapper that runs it and says so on stderr, never on stdout |
+| a `jafar-mcp.service` or `io.btrace.jafar-mcp` unit running `~/.jbang/bin/jfr-mcp` | that command still exists; the unit and plist names did not change | run the installer again with `--daemon`, or change the unit's command to `~/.jbang/bin/jafar-mcp` ([Daemon.md](../doc/mcp/Daemon.md#units-installed-before-the-rename)) |
+| `JFR_MCP_DEV=1`, `JFR_MCP_DAEMON=1` for the installer | they are read when `JAFAR_MCP_DEV`, `JAFAR_MCP_DAEMON` are unset | use the `JAFAR_MCP_` names |
+| `io.btrace:jfr-mcp:<version>` in a Maven or Gradle build, or in `jbang io.btrace:jfr-mcp:<version>` | every released version up to 0.30.0 stays on Maven Central; from the release after it, `io.btrace:jfr-mcp` is a POM that relocates to `io.btrace:jafar-mcp` at the same version | depend on `io.btrace:jafar-mcp` |
+| a path to `jfr-mcp-<version>-all.jar` | nothing: a jar you built or downloaded is still there, but a new build writes `jafar-mcp-<version>-all.jar` | point at the new file name |
+
+The compatibility command and the `jfr-mcp` aliases stay for now; they will be removed in a later
+release, announced in the changelog.
 
 ## Usage
 
 ```bash
-jfr-mcp --stdio          # STDIO mode (Claude Desktop / Claude Code)
-jfr-mcp                  # HTTP  mode on port 3000
-JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jfr-mcp  # Custom port (a JVM property, not an argument)
+jafar-mcp --stdio          # STDIO mode (Claude Desktop / Claude Code)
+jafar-mcp                  # HTTP  mode on port 3000
+JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jafar-mcp  # Custom port (a JVM property, not an argument)
 ```
 
 ## Integration
@@ -29,7 +51,7 @@ JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jfr-mcp  # Custom port (a
 ### Claude Code
 
 ```bash
-claude mcp add jafar -- jbang jfr-mcp@btraceio --stdio
+claude mcp add jafar -- jbang jafar-mcp@btraceio --stdio
 ```
 
 ### Claude Desktop
@@ -41,7 +63,7 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS)
   "mcpServers": {
     "jafar": {
       "command": "jbang",
-      "args": ["jfr-mcp@btraceio", "--stdio"]
+      "args": ["jafar-mcp@btraceio", "--stdio"]
     }
   }
 }
@@ -54,7 +76,7 @@ daemon (started on demand), which answers in a fraction of the time and gives ev
 sessions:
 
 ```bash
-claude mcp add jafar -- jbang jfr-mcp@btraceio --stdio --attach
+claude mcp add jafar -- jbang jafar-mcp@btraceio --stdio --attach
 ```
 
 See [Daemon.md](../doc/mcp/Daemon.md#one-shared-daemon-for-many-stdio-clients---attach) for what
@@ -162,7 +184,7 @@ See [btraceio/agent-plugins](https://github.com/btraceio/agent-plugins).
 
 ```bash
 ./gradlew :jfr-mcp:shadowJar
-java -jar jfr-mcp/build/libs/jfr-mcp-*-all.jar --stdio
+java -jar jfr-mcp/build/libs/jafar-mcp-*-all.jar --stdio
 ```
 
 Requires Java 25+.

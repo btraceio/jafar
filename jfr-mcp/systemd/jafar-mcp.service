@@ -4,8 +4,9 @@ After=network.target
 
 [Service]
 Type=simple
-# Replace jfr-mcp with jfr-mcp-dev below to run the development snapshot instead.
-ExecStart=%h/.jbang/bin/jfr-mcp
+# Replace jafar-mcp with jafar-mcp-dev below to run the development snapshot instead.
+# A unit installed before the rename runs %h/.jbang/bin/jfr-mcp, which still works (doc/mcp/Daemon.md).
+ExecStart=%h/.jbang/bin/jafar-mcp
 # Only restarts on crash/non-zero exit — a clean `exit 0` (e.g. this same command run a second
 # time detects the daemon already running via ~/.jafar/mcp-sse.port and exits 0) is not a failure.
 Restart=on-failure

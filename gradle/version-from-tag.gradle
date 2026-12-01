@@ -13,7 +13,8 @@
 //   core           core/vX.Y.Z           jafar-parser (parser-core/parser-codegen),
 //                                        jafar-tools, jafar-gradle-plugin; also tags
 //                                        go-parser/vX.Y.Z at the same commit
-//   mcp            mcp/vX.Y.Z            jfr-mcp
+//   mcp            mcp/vX.Y.Z            jafar-mcp (the jfr-mcp module), and the jfr-mcp
+//                                        relocation POM
 //   llm-anthropic  llm-anthropic/vX.Y.Z    llm-anthropic
 //   llm-openai     llm-openai/vX.Y.Z         llm-openai
 //

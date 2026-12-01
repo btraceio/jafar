@@ -5,6 +5,11 @@
 # Why this exists: the scheduled sync (sync-jbang-catalog.yml) moved only the shell's files, so
 # an mcp or core release whose Maven Central sync outlasted release.yml's wait was never retried
 # (#339); 0.30.0's jfr-mcp alias and jafar-tools wrapper stayed at 0.29.0.
+#
+# The mcp plane's artifact is io.btrace:jafar-mcp from the release after 0.30.0 (it was
+# io.btrace:jfr-mcp). The fixture is the catalog as it stands before that release: both alias names
+# and the one -latest wrapper still pin io.btrace:jfr-mcp. The first mcp update has to rewrite the
+# artifactId under both names, and status has to read that catalog as current at its version.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -31,8 +36,10 @@ catalog() { # catalog -> $work/c laid out as btraceio/jbang-catalog, every plane
     "jafar-shell": { "script-ref": "io.btrace:jafar-shell:0.29.0", "java": "26+" },
     "jafar-shell-latest": { "script-ref": "jafar-shell-latest.java" },
     "jfr-shell": { "script-ref": "jafar-shell.java" },
+    "jafar-mcp": { "script-ref": "io.btrace:jfr-mcp:0.29.0", "java": "26+" },
+    "jafar-mcp-latest": { "script-ref": "jafar-mcp-latest.java" },
     "jfr-mcp": { "script-ref": "io.btrace:jfr-mcp:0.29.0", "java": "26+" },
-    "jfr-mcp-latest": { "script-ref": "jfr-mcp-latest.java" },
+    "jfr-mcp-latest": { "script-ref": "jafar-mcp-latest.java" },
     "jafar-tools-latest": { "script-ref": "jafar-tools-latest.java" },
     "btrace": { "script-ref": "btrace.java" }
   }
@@ -40,7 +47,7 @@ catalog() { # catalog -> $work/c laid out as btraceio/jbang-catalog, every plane
 JSON
     printf '//JAVA 26+\n//DEPS io.btrace:jafar-shell:0.29.0\n//DEPS org.slf4j:slf4j-simple:2.0.5\n//MAIN io.jafar.shell.Main\n' > "$work/c/jafar-shell.java"
     printf '//JAVA 26+\n//DEPS io.btrace:jafar-shell:0.29.0-SNAPSHOT\n//MAIN io.jafar.shell.Main\n' > "$work/c/jafar-shell-latest.java"
-    printf '//JAVA 26+\n//DEPS io.btrace:jfr-mcp:0.29.0-SNAPSHOT\n//MAIN io.jafar.mcp.JafarMcpServer\n' > "$work/c/jfr-mcp-latest.java"
+    printf '//JAVA 26+\n//DEPS io.btrace:jfr-mcp:0.29.0-SNAPSHOT\n//MAIN io.jafar.mcp.JafarMcpServer\n' > "$work/c/jafar-mcp-latest.java"
     printf '//JAVA 26+\n//DEPS io.btrace:jafar-tools:0.29.0-SNAPSHOT\n//MAIN io.jafar.tools.Main\n' > "$work/c/jafar-tools-latest.java"
     printf '//DEPS io.btrace:btrace-client:2.2.6\n' > "$work/c/btrace.java"
     rm -rf "$work/before"; cp -r "$work/c" "$work/before"
@@ -48,18 +55,19 @@ JSON
 
 # state: every version the catalog pins, in one line, to compare whole catalogs
 state() {
-    printf '%s %s %s %s %s %s %s\n' \
+    printf '%s %s %s %s %s %s %s %s\n' \
         "$(jq -r '.aliases["jafar-shell"]["script-ref"]' "$work/c/jbang-catalog.json")" \
+        "$(jq -r '.aliases["jafar-mcp"]["script-ref"]' "$work/c/jbang-catalog.json")" \
         "$(jq -r '.aliases["jfr-mcp"]["script-ref"]' "$work/c/jbang-catalog.json")" \
         "$(grep -h '^//DEPS io.btrace:jafar-shell' "$work/c/jafar-shell.java")" \
         "$(grep -h '^//DEPS io.btrace:jafar-shell' "$work/c/jafar-shell-latest.java")" \
-        "$(grep -h '^//DEPS io.btrace' "$work/c/jfr-mcp-latest.java")" \
+        "$(grep -h '^//DEPS io.btrace' "$work/c/jafar-mcp-latest.java")" \
         "$(grep -h '^//DEPS io.btrace' "$work/c/jafar-tools-latest.java")" \
         "$(grep -h '^//DEPS' "$work/c/btrace.java")"
 }
 
 expect "artifact: shell" "jafar-shell" "$("$script" artifact shell)"
-expect "artifact: mcp" "jfr-mcp" "$("$script" artifact mcp)"
+expect "artifact: mcp" "jafar-mcp" "$("$script" artifact mcp)"
 expect "artifact: core" "jafar-tools" "$("$script" artifact core)"
 expect "artifact: a plane with no catalog files" "" "$("$script" artifact llm-openai)"
 
@@ -72,7 +80,7 @@ expect "status: a plane with no catalog files is current" "current" "$("$script"
 catalog
 "$script" update "$work/c" shell 0.30.0
 expect "shell moves only the shell's files" \
-    "io.btrace:jafar-shell:0.30.0 io.btrace:jfr-mcp:0.29.0 //DEPS io.btrace:jafar-shell:0.30.0 //DEPS io.btrace:jafar-shell:0.30.0-SNAPSHOT //DEPS io.btrace:jfr-mcp:0.29.0-SNAPSHOT //DEPS io.btrace:jafar-tools:0.29.0-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
+    "io.btrace:jafar-shell:0.30.0 io.btrace:jfr-mcp:0.29.0 io.btrace:jfr-mcp:0.29.0 //DEPS io.btrace:jafar-shell:0.30.0 //DEPS io.btrace:jafar-shell:0.30.0-SNAPSHOT //DEPS io.btrace:jfr-mcp:0.29.0-SNAPSHOT //DEPS io.btrace:jafar-tools:0.29.0-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
     "$(state)"
 expect "status: shell current after update" "current" "$("$script" status "$work/c" shell 0.30.0)"
 expect "shell update keeps //MAIN and the other //DEPS lines" \
@@ -82,17 +90,43 @@ expect "shell update keeps //MAIN and the other //DEPS lines" \
 catalog
 "$script" update "$work/c" mcp 0.30.0
 expect "mcp moves only the mcp's files" \
-    "io.btrace:jafar-shell:0.29.0 io.btrace:jfr-mcp:0.30.0 //DEPS io.btrace:jafar-shell:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0-SNAPSHOT //DEPS io.btrace:jfr-mcp:0.30.0-SNAPSHOT //DEPS io.btrace:jafar-tools:0.29.0-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
+    "io.btrace:jafar-shell:0.29.0 io.btrace:jafar-mcp:0.30.0 io.btrace:jafar-mcp:0.30.0 //DEPS io.btrace:jafar-shell:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0-SNAPSHOT //DEPS io.btrace:jafar-mcp:0.30.0-SNAPSHOT //DEPS io.btrace:jafar-tools:0.29.0-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
     "$(state)"
 expect "mcp update keeps the other aliases' fields" \
-    "$(jq -S 'del(.aliases["jfr-mcp"])' "$work/before/jbang-catalog.json")" \
-    "$(jq -S 'del(.aliases["jfr-mcp"])' "$work/c/jbang-catalog.json")"
-expect "mcp update keeps the alias's own other fields" "26+" "$(jq -r '.aliases["jfr-mcp"].java' "$work/c/jbang-catalog.json")"
+    "$(jq -S 'del(.aliases["jafar-mcp"], .aliases["jfr-mcp"])' "$work/before/jbang-catalog.json")" \
+    "$(jq -S 'del(.aliases["jafar-mcp"], .aliases["jfr-mcp"])' "$work/c/jbang-catalog.json")"
+expect "mcp update keeps the alias's own other fields" "26+ 26+" \
+    "$(jq -r '[.aliases["jafar-mcp"].java, .aliases["jfr-mcp"].java] | join(" ")' "$work/c/jbang-catalog.json")"
+expect "mcp update keeps the wrapper's other lines" \
+    "$(grep -v '^//DEPS' "$work/before/jafar-mcp-latest.java")" "$(grep -v '^//DEPS' "$work/c/jafar-mcp-latest.java")"
+first="$(state)"
+"$script" update "$work/c" mcp 0.30.0
+expect "mcp update is idempotent once the artifactId is jafar-mcp" "$first" "$(state)"
+"$script" update "$work/c" mcp 0.31.0
+expect "a later mcp update moves the jafar-mcp coordinates" \
+    "io.btrace:jafar-mcp:0.31.0 io.btrace:jafar-mcp:0.31.0 //DEPS io.btrace:jafar-mcp:0.31.0-SNAPSHOT" \
+    "$(state | cut -d' ' -f2,3,8,9)"
+
+# The catalog before the first jafar-mcp release: both names pin io.btrace:jfr-mcp at the newest
+# mcp release. That is current, or the sync would look for io.btrace:jafar-mcp:<that version> on
+# Maven Central, which does not exist, and open a "sync failed" issue a day later
+catalog
+expect "status: io.btrace:jfr-mcp under both names at the release is current" "current" \
+    "$("$script" status "$work/c" mcp 0.29.0)"
+# The former name left behind is behind, whatever the new one says
+catalog
+"$script" update "$work/c" mcp 0.30.0
+jq '.aliases["jfr-mcp"]["script-ref"] = "io.btrace:jfr-mcp:0.29.0"' "$work/c/jbang-catalog.json" > "$work/x" && mv "$work/x" "$work/c/jbang-catalog.json"
+expect "status: the former alias left behind makes the plane behind" "behind 0.29.0" \
+    "$("$script" status "$work/c" mcp 0.30.0)"
+"$script" update "$work/c" mcp 0.30.0
+expect "  and the update brings it along" "io.btrace:jafar-mcp:0.30.0" \
+    "$(jq -r '.aliases["jfr-mcp"]["script-ref"]' "$work/c/jbang-catalog.json")"
 
 catalog
 "$script" update "$work/c" core 0.30.0
 expect "core moves only jafar-tools-latest" \
-    "io.btrace:jafar-shell:0.29.0 io.btrace:jfr-mcp:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0-SNAPSHOT //DEPS io.btrace:jfr-mcp:0.29.0-SNAPSHOT //DEPS io.btrace:jafar-tools:0.30.0-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
+    "io.btrace:jafar-shell:0.29.0 io.btrace:jfr-mcp:0.29.0 io.btrace:jfr-mcp:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0-SNAPSHOT //DEPS io.btrace:jfr-mcp:0.29.0-SNAPSHOT //DEPS io.btrace:jafar-tools:0.30.0-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
     "$(state)"
 expect "status: core current after update" "current" "$("$script" status "$work/c" core 0.30.0)"
 
@@ -112,11 +146,12 @@ if "$script" update "$work/c" shell 0.30.0-SNAPSHOT 2>/dev/null; then
 else
     expect "a SNAPSHOT version is refused, nothing changed" "" "$(diff -r "$work/before" "$work/c")"
 fi
-rm "$work/c/jfr-mcp-latest.java"
+rm "$work/c/jafar-mcp-latest.java"
 if err=$("$script" update "$work/c" mcp 0.30.0 2>&1); then
     echo "FAIL a missing wrapper fails"; fail=$((fail + 1))
 else
-    expect "a missing wrapper fails, naming it" "1" "$(grep -c 'jfr-mcp-latest.java not found' <<<"$err")"
+    expect "a missing wrapper fails, naming it" "1" "$(grep -c 'jafar-mcp-latest.java not found' <<<"$err")"
+    expect "a missing wrapper: jbang-catalog.json unchanged" "" "$(diff "$work/before/jbang-catalog.json" "$work/c/jbang-catalog.json")"
 fi
 
 catalog
@@ -137,17 +172,21 @@ expect "update says why it moved nothing" "1" "$("$script" update "$work/c" mcp 
 expect "status: a newer release (0.30.10 over 0.30.0) is behind" "behind 0.30.0" "$("$script" status "$work/c" shell 0.30.10)"
 rm -rf "$work/ahead"
 
-# A missing alias fails, rather than being recreated without its other fields
-catalog
-jq 'del(.aliases["jfr-mcp"])' "$work/c/jbang-catalog.json" > "$work/x" && mv "$work/x" "$work/c/jbang-catalog.json"
-cp "$work/c/jbang-catalog.json" "$work/x.json"
-if err=$("$script" update "$work/c" mcp 0.30.0 2>&1); then
-    echo "FAIL a missing alias fails the update"; fail=$((fail + 1))
-else
-    expect "a missing alias fails the update, naming it" "1" "$(grep -c "no 'jfr-mcp' alias" <<<"$err")"
-    expect "a missing alias: jbang-catalog.json unchanged" "" "$(diff "$work/x.json" "$work/c/jbang-catalog.json")"
-fi
-expect "a missing alias fails status too" "1" "$("$script" status "$work/c" mcp 0.30.0 2>&1 | grep -c "no 'jfr-mcp' alias")"
+# A missing alias fails, rather than being recreated without its other fields. The mcp plane has
+# two, the name and its former name: either one missing refuses the update whole
+for missing in jafar-mcp jfr-mcp; do
+    catalog
+    jq --arg a "$missing" 'del(.aliases[$a])' "$work/c/jbang-catalog.json" > "$work/x" && mv "$work/x" "$work/c/jbang-catalog.json"
+    cp -r "$work/c" "$work/x.dir"
+    if err=$("$script" update "$work/c" mcp 0.30.0 2>&1); then
+        echo "FAIL a missing $missing alias fails the update"; fail=$((fail + 1))
+    else
+        expect "a missing $missing alias fails the update, naming it" "1" "$(grep -c "no '$missing' alias" <<<"$err")"
+        expect "a missing $missing alias: nothing in the catalog changed" "" "$(diff -r "$work/x.dir" "$work/c")"
+    fi
+    expect "a missing $missing alias fails status too" "1" "$("$script" status "$work/c" mcp 0.30.0 2>&1 | grep -c "no '$missing' alias")"
+    rm -rf "$work/x.dir"
+done
 
 # CRLF wrappers: current reads as current, and an update keeps the CR
 catalog

@@ -7,8 +7,8 @@ import java.io.PrintStream;
 import java.time.Duration;
 
 /**
- * Entry point for {@code jfr-mcp --stdio --attach}: a stdio server that is really a thin client of
- * the shared SSE daemon.
+ * Entry point for {@code jafar-mcp --stdio --attach}: a stdio server that is really a thin client
+ * of the shared SSE daemon.
  *
  * <p>Kept free of the server's own classes on purpose. The bridge starts once per MCP client, so
  * its startup time is paid on every session, and it must not initialise the logging stack or build

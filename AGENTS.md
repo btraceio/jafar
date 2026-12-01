@@ -93,7 +93,7 @@ Key components:
 - **jfr-shell-jafar/**: Jafar-parser backend plugin for jfr-shell (high priority, full-featured)
 - **jfr-shell-jdk/**: JDK JFR API backend plugin for jfr-shell (lower priority, limited capabilities)
 - **jfr-shell-tck/**: Technology Compatibility Kit for validating backend plugin implementations
-- **jfr-mcp/**: MCP (Model Context Protocol) server enabling AI agents to analyze JFR recordings
+- **jfr-mcp/**: MCP (Model Context Protocol) server enabling AI agents to analyze JFR recordings, heap dumps, pprof and OTLP profiles. Published as `io.btrace:jafar-mcp`, built as `jafar-mcp-*-all.jar` and installed as the `jafar-mcp` command; only the module directory and the Gradle project (`:jfr-mcp`) keep the older name
 - **llm-anthropic/**: Anthropic backend for the shells' `ask` command (Anthropic Java SDK, API key
   or keyless OAuth profile), plus credential diagnostics
 - **llm-openai/**: OpenAI-compatible backends — `openai` and `ollama` — speaking the chat-completions

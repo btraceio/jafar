@@ -15,12 +15,19 @@
 # A plane moves only its own files (doc/agents/Release.md, "jbang-catalog"):
 #   shell  the jafar-shell alias (io.btrace:jafar-shell:<v>), jafar-shell.java (<v>) and
 #          jafar-shell-latest.java (<v>-SNAPSHOT)
-#   mcp    the jfr-mcp alias (io.btrace:jfr-mcp:<v>) and jfr-mcp-latest.java (<v>-SNAPSHOT)
+#   mcp    the jafar-mcp alias and the jfr-mcp alias, its former name (both io.btrace:jafar-mcp:<v>),
+#          and jafar-mcp-latest.java (io.btrace:jafar-mcp:<v>-SNAPSHOT), which the jafar-mcp-latest
+#          and jfr-mcp-latest aliases both run
 #   core   jafar-tools-latest.java (<v>-SNAPSHOT); the plane has no pinned alias
 # The -latest wrappers track the plane's development version, the newest release + -SNAPSHOT,
 # as main derives it (gradle/version-from-tag.gradle). Any other plane has no catalog files: its
 # status is "current" and update changes nothing. Used by release.yml (update-jbang-catalog) and
 # sync-jbang-catalog.yml, so both make the same edits.
+#
+# The mcp plane's artifact was io.btrace:jfr-mcp up to 0.30.0 and is io.btrace:jafar-mcp from the
+# release after it. The catalog pins io.btrace:jfr-mcp:0.30.0 under both alias names until that
+# release; the first update of the plane rewrites the artifactId along with the version. status
+# compares versions only, so the catalog as it stands at 0.30.0 reads "current", not "behind".
 set -euo pipefail
 
 usage() { echo "Usage: $0 artifact <plane> | status|update <catalog-dir> <plane> <version>" >&2; exit 2; }
@@ -30,7 +37,7 @@ cmd="$1"
 artifact_of() {
     case "$1" in
         shell) echo jafar-shell ;;
-        mcp) echo jfr-mcp ;;
+        mcp) echo jafar-mcp ;;
         core) echo jafar-tools ;;
         *) echo "" ;;
     esac
@@ -69,7 +76,18 @@ compare() {
 found_version() {
     case "$plane" in
         shell) alias_version jafar-shell ;;
-        mcp) alias_version jfr-mcp ;;
+        mcp)
+            # Both names must be at the release: the older of the two decides
+            local new former
+            new=$(alias_version jafar-mcp) || exit 1
+            former=$(alias_version jfr-mcp) || exit 1
+            if [[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$former" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+                && [ "$(compare "$former" "$new")" = lt ]; then
+                echo "$former"
+            else
+                echo "$new"
+            fi
+            ;;
         core) deps_version jafar-tools-latest.java jafar-tools | sed 's/-SNAPSHOT$//' ;;
         *) echo "$version" ;;
     esac
@@ -81,13 +99,18 @@ set_alias() { # set_alias <alias> <artifact>: only an existing alias, keeping it
         "$dir/jbang-catalog.json" > "$dir/jbang-catalog.json.tmp"
     mv "$dir/jbang-catalog.json.tmp" "$dir/jbang-catalog.json"
 }
-set_deps() { # set_deps <file> <artifact> <version>: only an existing //DEPS line of that artifact
-    [ -f "$dir/$1" ] || { echo "ERROR: $dir/$1 not found" >&2; exit 1; }
-    grep -q "^//DEPS io\\.btrace:$2:" "$dir/$1" \
-        || { echo "ERROR: $1 has no //DEPS io.btrace:$2 line" >&2; exit 1; }
-    # Only the version token: the rest of the line, a CR included, stays as it was
-    sed -i.bak "s|^\\(//DEPS io\\.btrace:$2:\\)[^[:space:]]*|\\1$3|" "$dir/$1"
-    rm -f "$dir/$1.bak"
+# set_deps <file> <artifact> <version> [<former-artifact>]: only an existing //DEPS line of that
+# artifact, or of the artifactId it was published under before
+set_deps() {
+    local file="$1" artifact="$2" v="$3" former="${4:-$2}"
+    [ -f "$dir/$file" ] || { echo "ERROR: $dir/$file not found" >&2; exit 1; }
+    grep -q -e "^//DEPS io\\.btrace:$artifact:" -e "^//DEPS io\\.btrace:$former:" "$dir/$file" \
+        || { echo "ERROR: $file has no //DEPS io.btrace:$artifact line" >&2; exit 1; }
+    # Only the coordinate: the rest of the line, a CR included, stays as it was
+    sed -i.bak \
+        -e "s|^//DEPS io\\.btrace:$artifact:[^[:space:]]*|//DEPS io.btrace:$artifact:$v|" \
+        -e "s|^//DEPS io\\.btrace:$former:[^[:space:]]*|//DEPS io.btrace:$artifact:$v|" "$dir/$file"
+    rm -f "$dir/$file.bak"
 }
 
 case "$cmd" in
@@ -116,8 +139,15 @@ case "$cmd" in
                 set_deps jafar-shell-latest.java jafar-shell "$version-SNAPSHOT"
                 ;;
             mcp)
-                set_alias jfr-mcp jfr-mcp
-                set_deps jfr-mcp-latest.java jfr-mcp "$version-SNAPSHOT"
+                # Checked before anything is written: a catalog without one of the two names is
+                # refused whole, not half moved
+                alias_version jafar-mcp >/dev/null
+                alias_version jfr-mcp >/dev/null
+                [ -f "$dir/jafar-mcp-latest.java" ] \
+                    || { echo "ERROR: $dir/jafar-mcp-latest.java not found" >&2; exit 1; }
+                set_alias jafar-mcp jafar-mcp
+                set_alias jfr-mcp jafar-mcp
+                set_deps jafar-mcp-latest.java jafar-mcp "$version-SNAPSHOT" jfr-mcp
                 ;;
             core)
                 set_deps jafar-tools-latest.java jafar-tools "$version-SNAPSHOT"

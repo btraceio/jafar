@@ -26,8 +26,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * A scripted stand-in for the jfr-mcp SSE daemon, speaking the same legacy SSE protocol: {@code GET
- * /mcp/sse} opens a stream whose first event names the message endpoint (with a fresh {@code
+ * A scripted stand-in for the jafar-mcp SSE daemon, speaking the same legacy SSE protocol: {@code
+ * GET /mcp/sse} opens a stream whose first event names the message endpoint (with a fresh {@code
  * sessionId}), and JSON-RPC messages are {@code POST}ed to that endpoint with replies coming back
  * on the stream. Unknown session ids get a 404, exactly as the SDK answers after a restart.
  *

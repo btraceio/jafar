@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The MCP server is `jafar-mcp` (it was `jfr-mcp`).** It serves heap dumps, pprof and OTLP
+  profiles and live JFR streams besides recordings, and "JFR MCP server" names a category, not this
+  server. Renamed: the Maven artifact (`io.btrace:jafar-mcp`), the fat jar
+  (`jafar-mcp-<version>-all.jar`), the installed command (`jafar-mcp`, `jafar-mcp-dev`), the JBang
+  aliases (`jafar-mcp@btraceio`, `jafar-mcp-latest@btraceio`) and the installer's settings
+  (`JAFAR_MCP_DEV`, `JAFAR_MCP_DAEMON`). **Not** renamed: the tool names (`jfr_*`, `hdump_*`,
+  `pprof_*`, `otlp_*`), `serverInfo.name` (already `jafar-mcp`), the `jafar-mcp.service` and
+  `io.btrace.jafar-mcp` units (they now run `~/.jbang/bin/jafar-mcp`), and the module directory and
+  Gradle project (`jfr-mcp/`, `:jfr-mcp`). Existing setups keep working: `jfr-mcp@btraceio` and
+  `jfr-mcp-latest@btraceio` stay in the catalog as aliases of the new ones; the installer leaves
+  `jfr-mcp` (`jfr-mcp-dev`) behind as a wrapper that runs `jafar-mcp` and says so on stderr only,
+  stdout being the protocol stream in stdio mode; `JFR_MCP_DEV` and `JFR_MCP_DAEMON` are still read;
+  and `io.btrace:jfr-mcp` is published from now on as a POM that relocates Maven and Gradle builds
+  to `io.btrace:jafar-mcp` at the same version (releases up to 0.30.0 stay where they are). The
+  migration table is in `jfr-mcp/README.md`, "Renamed from jfr-mcp"
+
 ### Fixed
 - **`-q`/`--quiet` suppresses the banner (#355).** `jafar-shell` and `jfr-shell` both documented
   `-q, --quiet  Suppress banner (interactive mode)` and neither read the option, so the banner

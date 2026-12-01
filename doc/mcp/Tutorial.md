@@ -70,25 +70,25 @@ The simplest way to install and use the MCP server:
 **Stable Release:**
 ```bash
 # Install stable version
-jbang app install jfr-mcp@btraceio
+jbang app install jafar-mcp@btraceio
 
 # Use anywhere
-jfr-mcp                    # HTTP mode on port 3000
-jfr-mcp --stdio            # STDIO mode for Claude Desktop
-JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jfr-mcp   # Custom port (a JVM property, not an argument)
+jafar-mcp                    # HTTP mode on port 3000
+jafar-mcp --stdio            # STDIO mode for Claude Desktop
+JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jafar-mcp   # Custom port (a JVM property, not an argument)
 ```
 
 **Development Snapshot (Latest Features):**
 ```bash
 # Install development version
-jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
+jbang app install --name jafar-mcp-dev jafar-mcp-latest@btraceio
 
 # Use
-jfr-mcp-dev                # HTTP mode with latest snapshot
-jfr-mcp-dev --stdio        # STDIO mode with latest snapshot
+jafar-mcp-dev                # HTTP mode with latest snapshot
+jafar-mcp-dev --stdio        # STDIO mode with latest snapshot
 
 # Force refresh to get absolute latest
-jbang --fresh jfr-mcp-latest@btraceio
+jbang --fresh jafar-mcp-latest@btraceio
 ```
 
 **Prerequisites:** JBang (installs automatically)
@@ -106,7 +106,7 @@ cd jafar
 ./gradlew :jfr-mcp:shadowJar
 ```
 
-The server JAR will be created at `jfr-mcp/build/libs/jfr-mcp-*-all.jar`.
+The server JAR will be created at `jfr-mcp/build/libs/jafar-mcp-*-all.jar`.
 
 **Prerequisites:**
 - Java 21 or later
@@ -117,7 +117,7 @@ The server JAR will be created at `jfr-mcp/build/libs/jfr-mcp-*-all.jar`.
 ### Basic Usage
 
 ```bash
-java -jar jfr-mcp/build/libs/jfr-mcp-*-all.jar
+java -jar jfr-mcp/build/libs/jafar-mcp-*-all.jar
 ```
 
 The server starts on port 3000 by default:
@@ -131,7 +131,7 @@ The server starts on port 3000 by default:
 ### Custom Port
 
 ```bash
-java -Dmcp.port=8080 -jar jfr-mcp/build/libs/jfr-mcp-*-all.jar
+java -Dmcp.port=8080 -jar jfr-mcp/build/libs/jafar-mcp-*-all.jar
 ```
 
 ### Endpoints
@@ -496,7 +496,7 @@ Edit `~/Library/Application Support/Claude/claude_desktop_config.json`:
   "mcpServers": {
     "jafar": {
       "command": "jbang",
-      "args": ["jfr-mcp@btraceio", "--stdio"],
+      "args": ["jafar-mcp@btraceio", "--stdio"],
       "env": {}
     }
   }
@@ -509,7 +509,7 @@ Edit `~/Library/Application Support/Claude/claude_desktop_config.json`:
   "mcpServers": {
     "jafar-dev": {
       "command": "jbang",
-      "args": ["jfr-mcp-latest@btraceio", "--stdio"],
+      "args": ["jafar-mcp-latest@btraceio", "--stdio"],
       "env": {}
     }
   }
@@ -522,7 +522,7 @@ Edit `~/Library/Application Support/Claude/claude_desktop_config.json`:
   "mcpServers": {
     "jafar": {
       "command": "java",
-      "args": ["-jar", "/path/to/jafar/jfr-mcp/build/libs/jfr-mcp-0.14.0-SNAPSHOT-all.jar", "--stdio"],
+      "args": ["-jar", "/path/to/jafar/jfr-mcp/build/libs/jafar-mcp-0.14.0-SNAPSHOT-all.jar", "--stdio"],
       "env": {}
     }
   }
@@ -706,8 +706,8 @@ one prints that server's URL and exits, whatever `-Dmcp.port` says: use the runn
 it first. A different port helps only when another program holds port 3000; then the server exits
 with `Port 3000 is in use by another process` and you can pick another port.
 
-- Another program on 3000: `jbang -Dmcp.port=8080 jfr-mcp@btraceio`, or
-  `JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jfr-mcp` for the installed command
+- Another program on 3000: `jbang -Dmcp.port=8080 jafar-mcp@btraceio`, or
+  `JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jafar-mcp` for the installed command
   (`-Dmcp.port` after the alias or command reaches the server as an argument, which it ignores)
 - Another Jafar server: use it, or stop it and start again
 
@@ -717,8 +717,8 @@ with `Port 3000 is in use by another process` and you can pick another port.
 lsof -i :3000
 
 # Use a different port
-JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jfr-mcp   # Installed with JBang
-java -Dmcp.port=8080 -jar jfr-mcp-*-all.jar  # With JAR
+JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jafar-mcp   # Installed with JBang
+java -Dmcp.port=8080 -jar jafar-mcp-*-all.jar  # With JAR
 ```
 
 **Note:** STDIO mode (for Claude Desktop) always starts a fresh instance since it doesn't use network ports.
@@ -728,25 +728,25 @@ java -Dmcp.port=8080 -jar jfr-mcp-*-all.jar  # With JAR
 **Install both as different commands:**
 ```bash
 # Install both versions
-jbang app install jfr-mcp@btraceio
-jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
+jbang app install jafar-mcp@btraceio
+jbang app install --name jafar-mcp-dev jafar-mcp-latest@btraceio
 
 # Use stable
-jfr-mcp --stdio
+jafar-mcp --stdio
 
 # Use dev
-jfr-mcp-dev --stdio
+jafar-mcp-dev --stdio
 ```
 
 **Or uninstall before switching:**
 ```bash
 # Switch to dev
-jbang app uninstall jfr-mcp
-jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
+jbang app uninstall jafar-mcp
+jbang app install --name jafar-mcp-dev jafar-mcp-latest@btraceio
 
 # Switch back to stable
-jbang app uninstall jfr-mcp-dev
-jbang app install jfr-mcp@btraceio
+jbang app uninstall jafar-mcp-dev
+jbang app install jafar-mcp@btraceio
 ```
 
 ### Tool Calls Not Working

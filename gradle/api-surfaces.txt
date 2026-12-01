@@ -14,7 +14,10 @@
 #   baseline   maven:<artifactId> — group io.btrace, downloaded straight from
 #              Maven Central with .sha1 verification (never resolved through
 #              Gradle; the composite substitution would compare current code
-#              with itself) — or tag — built from a checkout of the plane's
+#              with itself); maven:<artifactId>,<formerArtifactId> for an
+#              artifact that was renamed, whose releases from before the
+#              rename are fetched under the former artifactId — or tag —
+#              built from a checkout of the plane's
 #              baseline tag in a temp worktree
 #   includes   comma list of pkg: and class: entries scoping the comparison
 #
@@ -34,11 +37,17 @@
 #     (llm-spi) needs a tag-checkout baseline like the other unpublished
 #     modules (kb/a1-japicmp-baselines).
 #
+#   - the mcp surface's artifact is io.btrace:jafar-mcp; up to mcp/v0.30.0 it
+#     was published as io.btrace:jfr-mcp, where that baseline's jar still is.
+#     io.btrace:jfr-mcp has no jar from the release after it on (it is a
+#     POM that relocates to jafar-mcp), so the former name stops being read
+#     once the baseline tag is a jafar-mcp release.
+#
 # A surface whose project is absent at its baseline tag is refused by
 # scripts/api-baseline.sh (exit 1 naming the project and the tag).
 parser :parser core maven:jafar-parser pkg:io.jafar.parser.api
 shell :shell-core shell maven:jafar-shell pkg:io.jafar.shell.backend,class:io.jafar.shell.core.Session
-mcp :jfr-mcp mcp maven:jfr-mcp pkg:io.jafar.mcp
+mcp :jfr-mcp mcp maven:jafar-mcp,jfr-mcp pkg:io.jafar.mcp
 hdump :hdump-parser shell tag pkg:io.jafar.hdump.api
 pprof :pprof-parser shell tag pkg:io.jafar.pprof.api
 otlp :otlp-parser shell tag pkg:io.jafar.otlp.api
