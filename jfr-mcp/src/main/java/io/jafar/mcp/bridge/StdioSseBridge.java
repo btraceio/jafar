@@ -219,7 +219,7 @@ public final class StdioSseBridge {
       }
       return 0;
     } catch (IOException e) {
-      diag.println("jfr-mcp bridge: stdin failed: " + e.getMessage());
+      diag.println("jafar-mcp bridge: stdin failed: " + e.getMessage());
       return 1;
     } finally {
       closing = true;
@@ -233,7 +233,7 @@ public final class StdioSseBridge {
       if (line.stripLeading().startsWith("[")) {
         post(line, null); // a JSON-RPC batch: pass it through untracked
       } else {
-        diag.println("jfr-mcp bridge: ignoring a stdin line that is not JSON");
+        diag.println("jafar-mcp bridge: ignoring a stdin line that is not JSON");
       }
       return;
     }
@@ -305,7 +305,7 @@ public final class StdioSseBridge {
             Thread.sleep(RECONNECT_RETRY_DELAY_MS);
           } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            fail(idKey, "interrupted while reconnecting to the jfr-mcp daemon");
+            fail(idKey, "interrupted while reconnecting to the jafar-mcp daemon");
             return false;
           }
         }
@@ -313,7 +313,7 @@ public final class StdioSseBridge {
     }
     fail(
         idKey,
-        "cannot reach the jfr-mcp daemon: " + (last == null ? "unknown" : last.getMessage()));
+        "cannot reach the jafar-mcp daemon: " + (last == null ? "unknown" : last.getMessage()));
     return false;
   }
 
@@ -333,7 +333,7 @@ public final class StdioSseBridge {
       lost = c.dead && inFlight.remove(idKey) != null;
     }
     if (lost) { // written outside the lock: a stdout write can block on a slow client
-      writeError(idKey, "the connection to the jfr-mcp daemon was lost; retry the request");
+      writeError(idKey, "the connection to the jafar-mcp daemon was lost; retry the request");
     }
   }
 
@@ -506,7 +506,7 @@ public final class StdioSseBridge {
     String line = data.indexOf('\n') >= 0 ? JsonRpc.compact(data) : data;
     JsonRpc.Frame frame = JsonRpc.parse(line);
     if (frame == null) {
-      diag.println("jfr-mcp bridge: dropping a daemon event that is not a JSON object");
+      diag.println("jafar-mcp bridge: dropping a daemon event that is not a JSON object");
       return;
     }
     if (!frame.isResponse()) {
@@ -526,7 +526,7 @@ public final class StdioSseBridge {
     if (inFlight.remove(idKey) != null || !c.failed.remove(idKey)) {
       writeStdout(line);
     } else {
-      diag.println("jfr-mcp bridge: dropping a late reply to failed request " + idKey);
+      diag.println("jafar-mcp bridge: dropping a late reply to failed request " + idKey);
     }
     hooks.responseHandled(idKey);
   }
@@ -553,7 +553,7 @@ public final class StdioSseBridge {
       // The request being delivered is post()'s: it reconnects and delivers it, or fails it, or,
       // if this connection already accepted it, settleAccepted() sees it dead and fails it. The
       // stream has ended, so no late reply can follow: nothing to record on c.
-      failInFlight(null, "the connection to the jfr-mcp daemon was lost; retry the request");
+      failInFlight(null, "the connection to the jafar-mcp daemon was lost; retry the request");
     }
   }
 
@@ -564,7 +564,7 @@ public final class StdioSseBridge {
     if (connection == c) {
       connection = null;
     }
-    failInFlight(c, "the jfr-mcp daemon dropped this session; retry the request");
+    failInFlight(c, "the jafar-mcp daemon dropped this session; retry the request");
   }
 
   private void closeConnection() {
@@ -580,7 +580,7 @@ public final class StdioSseBridge {
     if (idKey != null && inFlight.remove(idKey) != null) {
       writeError(idKey, message);
     } else {
-      diag.println("jfr-mcp bridge: " + message);
+      diag.println("jafar-mcp bridge: " + message);
     }
   }
 
@@ -625,7 +625,7 @@ public final class StdioSseBridge {
   }
 
   private void writeError(String idKey, String message) {
-    diag.println("jfr-mcp bridge: failing request " + idKey + ": " + message);
+    diag.println("jafar-mcp bridge: failing request " + idKey + ": " + message);
     writeStdout(JsonRpc.error(idKey, INTERNAL_ERROR, message));
   }
 

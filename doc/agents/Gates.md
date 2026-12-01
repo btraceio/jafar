@@ -38,6 +38,8 @@ executed (R4); the wall-time column records what those runs measured.
 | Doc links (R4) | Every relative link in the docs resolves; a new miss fails | `scripts/check-doc-links.sh` | none — the frozen allowlist inside the script shrinks as legacy misses are fixed; adding an entry requires fixing the document instead | none | `guardrails` | <1 s (0.8 s measured) |
 | JBang catalog references (#353) | Every `<alias>@btraceio` and btraceio/jbang-catalog file link in the tracked user-facing docs, the installers, `release.yml`'s release notes and main sources (Java, `.jfrs` examples) exists in the live catalog, and no `-D<property>` follows an alias or installed command (JBang would pass it as a program argument); `doc/design`, `doc/plans` and `CHANGELOG.md` are records and not scanned. Exit 2 (not 1) when the catalog or root cannot be read | `scripts/check-jbang-refs.sh` (live catalog), or `--catalog <file>` | none — the catalog is the oracle; fix the doc, or add the alias to the catalog first | none | `guardrails` (last step, runs even if an earlier one failed) | ~1 s (0.74–1.19 s measured, incl. the catalog fetch) |
 | Gate-script regression suite (R5) | The gates' own tests, including each gate's proof that it fires on bad input | `scripts/tests/run_all.sh` | none — the suite is the oracle; a gate with no fire test is not done | none | `guardrails` | 17 s local (22 test files, measured 2026-11-29) |
+| MCP handshake identity (R1) | The fat jar `build` made is `jafar-mcp-*-all.jar` (none named `jfr-mcp-*-all.jar`), started with `--stdio` it writes only JSON-RPC to stdout, and it answers `initialize` with `serverInfo.name` `jafar-mcp` and a non-empty version | `./gradlew :jfr-mcp:shadowJar && scripts/mcp-handshake.sh` (set `JAVA` to a JDK 25+ launcher when `java` is older) | none | none | `tests` (JDK 21 cell, after the MCP smoke tests) | not measured locally (the change that added it had no Maven Central access); read it from the step's CI time |
+| Relocation POM (`io.btrace:jfr-mcp`) | The POM published under the MCP server's former coordinates has `pom` packaging, no dependencies, and relocates to `io.btrace:jafar-mcp` at the build's own version; the server's POM is `jafar-mcp` and relocates nowhere | `./gradlew :jfr-mcp:verifyRelocationPom` | none | none | `tests` (JDK 21 cell, inside `./gradlew build`: `check` depends on it) | not measured locally, as above; it generates two POMs and parses them |
 | Parity (Java/Go untyped parsers) | A production change to one untyped parser is stated for the other side in the PR body | `scripts/parity-check.sh --base origin/main` (local mode; CI reads the PR body) | none | `Parity: not applicable — <reason>` in the PR body | `parity` | <1 s local (measured); the CI job adds only two `gh pr view` calls |
 | Typed parity (build-time/runtime generators) | A production change to one typed handler generator (`jafar-processor`, or `parser-codegen`'s `CodeGenerator`/`CodeGeneratorDeserializerFactory`/`FieldMapping`) is stated for the other in the PR body; `BuildTimeRuntimeParityTest` holds their values equal on the generated fixtures | `scripts/typed-parity-check.sh --base origin/main` (local mode; CI reads the PR body); `./gradlew :jafar-processor:test --tests '*BuildTimeRuntimeParityTest'` | none | `Typed-Parity: not applicable — <reason>` in the PR body | `typed-parity` (statement); `tests` (the value test, inside `:jafar-processor:test`) | <1 s local (measured); the CI job adds only two `gh pr view` calls |
 | Formatting (Spotless) | Every Java file is formatted; runs on every Gradle build | `./gradlew spotlessCheck` | `./gradlew spotlessApply` rewrites the files — no baseline to regenerate | none | inside every Gradle invocation in `tests` | 9.5 s warm, local (measured) |
@@ -62,10 +64,13 @@ release plane, baseline and the `pkg:`/`class:` entries that scope the
 comparison. A surface's baseline is always *derived*, never hardcoded: from the
 newest tag of its release plane, via
 `scripts/derive-version.sh --plane <plane> --baseline-tag`. Published artifacts
-(jafar-parser, jafar-shell, jfr-mcp) are downloaded straight from Maven Central
+(jafar-parser, jafar-shell, jafar-mcp) are downloaded straight from Maven Central
 with `.sha1` verification; unpublished modules (hdump, pprof, otlp, the LLM SPI)
 are built from a checkout of the baseline tag in a temp worktree. On a plane's
-release tag, the old baseline is exactly the previous release.
+release tag, the old baseline is exactly the previous release. jafar-mcp was
+published as jfr-mcp up to mcp/v0.30.0: its row is `maven:jafar-mcp,jfr-mcp`,
+and a baseline from before the rename is fetched under the former artifactId,
+with a line saying so.
 
 **The released-bytes guard.** The comparison is against the *released* bytes,
 never against something Gradle resolved. `settings.gradle` substitutes

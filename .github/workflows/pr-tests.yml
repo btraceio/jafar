@@ -533,6 +533,13 @@ jobs:
             --tests '*McpAgentWorkflowEndToEndTest.otlpWorkflow*' \
             --tests '*McpAgentTaskEvalTest*'
 
+      # R1 on the artifact's identity: the fat jar `build` just made is jafar-mcp-*-all.jar and
+      # answers `initialize` over stdio as serverInfo.name jafar-mcp (it was jfr-mcp up to 0.30.0),
+      # with nothing but JSON-RPC on stdout. The jar targets JDK 25; JAVA_HOME here is 21.
+      - name: MCP fat jar handshake (JDK 21)
+        if: matrix.java == '21'
+        run: JAVA="$JAVA_HOME_25_X64/bin/java" scripts/mcp-handshake.sh
+
       # The per-plane japicmp comparison moved out of this matrix job into the
       # dedicated `api-compat` job (doc/agents/Gates.md): the old
       # :shell-core:japicmp step skipped on PR builds anyway, and it only

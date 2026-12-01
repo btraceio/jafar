@@ -277,9 +277,9 @@ final class McpStdioProcessHarness implements AutoCloseable {
     }
     final Path libs = candidate;
     try (var jars = Files.list(libs)) {
-      return jars.filter(path -> path.getFileName().toString().matches("jfr-mcp-.*-all\\.jar"))
+      return jars.filter(path -> path.getFileName().toString().matches("jafar-mcp-.*-all\\.jar"))
           .max(Comparator.comparing(Path::toString))
-          .orElseThrow(() -> new IOException("no jfr-mcp shadow JAR in " + libs));
+          .orElseThrow(() -> new IOException("no jafar-mcp shadow JAR in " + libs));
     }
   }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Jafar installer: installs the jfr-mcp server, then registers the jafar-perf plugin
+# Jafar installer: installs the jafar-mcp server, then registers the jafar-perf plugin
 # (btraceio/agent-plugins) with every supported agent harness it finds.
 #
 # Usage:
@@ -10,9 +10,9 @@
 # Options:
 #   --harness <list>   Comma-separated harnesses to register: claude, pi, or all.
 #                      Default: every supported harness found on PATH.
-#   --no-harness       Install jfr-mcp only; register no harness.
-#   --daemon           Also install jfr-mcp as a supervised SSE daemon (see doc/mcp/Daemon.md).
-#   --dev              Install the jfr-mcp development snapshot (same as JFR_MCP_DEV=1).
+#   --no-harness       Install jafar-mcp only; register no harness.
+#   --daemon           Also install jafar-mcp as a supervised SSE daemon (see doc/mcp/Daemon.md).
+#   --dev              Install the jafar-mcp development snapshot (same as JAFAR_MCP_DEV=1).
 #   -h, --help         Show this help.
 #
 # Supported harnesses:
@@ -53,13 +53,13 @@ usage() {
   cat <<'USAGE'
 Usage: install.sh [--harness <claude,pi|all>] [--no-harness] [--daemon] [--dev]
 
-Installs the jfr-mcp server, then registers the jafar-perf plugin with agent harnesses.
+Installs the jafar-mcp server, then registers the jafar-perf plugin with agent harnesses.
 
   --harness <list>   Comma-separated harnesses to register: claude, pi, or all.
                      Default: every supported harness found on PATH.
-  --no-harness       Install jfr-mcp only; register no harness.
-  --daemon           Also install jfr-mcp as a supervised SSE daemon.
-  --dev              Install the jfr-mcp development snapshot (same as JFR_MCP_DEV=1).
+  --no-harness       Install jafar-mcp only; register no harness.
+  --daemon           Also install jafar-mcp as a supervised SSE daemon.
+  --dev              Install the jafar-mcp development snapshot (same as JAFAR_MCP_DEV=1).
   -h, --help         Show this help.
 USAGE
 }
@@ -136,7 +136,7 @@ while [ $# -gt 0 ]; do
     --harness=*) REQUESTED_HARNESSES="${1#--harness=}"; shift ;;
     --no-harness) REQUESTED_HARNESSES="none"; shift ;;
     --daemon) MCP_ARGS+=("--daemon"); shift ;;
-    --dev) export JFR_MCP_DEV=1; shift ;;
+    --dev) export JAFAR_MCP_DEV=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) err "Unknown option: $1 (see --help)"; exit 2 ;;
   esac
@@ -160,7 +160,7 @@ case "${REQUESTED_HARNESSES}" in
     done ;;
 esac
 
-# --- jfr-mcp ------------------------------------------------------------------------------------
+# --- jafar-mcp ----------------------------------------------------------------------------------
 
 # Run from a checkout: use its jfr-mcp/install.sh. Piped through bash: fetch it from GitHub.
 script_dir=""
@@ -168,9 +168,9 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
   script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fi
 echo ""
-info "Installing jfr-mcp ..."
+info "Installing jafar-mcp ..."
 if [ -n "${HARNESSES// /}" ]; then
-  export JFR_MCP_SKIP_CLIENT_HINTS=1
+  export JAFAR_MCP_SKIP_CLIENT_HINTS=1
 fi
 if [ -n "${script_dir}" ] && [ -f "${script_dir}/jfr-mcp/install.sh" ]; then
   bash "${script_dir}/jfr-mcp/install.sh" ${MCP_ARGS[@]+"${MCP_ARGS[@]}"}
@@ -179,8 +179,8 @@ else
     | bash -s -- ${MCP_ARGS[@]+"${MCP_ARGS[@]}"}
 fi
 
-# The harness plugins start the server with `jbang jfr-mcp@btraceio --stdio --attach`, so they
-# need jbang on the PATH of the harness process, and they always run the stable release.
+# The harness plugins start the server through jbang (a release they pin, with --stdio --attach),
+# so they need jbang on the PATH of the harness process, and they always run a stable release.
 if [ -x "${HOME}/.jbang/bin/jbang" ]; then
   export PATH="${HOME}/.jbang/bin:${PATH}"
 fi
@@ -196,9 +196,9 @@ if [ -z "${HARNESSES// /}" ]; then
   exit 0
 fi
 
-if [ "${JFR_MCP_DEV:-}" = "1" ]; then
-  warn "--dev installs the jfr-mcp-dev command, but the harness plugins still run the stable"
-  warn "release (jbang jfr-mcp@btraceio)."
+if [ "${JAFAR_MCP_DEV-${JFR_MCP_DEV-}}" = "1" ]; then
+  warn "--dev installs the jafar-mcp-dev command, but the harness plugins still run the stable"
+  warn "release they pin."
 fi
 
 failed=""

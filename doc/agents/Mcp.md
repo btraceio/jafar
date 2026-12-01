@@ -3,7 +3,15 @@
 Tools, prompts, resources, the findings contract, and the plugin repository it feeds.
 
 ## MCP Server (`jfr-mcp`)
-The `jfr-mcp` module exposes analysis capabilities as an MCP (Model Context Protocol) server, allowing AI agents (Claude, etc.) to analyze JFR recordings, pprof profiles, and OTLP profiles.
+The `jfr-mcp` module exposes analysis capabilities as an MCP (Model Context Protocol) server, allowing AI agents (Claude, etc.) to analyze JFR recordings, heap dumps, pprof profiles, and OTLP profiles.
+
+**The module is `jfr-mcp`; what it ships is `jafar-mcp`.** The directory and the Gradle project
+(`:jfr-mcp`) keep the name the server started with. The artifact (`io.btrace:jafar-mcp`), the fat jar
+(`jafar-mcp-<version>-all.jar`), the installed command, the JBang alias (`jafar-mcp@btraceio`) and
+`serverInfo.name` in the handshake are `jafar-mcp`, as `parser/` publishes `jafar-parser`. The tool
+names (`jfr_*`, `hdump_*`, `pprof_*`, `otlp_*`) are the contract with agents' prompts and did not
+change. What still answers to the former name, and for how long, is in
+[jfr-mcp/README.md](../../jfr-mcp/README.md#renamed-from-jfr-mcp).
 
 JFR tools: `jfr_open`, `jfr_close`, `jfr_list_types`, `jfr_query`, `jfr_help`, `jfr_summary`, `jfr_diagnose`, `jfr_compare`, `jfr_flamegraph`, `jfr_callgraph`, `jfr_hotmethods`, `jfr_exceptions`, `jfr_use`, `jfr_tsa`, `jfr_stackprofile`.
 
@@ -20,8 +28,9 @@ OTLP profiling tools: `otlp_open`, `otlp_close`, `otlp_query`, `otlp_summary`, `
 Run the MCP server:
 ```bash
 ./gradlew :jfr-mcp:shadowJar
-java -jar jfr-mcp/build/libs/jfr-mcp-*-all.jar --stdio   # STDIO mode
-java -jar jfr-mcp/build/libs/jfr-mcp-*-all.jar           # HTTP mode (port 3000)
+java -jar jfr-mcp/build/libs/jafar-mcp-*-all.jar --stdio   # STDIO mode
+java -jar jfr-mcp/build/libs/jafar-mcp-*-all.jar           # HTTP mode (port 3000)
+scripts/mcp-handshake.sh                                   # R1: the jar answers `initialize` as jafar-mcp
 ```
 
 MCP prompts (analysis playbooks, surfaced as `/mcp__jafar__<name>` in Claude Code): `triage`, `compare`, `leak-hunt`, `latency`.

@@ -1,13 +1,13 @@
-# Running jfr-mcp as a Supervised Daemon (SSE mode)
+# Running jafar-mcp as a Supervised Daemon (SSE mode)
 
-`jfr-mcp` has three run modes:
+`jafar-mcp` has three run modes:
 
-- **stdio** (`jfr-mcp --stdio`) — one process per client, managed by the MCP client itself
+- **stdio** (`jafar-mcp --stdio`) — one process per client, managed by the MCP client itself
   (Claude Desktop, Claude Code, ...). Simple, and nothing in this document applies to it.
-- **stdio, attached to a shared daemon** (`jfr-mcp --stdio --attach`) — looks like stdio to the
+- **stdio, attached to a shared daemon** (`jafar-mcp --stdio --attach`) — looks like stdio to the
   client, but relays to one long-lived daemon that it starts if nobody has. See
   [One shared daemon for many stdio clients](#one-shared-daemon-for-many-stdio-clients---attach).
-- **SSE/HTTP** (`jfr-mcp`, no flag) — a long-lived daemon on a local port that several MCP
+- **SSE/HTTP** (`jafar-mcp`, no flag) — a long-lived daemon on a local port that several MCP
   clients can connect to concurrently. This mode is useful when you want one server holding open
   JFR/heap-dump/pprof/otlp sessions across multiple tools or editor windows.
 
@@ -30,13 +30,13 @@ Configure it exactly like stdio, with the extra flag:
   "mcpServers": {
     "jafar": {
       "command": "jbang",
-      "args": ["jfr-mcp@btraceio", "--stdio", "--attach"]
+      "args": ["jafar-mcp@btraceio", "--stdio", "--attach"]
     }
   }
 }
 ```
 
-This needs a `jfr-mcp` release that has `--attach`. An older jar ignores the flag and runs a
+This needs a `jafar-mcp` release that has `--attach`. An older jar ignores the flag and runs a
 private stdio server, which still works, just without sharing.
 
 What it does, and the settings that change it (all are JVM system properties, `-Dname=value`;
@@ -47,7 +47,7 @@ the ones starting `mcp.` and `jafar.` are passed on to the daemon it starts):
   its PATH). Several clients starting at once start exactly one. It writes
   `mcp-sse.log` and `mcp-sse.err.log` next to its state files. Give up after
   `-Dmcp.attach.start.timeout.seconds` (default 20). On Windows the bridge does not start the
-  daemon for you yet; start it yourself with `jfr-mcp` and the bridge attaches to it.
+  daemon for you yet; start it yourself with `jafar-mcp` and the bridge attaches to it.
 - **State files.** The port, bearer token, persisted sessions, logs, start lock and AOT cache all
   live in `~/.jafar`. `-Djafar.state.dir=<dir>` moves all of them, which is also how to run a
   second, separate daemon. The bridge reads the token itself, and refuses a token file that other
@@ -71,7 +71,7 @@ the ones starting `mcp.` and `jafar.` are passed on to the daemon it starts):
 - **Upgrades.** A bridge checks the daemon's version. If a daemon the bridge started is the wrong
   version and has no client connected, the bridge stops it and starts a current one. If clients
   are connected, or the daemon was not started by a bridge, it is left alone and the bridge says
-  so on stderr (`using a jfr-mcp daemon of version X although this bridge is Y`). Restart such a
+  so on stderr (`using a jafar-mcp daemon of version X although this bridge is Y`). Restart such a
   daemon yourself to upgrade it.
 
 The bridge's stdout carries only protocol messages; everything else goes to stderr.
@@ -123,13 +123,13 @@ supervisor may stop it`) and keeps running.
 curl -Ls https://raw.githubusercontent.com/btraceio/jafar/main/jfr-mcp/install.sh | bash -s -- --daemon
 ```
 
-Setting `JFR_MCP_DAEMON=1` in the environment is equivalent to passing `--daemon`:
+Setting `JAFAR_MCP_DAEMON=1` in the environment is equivalent to passing `--daemon`:
 
 ```bash
-curl -Ls https://raw.githubusercontent.com/btraceio/jafar/main/jfr-mcp/install.sh | JFR_MCP_DAEMON=1 bash
+curl -Ls https://raw.githubusercontent.com/btraceio/jafar/main/jfr-mcp/install.sh | JAFAR_MCP_DAEMON=1 bash
 ```
 
-This installs `jfr-mcp` as usual, then additionally installs and starts a supervised background
+This installs `jafar-mcp` as usual, then additionally installs and starts a supervised background
 service:
 
 | Platform | Mechanism | Unit installed at |
@@ -137,8 +137,8 @@ service:
 | Linux | `systemd --user`, `Restart=on-failure` | `~/.config/systemd/user/jafar-mcp.service` |
 | macOS | `launchd`, `KeepAlive` (restart on crash) | `~/Library/LaunchAgents/io.btrace.jafar-mcp.plist` |
 
-Set `JFR_MCP_DEV=1` alongside `--daemon` to supervise the development snapshot
-(`jfr-mcp-dev`) instead; the installed unit/plist is named accordingly
+Set `JAFAR_MCP_DEV=1` alongside `--daemon` to supervise the development snapshot
+(`jafar-mcp-dev`) instead; the installed unit/plist is named accordingly
 (`jafar-mcp-dev.service` / `io.btrace.jafar-mcp-dev`).
 
 You can also copy the unit files from the repository and install them yourself:
@@ -147,8 +147,22 @@ You can also copy the unit files from the repository and install them yourself:
 (replace `__HOME__` with your home directory in the plist).
 
 Both units only restart the process on a crash or non-zero exit — not on the clean `exit 0` that
-happens when a second `jfr-mcp` invocation detects the daemon is already running (see
+happens when a second `jafar-mcp` invocation detects the daemon is already running (see
 "Port Detection" in [JBANGUsage.md](JBANGUsage.md#port-detection)) and exits immediately.
+
+### Units installed before the rename
+
+The server was installed as the `jfr-mcp` command up to 0.30.0, so a unit installed then runs
+`~/.jbang/bin/jfr-mcp` (`jfr-mcp-dev`). The unit and plist names (`jafar-mcp.service`,
+`io.btrace.jafar-mcp`) did not change, and such a unit keeps running: the command still starts the
+server, through the `jfr-mcp@btraceio` alias the catalog keeps. To move it to the new command,
+run the installer again with `--daemon`: it installs `jafar-mcp`, rewrites the unit to run it and
+restarts the service. Or edit the unit by hand and reload:
+
+```bash
+sed -i 's|/.jbang/bin/jfr-mcp|/.jbang/bin/jafar-mcp|' ~/.config/systemd/user/jafar-mcp.service
+systemctl --user daemon-reload && systemctl --user restart jafar-mcp.service
+```
 
 ### Managing the service
 
@@ -172,7 +186,7 @@ tail -f ~/.jafar/mcp-sse.log ~/.jafar/mcp-sse.err.log
 
 The daemon writes its port to `~/.jafar/mcp-sse.port` and, unless auth is disabled, a bearer
 token to `~/.jafar/mcp-sse.token` (see below) on startup, and deletes both on clean shutdown. Any
-`jfr-mcp` invocation — including the one the service manager runs on restart — checks this port
+`jafar-mcp` invocation — including the one the service manager runs on restart — checks this port
 file first: if a server is already reachable there, it prints the URL — plus, unless auth is
 disabled, a second line `Auth token file: <path>` — and exits 0 instead of starting a second
 daemon. This is what makes it safe for `Restart=on-failure` / `KeepAlive` to

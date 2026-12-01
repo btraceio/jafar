@@ -10,7 +10,12 @@ plugins {
 apply from: rootProject.file('gradle/embedded-modules.gradle')
 apply from: rootProject.file('gradle/version-from-tag.gradle')
 
-def libraryName = "jfr-mcp"
+// The published artifact, the jar and the command are jafar-mcp; the module directory and the
+// Gradle project keep the name jfr-mcp, as parser/ publishes jafar-parser and tools/ jafar-tools.
+def libraryName = "jafar-mcp"
+// What this artifact was published as up to 0.30.0. A POM-only io.btrace:jfr-mcp at every new
+// version relocates Maven and Gradle users to libraryName (the 'relocation' publication below).
+def formerLibraryName = "jfr-mcp"
 def component_version = project.hasProperty("jafar_version") ? project.jafar_version : project.version
 
 repositories {
@@ -397,11 +402,11 @@ tasks.named('build') {
 
 group = 'io.btrace'
 version = component_version
-description = 'MCP Server for JFR analysis - enables AI agents to analyze Java Flight Recordings'
+description = 'Jafar MCP server - lets AI agents analyze JFR recordings, heap dumps, pprof and OTLP profiles'
 
 // Configure Maven publishing to use shadow JAR
 mavenPublishing {
-    coordinates('io.btrace', 'jfr-mcp', version.toString())
+    coordinates('io.btrace', libraryName, version.toString())
 }
 
 // Override publication to use shadow JAR instead of regular JAR
@@ -418,6 +423,8 @@ afterEvaluate {
                 artifact(shadowJar) {
                     classifier = ''  // Publish without classifier
                 }
+                // The root build names every POM after its Gradle project, which is still jfr-mcp
+                pom.name = libraryName
                 // Remove internal modules from POM (they are embedded in the shadow JAR)
                 pom.withXml {
                     def deps = asNode().get('dependencies')
@@ -430,11 +437,85 @@ afterEvaluate {
                     }
                 }
             }
+            // io.btrace:jfr-mcp, POM only: <distributionManagement><relocation> sends a build that
+            // still asks for the old coordinates to io.btrace:jafar-mcp at the same version. It is
+            // a publication of this project, so every task that publishes the server
+            // (publishAllPublicationsToMavenCentralRepository in release.yml, publish in ci.yml)
+            // publishes it too, signed like the rest, and release.yml needs no step of its own.
+            // Declared after the 'maven' block above and inside afterEvaluate so that these
+            // coordinates are the last ones set on it.
+            relocation(MavenPublication) {
+                groupId = 'io.btrace'
+                artifactId = formerLibraryName
+                version = project.version.toString()
+                pom {
+                    packaging = 'pom'
+                    name = formerLibraryName
+                    description = "Relocated to io.btrace:${libraryName}"
+                    distributionManagement {
+                        relocation {
+                            groupId = 'io.btrace'
+                            artifactId = libraryName
+                            version = project.version.toString()
+                            message = "io.btrace:${formerLibraryName} is now io.btrace:${libraryName}"
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-// Disable Gradle module metadata for jfr-mcp (it's a distribution, not a library)
+// The relocation POM is the only thing that keeps a build pinned to io.btrace:jfr-mcp working, and
+// nothing else in the build reads it. Checked on every build: its own coordinates, the relocation
+// target, both at this build's version, and no dependencies or jar packaging that would make a
+// consumer resolve anything from the old coordinates.
+tasks.register('verifyRelocationPom') {
+    group = 'verification'
+    description = "Checks that io.btrace:${formerLibraryName}'s POM relocates to io.btrace:${libraryName} at the same version"
+    dependsOn 'generatePomFileForRelocationPublication', 'generatePomFileForMavenPublication'
+    def relocationPom = layout.buildDirectory.file('publications/relocation/pom-default.xml')
+    def serverPom = layout.buildDirectory.file('publications/maven/pom-default.xml')
+    def expectedVersion = project.version.toString()
+    def expectedTarget = libraryName
+    def expectedFormer = formerLibraryName
+    inputs.files(relocationPom, serverPom)
+    doLast {
+        def text = { node -> node == null ? null : node.text() }
+        def first = { nodes -> nodes == null || nodes.isEmpty() ? null : nodes[0] }
+        def problems = []
+        def expect = { String what, Object want, Object got ->
+            if (want != got) {
+                problems << "${what}: expected '${want}', got '${got}'"
+            }
+        }
+        def pom = new groovy.xml.XmlParser(false, false).parse(relocationPom.get().asFile)
+        def target = first(first(pom.distributionManagement)?.relocation)
+        expect('groupId', 'io.btrace', text(first(pom.groupId)))
+        expect('artifactId', expectedFormer, text(first(pom.artifactId)))
+        expect('version', expectedVersion, text(first(pom.version)))
+        expect('packaging', 'pom', text(first(pom.packaging)))
+        expect('relocation groupId', 'io.btrace', text(first(target?.groupId)))
+        expect('relocation artifactId', expectedTarget, text(first(target?.artifactId)))
+        expect('relocation version', expectedVersion, text(first(target?.version)))
+        expect('dependencies element', null, first(pom.dependencies))
+        def server = new groovy.xml.XmlParser(false, false).parse(serverPom.get().asFile)
+        expect('server artifactId', expectedTarget, text(first(server.artifactId)))
+        expect('server version', expectedVersion, text(first(server.version)))
+        expect('server name', expectedTarget, text(first(server.name)))
+        expect('server relocation element', null, first(first(server.distributionManagement)?.relocation))
+        logger.lifecycle("relocation POM ${relocationPom.get().asFile}:\n${relocationPom.get().asFile.text}")
+        if (!problems.isEmpty()) {
+            throw new GradleException("verifyRelocationPom: ${problems.join('; ')}")
+        }
+        logger.lifecycle("verifyRelocationPom: io.btrace:${expectedFormer}:${expectedVersion} relocates to io.btrace:${expectedTarget}:${expectedVersion}")
+    }
+}
+tasks.named('check') {
+    dependsOn 'verifyRelocationPom'
+}
+
+// Disable Gradle module metadata for jafar-mcp (it's a distribution, not a library)
 tasks.withType(GenerateModuleMetadata).configureEach {
     enabled = false
 }

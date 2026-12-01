@@ -119,7 +119,7 @@ final class DaemonLocator implements StdioSseBridge.DaemonSupplier {
       }
     }
     throw new IOException(
-        "the jfr-mcp daemon did not come up within "
+        "the jafar-mcp daemon did not come up within "
             + startTimeout.toSeconds()
             + "s; see "
             + stateDir.resolve("mcp-sse.err.log"));
@@ -165,7 +165,7 @@ final class DaemonLocator implements StdioSseBridge.DaemonSupplier {
       sleep(pollInterval);
     }
     throw new IOException(
-        "the out-of-date jfr-mcp daemon did not stop within "
+        "the out-of-date jafar-mcp daemon did not stop within "
             + startTimeout.toSeconds()
             + "s; see "
             + stateDir.resolve("mcp-sse.err.log"));
@@ -180,7 +180,7 @@ final class DaemonLocator implements StdioSseBridge.DaemonSupplier {
     String message;
     if (h == null) {
       message =
-          "the jfr-mcp daemon on port "
+          "the jafar-mcp daemon on port "
               + running.endpoint().base().getPort()
               + " predates /mcp/health, so its version cannot be verified against this bridge's "
               + ownVersion
@@ -193,7 +193,7 @@ final class DaemonLocator implements StdioSseBridge.DaemonSupplier {
                   ? h.activeSessions() + " client(s) are connected; it is replaced once they leave"
                   : "it could not be replaced just now";
       message =
-          "using a jfr-mcp daemon of version "
+          "using a jafar-mcp daemon of version "
               + h.version()
               + " although this bridge is "
               + ownVersion
@@ -203,7 +203,7 @@ final class DaemonLocator implements StdioSseBridge.DaemonSupplier {
       return;
     }
     warned = true;
-    diag.println("jfr-mcp bridge: " + message);
+    diag.println("jafar-mcp bridge: " + message);
   }
 
   private FileLock acquire(FileChannel channel, long deadline) throws IOException {

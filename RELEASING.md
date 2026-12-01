@@ -74,7 +74,7 @@ only** (that is the point of the split: a tag re-ships what changed in it, not e
 a shared root version):
 1. Publish that plane to Maven Central (Sonatype): shell = jafar-shell + the two backend
    plugins; core = jafar-parser/jafar-tools + jafar-gradle-plugin (and tags go-parser/vX.Y.Z);
-   mcp = jfr-mcp; the llm planes = their one artifact
+   mcp = jafar-mcp (and the `jfr-mcp` relocation POM); the llm planes = their one artifact
 2. Move only that plane's entries: commit the jfr-shell-plugins.json plugin-catalog update to
    main (per-plugin, never a downgrade), update btraceio/jbang-catalog aliases for the planes
    that have them
@@ -244,7 +244,7 @@ cutting its next tag.
 |---|---|---|---|---|
 | shell | `vX.Y.Z` | `jafar-shell` (fat), `jfr-shell-jdk`, `jfr-shell-jafar` | ~10 MiB | release branches (`release/X.Y._`): minor/major from the default branch, patches continue the line |
 | core | `core/vX.Y.Z` | `jafar-parser` (+parser-core/codegen), `jafar-tools`, `jafar-gradle-plugin`; tags `go-parser/vX.Y.Z` | ~1 MiB | tags from the default branch, patches included |
-| mcp | `mcp/vX.Y.Z` | `jfr-mcp` | ~14 MiB | tags from the default branch |
+| mcp | `mcp/vX.Y.Z` | `jafar-mcp`; `jfr-mcp`, a POM that relocates to it | ~14 MiB | tags from the default branch |
 | llm-anthropic | `llm-anthropic/vX.Y.Z` | `llm-anthropic` | ~29 MiB | tags from the default branch |
 | llm-openai | `llm-openai/vX.Y.Z` | `llm-openai` | ~0.1 MiB | tags from the default branch |
 

@@ -74,6 +74,10 @@ expect "-D after the alias fails" "1" "$rc"
 expect "  and says why" "1" "$(grep -c -- '-Dmcp.port after the alias/command is a program argument' <<<"$out")"
 check d-cmd doc/a.md 'jfr-mcp -Dmcp.port=8080    # Custom port'
 expect "-D after an installed command fails" "1" "$rc"
+check d-cmd-renamed doc/a.md 'jafar-mcp -Dmcp.port=8080    # Custom port'
+expect "-D after the installed command under its new name (jafar-mcp) fails" "1" "$rc"
+check d-cmd-renamed-dev doc/a.md '- Start on a different port: `jafar-mcp-dev -Dmcp.port=8080`'
+expect "-D after jafar-mcp-dev fails" "1" "$rc"
 check d-cmd-inline doc/a.md '- Start on a different port: `jfr-mcp-dev -Dmcp.port=8080`'
 expect "-D after an installed command in an inline span fails" "1" "$rc"
 check d-env doc/a.md 'JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jfr-mcp'

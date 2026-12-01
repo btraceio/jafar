@@ -12,7 +12,7 @@ parser-only change re-ships ~1 MiB and does not re-publish the shell or the LLM 
 |---|---|---|---|
 | shell | `vX.Y.Z` | `jafar-shell` (fat jar; the `jafar-shell` module builds it, the `jfr-shell` module publishes it), `jfr-shell-jdk`, `jfr-shell-jafar` | ~18 MiB |
 | core | `core/vX.Y.Z` | `jafar-parser` (+parser-core/codegen), `jafar-tools`, `jafar-gradle-plugin`; tags `go-parser/vX.Y.Z` | ~1 MiB |
-| mcp | `mcp/vX.Y.Z` | `jfr-mcp` (fat jar) | ~14 MiB |
+| mcp | `mcp/vX.Y.Z` | `jafar-mcp` (fat jar; the `jfr-mcp` module publishes it), and `jfr-mcp`, a POM that relocates the former coordinates to it | ~14 MiB |
 | llm-anthropic | `llm-anthropic/vX.Y.Z` | `llm-anthropic` | ~29 MiB |
 | llm-openai | `llm-openai/vX.Y.Z` | `llm-openai` | ~0.1 MiB |
 
@@ -32,7 +32,7 @@ lands. No version number is ever edited; a release is made by tagging.
      shell messages, against the live [btraceio/jbang-catalog](https://github.com/btraceio/jbang-catalog));
    - R1 on the jars just built, for the planes being released. The catalog aliases run these
      jars' entry points (`jafar-shell` runs the jar's `Main-Class`, `jfr-shell` runs
-     `io.jafar.shell.Main`, `jfr-mcp` the mcp jar's `Main-Class`), so run them the same way.
+     `io.jafar.shell.Main`, `jafar-mcp` and `jfr-mcp` the mcp jar's `Main-Class`), so run them the same way.
      Before the tag exists the build's version is the newest tag + `-SNAPSHOT`
      (`gradle/version-from-tag.gradle`), so `--version` prints that, not the coming release;
      `build/libs` keeps jars of earlier versions, so take the newest:
@@ -42,9 +42,8 @@ lands. No version number is ever edited; a release is made by tagging.
      java -jar "$SHELL_JAR" show <recording.jfr> "events/jdk.ExecutionSample | count()"
      printf 'exit\n' | java -jar "$SHELL_JAR" -q <heap.hprof>        # opens at hdump>
      java -cp "$SHELL_JAR" io.jafar.shell.Main --version                  # the jfr-shell alias
-     MCP_JAR=$(ls -t jfr-mcp/build/libs/jfr-mcp-*-all.jar | head -1)
-     printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' \
-       | timeout 60 java -jar "$MCP_JAR" --stdio                         # answers with serverInfo
+     scripts/mcp-handshake.sh    # the newest jfr-mcp/build/libs/jafar-mcp-*-all.jar answers
+                                 # `initialize` over stdio with serverInfo.name jafar-mcp
      ```
      and the README's quick-start examples for what the release changes. Fix what fails before
      the tag: once it is pushed, the release is out.
@@ -68,6 +67,26 @@ which:
 - creates the GitHub Release with the changelog section **matched by the tag**; the notes fall
   back to the bare-version header, and to the tag text if no section exists
 
+### The mcp plane publishes two artifacts
+
+`io.btrace:jafar-mcp` (the fat jar) and `io.btrace:jfr-mcp`, the coordinates it had up to 0.30.0:
+a POM with no jar whose `<distributionManagement><relocation>` sends Maven and Gradle to
+`io.btrace:jafar-mcp` at the same version. Both are publications of `:jfr-mcp`
+(`jfr-mcp/build.gradle`), so the one publish step ships both, and
+`./gradlew :jfr-mcp:verifyRelocationPom` (part of `check`) fails the build when the POM stops saying
+that. **Not covered by any test here (R8):** that Maven Central accepts the POM-only component, and
+that a consumer is actually redirected. After the first mcp release that carries it, check both:
+
+```bash
+V=<released version>
+curl -fsS https://repo1.maven.org/maven2/io/btrace/jfr-mcp/$V/jfr-mcp-$V.pom | grep -A4 '<relocation>'
+mvn -q dependency:get -Dartifact=io.btrace:jfr-mcp:$V     # warns "relocated to io.btrace:jafar-mcp", fetches that jar
+ls ~/.m2/repository/io/btrace/jafar-mcp/$V/jafar-mcp-$V.jar
+```
+
+When the day comes to stop publishing under the old coordinates, delete the `relocation`
+publication and `verifyRelocationPom`; the relocation POMs already released stay where they are.
+
 ## Coupling rules an agent must respect
 
 - **Self-contained planes release independently.** The shell and MCP fat jars embed everything;
@@ -84,7 +103,8 @@ which:
   Never publish a breaking SPI change without those tags.
 - **The Go module versions with the core plane** (parser parity — see AGENTS.md): a core release
   tags it; other planes must not.
-- **jbang-catalog**: `jafar-shell` aliases = the shell plane, `jfr-mcp` = the mcp plane,
+- **jbang-catalog**: `jafar-shell` aliases = the shell plane, `jafar-mcp` and its former name
+  `jfr-mcp` = the mcp plane,
   `jafar-tools` (latest-only) = the core plane. Update only what moved.
 - **jfr-shell-plugins.json**: each plugin entry carries its own version; only the released
   plane's entries move (`jq` keyed per plugin, never `.plugins[]` mass-bump). Never a SNAPSHOT;

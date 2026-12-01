@@ -45,7 +45,7 @@ final class DaemonLauncher implements DaemonLocator.Launcher {
     if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
       throw new IOException(
           "starting the daemon automatically is not supported on Windows yet; start it yourself"
-              + " with `jfr-mcp` (see doc/mcp/Daemon.md) and the bridge will attach to it");
+              + " with `jafar-mcp` (see doc/mcp/Daemon.md) and the bridge will attach to it");
     }
     Files.createDirectories(stateDir);
     Path jar = ownJar();
@@ -69,11 +69,11 @@ final class DaemonLauncher implements DaemonLocator.Launcher {
     try {
       if (!shell.waitFor(10, TimeUnit.SECONDS) || shell.exitValue() != 0) {
         shell.destroyForcibly();
-        throw new IOException("could not start the jfr-mcp daemon: " + String.join(" ", command));
+        throw new IOException("could not start the jafar-mcp daemon: " + String.join(" ", command));
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      throw new IOException("interrupted while starting the jfr-mcp daemon", e);
+      throw new IOException("interrupted while starting the jafar-mcp daemon", e);
     }
     if (aot.training()) {
       // The cache is written when this daemon exits, which takes a few seconds. Record who is
@@ -251,7 +251,7 @@ final class DaemonLauncher implements DaemonLocator.Launcher {
       }
       return location;
     } catch (URISyntaxException | RuntimeException e) {
-      throw new IOException("cannot locate the jfr-mcp jar to start the daemon from", e);
+      throw new IOException("cannot locate the jafar-mcp jar to start the daemon from", e);
     }
   }
 }

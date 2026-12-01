@@ -7,29 +7,40 @@
 #   curl -Ls https://raw.githubusercontent.com/btraceio/jafar/main/jfr-mcp/install.sh | bash -s -- --daemon
 #
 # Options (via environment variables):
-#   JFR_MCP_DEV=1      Install development snapshot instead of stable release
-#   JFR_MCP_DAEMON=1   Same as passing --daemon
+#   JAFAR_MCP_DEV=1      Install development snapshot instead of stable release
+#   JAFAR_MCP_DAEMON=1   Same as passing --daemon
+# The server was called jfr-mcp up to 0.30.0: JFR_MCP_DEV, JFR_MCP_DAEMON and
+# JFR_MCP_SKIP_CLIENT_HINTS are still read when the JAFAR_MCP_ one is unset, and the old command
+# name is installed next to the new one (see "Compatibility command" below).
 #
 # Flags:
-#   --daemon           Also install and start jfr-mcp as a supervised background service
+#   --daemon           Also install and start jafar-mcp as a supervised background service
 #                       (systemd --user on Linux, launchd on macOS) running in SSE mode. Default
 #                       behavior (no flag) is unchanged: install the command only, run manually.
 #
 set -euo pipefail
 
+# Each setting: JAFAR_MCP_<NAME>, or the former JFR_MCP_<NAME> when that one is unset
+OPT_DEV="${JAFAR_MCP_DEV-${JFR_MCP_DEV-}}"
+OPT_DAEMON="${JAFAR_MCP_DAEMON-${JFR_MCP_DAEMON-}}"
+OPT_SKIP_CLIENT_HINTS="${JAFAR_MCP_SKIP_CLIENT_HINTS-${JFR_MCP_SKIP_CLIENT_HINTS-}}"
+
 # CATALOG_ALIAS is the btraceio/jbang-catalog alias to run; ALIAS is the command it is installed
-# as. The development snapshot's alias is jfr-mcp-latest; it is installed as jfr-mcp-dev so it can
-# sit next to a stable jfr-mcp (#348).
-CATALOG_ALIAS="jfr-mcp"
-ALIAS="jfr-mcp"
+# as. The development snapshot's alias is jafar-mcp-latest; it is installed as jafar-mcp-dev so it
+# can sit next to a stable jafar-mcp (#348). FORMER_ALIAS is the command the same thing was
+# installed as before the rename.
+CATALOG_ALIAS="jafar-mcp"
+ALIAS="jafar-mcp"
+FORMER_ALIAS="jfr-mcp"
 SERVICE_SUFFIX=""
-if [ "${JFR_MCP_DEV:-}" = "1" ]; then
-  CATALOG_ALIAS="jfr-mcp-latest"
-  ALIAS="jfr-mcp-dev"
+if [ "${OPT_DEV}" = "1" ]; then
+  CATALOG_ALIAS="jafar-mcp-latest"
+  ALIAS="jafar-mcp-dev"
+  FORMER_ALIAS="jfr-mcp-dev"
   SERVICE_SUFFIX="-dev"
 fi
 
-INSTALL_DAEMON="${JFR_MCP_DAEMON:-0}"
+INSTALL_DAEMON="${OPT_DAEMON:-0}"
 for arg in "$@"; do
   if [ "$arg" = "--daemon" ]; then
     INSTALL_DAEMON=1
@@ -57,7 +68,7 @@ else
   ok "jbang installed"
 fi
 
-# --- Install jfr-mcp ---
+# --- Install jafar-mcp ---
 if [ "${CATALOG_ALIAS}" = "${ALIAS}" ]; then
   info "Installing ${CATALOG_ALIAS}@btraceio ..."
   jbang app install --force "${CATALOG_ALIAS}@btraceio"
@@ -73,6 +84,25 @@ if command -v "${ALIAS}" >/dev/null 2>&1; then
   ok "${ALIAS} is on PATH: $(command -v "${ALIAS}")"
 else
   ok "Installed. Run with: jbang ${CATALOG_ALIAS}@btraceio --stdio"
+fi
+
+# --- Compatibility command ---
+# The server was installed as jfr-mcp (jfr-mcp-dev) up to 0.30.0, and client configurations,
+# service units and scripts written then name that command. Keep it, as a wrapper that runs the
+# new one: a client that starts "jfr-mcp --stdio" keeps working. The note goes to stderr only;
+# in stdio mode stdout carries the MCP protocol and nothing else may be written there.
+JBANG_BIN="${JBANG_DIR:-${HOME}/.jbang}/bin"
+if [ -d "${JBANG_BIN}" ]; then
+  cat > "${JBANG_BIN}/${FORMER_ALIAS}" <<WRAPPER
+#!/bin/sh
+# Written by the Jafar MCP installer: ${FORMER_ALIAS} was renamed to ${ALIAS}.
+echo "${FORMER_ALIAS} is now ${ALIAS}: this compatibility command runs it and will be removed in a later release" >&2
+exec "\$(dirname "\$0")/${ALIAS}" "\$@"
+WRAPPER
+  chmod +x "${JBANG_BIN}/${FORMER_ALIAS}"
+  ok "${FORMER_ALIAS} kept as a compatibility command for ${ALIAS}"
+else
+  info "No ${JBANG_BIN}: the ${FORMER_ALIAS} compatibility command was not installed"
 fi
 
 # --- Optional: install as a supervised background daemon (SSE mode) ---
@@ -167,7 +197,7 @@ fi
 
 # The top-level install.sh registers the jafar-perf plugin, which already brings the MCP server;
 # the manual client config below would register it a second time.
-if [ "${JFR_MCP_SKIP_CLIENT_HINTS:-}" = "1" ]; then
+if [ "${OPT_SKIP_CLIENT_HINTS}" = "1" ]; then
   exit 0
 fi
 

@@ -10,13 +10,14 @@ The simplest way to use the MCP server is to run it directly without any setup:
 
 ```bash
 # From custom catalog (recommended - stable)
-jbang jfr-mcp@btraceio
+jbang jafar-mcp@btraceio
 
 # Development snapshots (latest features)
-jbang jfr-mcp-latest@btraceio
+jbang jafar-mcp-latest@btraceio
 
-# From Maven Central coordinates (specific version)
-jbang io.btrace:jfr-mcp:0.29.0
+# From Maven Central coordinates (specific version): io.btrace:jafar-mcp:<version>.
+# Releases up to 0.30.0 were published as io.btrace:jfr-mcp
+jbang io.btrace:jfr-mcp:0.30.0
 ```
 
 ### Install as Command
@@ -25,18 +26,18 @@ For repeated use, install the MCP server as a permanent command:
 
 ```bash
 # Install stable version
-jbang app install jfr-mcp@btraceio
+jbang app install jafar-mcp@btraceio
 
 # Or install development version
-jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
+jbang app install --name jafar-mcp-dev jafar-mcp-latest@btraceio
 
 # Now use like a native command
-jfr-mcp                    # HTTP mode on port 3000
-jfr-mcp --stdio            # STDIO mode for Claude Desktop
-JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jfr-mcp   # Custom port (a JVM property, not an argument)
+jafar-mcp                    # HTTP mode on port 3000
+jafar-mcp --stdio            # STDIO mode for Claude Desktop
+JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jafar-mcp   # Custom port (a JVM property, not an argument)
 
 # Uninstall
-jbang app uninstall jfr-mcp
+jbang app uninstall jafar-mcp
 ```
 
 ## JBang Setup
@@ -80,13 +81,13 @@ Start the server for web-based MCP clients:
 
 ```bash
 # Default port 3000
-jbang jfr-mcp@btraceio
+jbang jafar-mcp@btraceio
 
 # Custom port
-jbang -Dmcp.port=8080 jfr-mcp@btraceio
+jbang -Dmcp.port=8080 jafar-mcp@btraceio
 
 # Development snapshot
-jbang jfr-mcp-latest@btraceio
+jbang jafar-mcp-latest@btraceio
 ```
 
 Server endpoints:
@@ -104,10 +105,10 @@ For Claude Desktop integration:
 
 ```bash
 # Stable version
-jbang jfr-mcp@btraceio --stdio
+jbang jafar-mcp@btraceio --stdio
 
 # Development version
-jbang jfr-mcp-latest@btraceio --stdio
+jbang jafar-mcp-latest@btraceio --stdio
 ```
 
 Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
@@ -117,7 +118,7 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
   "mcpServers": {
     "jafar": {
       "command": "jbang",
-      "args": ["jfr-mcp@btraceio", "--stdio"],
+      "args": ["jafar-mcp@btraceio", "--stdio"],
       "env": {}
     }
   }
@@ -130,14 +131,14 @@ The MCP server detects an instance that is already running:
 
 ```bash
 # First instance starts normally
-jbang jfr-mcp@btraceio
+jbang jafar-mcp@btraceio
 # Server starts on port 3000
 
 # Second instance finds the first, prints its URL and exits 0
-jbang jfr-mcp@btraceio
+jbang jafar-mcp@btraceio
 
 # Another program holds port 3000: pick another port (a JVM property, before the alias)
-jbang -Dmcp.port=8080 jfr-mcp@btraceio
+jbang -Dmcp.port=8080 jafar-mcp@btraceio
 ```
 
 If a Jafar SSE server is already running (it records its port in `~/.jafar/mcp-sse.port`), a new
@@ -151,12 +152,12 @@ with `Port 3000 is in use by another process` and you can pick another port.
 
 ### Stable vs Development
 
-**Stable Release (`jfr-mcp@btraceio`):**
+**Stable Release (`jafar-mcp@btraceio`):**
 - Tested, production-ready versions
 - Updated on each official release
 - Recommended for most users
 
-**Development Snapshots (`jfr-mcp-latest@btraceio`):**
+**Development Snapshots (`jafar-mcp-latest@btraceio`):**
 - Latest features from main branch
 - Published on every commit
 - For testing new features or bug fixes
@@ -164,28 +165,28 @@ with `Port 3000 is in use by another process` and you can pick another port.
 ### Using Specific Versions
 
 ```bash
-# Pin to a specific version
-jbang io.btrace:jfr-mcp:0.29.0
+# Pin to a specific version: io.btrace:jafar-mcp:<version>, or io.btrace:jfr-mcp:<version> up to 0.30.0
+jbang io.btrace:jfr-mcp:0.30.0
 
 # Use latest development snapshot
-jbang jfr-mcp-latest@btraceio
+jbang jafar-mcp-latest@btraceio
 
 # Force refresh to get absolute latest snapshot
-jbang --fresh jfr-mcp-latest@btraceio
+jbang --fresh jafar-mcp-latest@btraceio
 ```
 
 ### Updating
 
 ```bash
 # Update stable version
-jbang app install --force jfr-mcp@btraceio
+jbang app install --force jafar-mcp@btraceio
 
 # Update development version
-jbang app install --force --name jfr-mcp-dev jfr-mcp-latest@btraceio
+jbang app install --force --name jafar-mcp-dev jafar-mcp-latest@btraceio
 
 # Clear cache and reinstall
 jbang cache clear
-jbang app install jfr-mcp@btraceio
+jbang app install jafar-mcp@btraceio
 ```
 
 ### Switching Between Versions
@@ -193,25 +194,25 @@ jbang app install jfr-mcp@btraceio
 **Install both versions:**
 ```bash
 # Both can coexist as different commands
-jbang app install jfr-mcp@btraceio
-jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
+jbang app install jafar-mcp@btraceio
+jbang app install --name jafar-mcp-dev jafar-mcp-latest@btraceio
 
 # Use stable
-jfr-mcp --stdio
+jafar-mcp --stdio
 
 # Use dev
-jfr-mcp-dev --stdio
+jafar-mcp-dev --stdio
 ```
 
 **Or replace one with the other:**
 ```bash
 # Switch to dev
-jbang app uninstall jfr-mcp
-jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
+jbang app uninstall jafar-mcp
+jbang app install --name jafar-mcp-dev jafar-mcp-latest@btraceio
 
 # Switch back to stable
-jbang app uninstall jfr-mcp-dev
-jbang app install jfr-mcp@btraceio
+jbang app uninstall jafar-mcp-dev
+jbang app install jafar-mcp@btraceio
 ```
 
 ## Advanced Usage
@@ -238,15 +239,15 @@ Control server behavior:
 ```bash
 # Custom port: a JVM system property, so -D goes before the alias (after it, JBang passes it to
 # the server as an argument, which it ignores; there is no MCP_PORT variable)
-jbang -Dmcp.port=8080 jfr-mcp@btraceio
+jbang -Dmcp.port=8080 jafar-mcp@btraceio
 
 # Use specific Java version
 export JAVA_HOME=/path/to/java-26
-jbang jfr-mcp@btraceio
+jbang jafar-mcp@btraceio
 
 # Enable JBang debug output
 export JBANG_DEBUG=true
-jbang jfr-mcp@btraceio
+jbang jafar-mcp@btraceio
 ```
 
 ### Shell Aliases
@@ -255,13 +256,13 @@ Create convenient shell aliases:
 
 ```bash
 # Bash/Zsh
-echo 'alias jfr-mcp="jbang jfr-mcp@btraceio"' >> ~/.bashrc
-echo 'alias jfr-mcp-dev="jbang jfr-mcp-latest@btraceio"' >> ~/.bashrc
+echo 'alias jafar-mcp="jbang jafar-mcp@btraceio"' >> ~/.bashrc
+echo 'alias jafar-mcp-dev="jbang jafar-mcp-latest@btraceio"' >> ~/.bashrc
 source ~/.bashrc
 
 # Now use as:
-jfr-mcp                    # Stable
-jfr-mcp-dev               # Development
+jafar-mcp                    # Stable
+jafar-mcp-dev               # Development
 ```
 
 ### Running in Docker
@@ -273,7 +274,7 @@ network isolation stands in for the loopback restriction:
 ```bash
 # JBang works in containers
 docker run -it --rm -p 3000:3000 jbangdev/jbang-action \
-  jbang -Dmcp.host=0.0.0.0 jfr-mcp@btraceio
+  jbang -Dmcp.host=0.0.0.0 jafar-mcp@btraceio
 ```
 
 ### GitHub Actions
@@ -285,7 +286,7 @@ Use in CI/CD pipelines. The server also requires a bearer token on every request
 - name: Start Jafar MCP Server
   run: |
     curl -Ls https://sh.jbang.dev | bash -s - app setup
-    jbang jfr-mcp@btraceio &
+    jbang jafar-mcp@btraceio &
     sleep 5
 
 - name: Test MCP Server
@@ -309,7 +310,7 @@ Use in CI/CD pipelines. The server also requires a bearer token on every request
 
 **Solution**: If a Jafar SSE server is already running (it records its port in `~/.jafar/mcp-sse.port`), a new one prints that server's URL and exits, whatever `-Dmcp.port` says: use the running server, or stop it first. A different port helps only when another program holds port 3000; then the server exits with `Port 3000 is in use by another process` and you can pick another port.
 
-- Another program on 3000: `jbang -Dmcp.port=8080 jfr-mcp@btraceio`
+- Another program on 3000: `jbang -Dmcp.port=8080 jafar-mcp@btraceio`
 - Another Jafar server: use it, or stop it and start again
 
 **Manual check:**
@@ -330,21 +331,21 @@ netstat -ano | findstr :3000
 **Solution**: JBang automatically downloads Java 26+ if needed. Force a fresh install:
 
 ```bash
-jbang --fresh jfr-mcp@btraceio
+jbang --fresh jafar-mcp@btraceio
 ```
 
 Or specify Java version explicitly:
 
 ```bash
 export JAVA_HOME=/path/to/java-21
-jbang jfr-mcp@btraceio
+jbang jafar-mcp@btraceio
 ```
 
 ---
 
 ### Catalog Not Found
 
-**Problem**: `Could not resolve alias: jfr-mcp@btraceio`
+**Problem**: `Could not resolve alias: jafar-mcp@btraceio`
 
 **Solution**: Add the catalog explicitly:
 
@@ -356,7 +357,8 @@ jbang catalog add --name btraceio \
 jbang catalog list
 ```
 
-Or run the released jar by its Maven coordinates, without the catalog:
+Or run the released jar by its Maven coordinates, without the catalog (`io.btrace:jafar-mcp:<version>`;
+releases up to 0.30.0 are `io.btrace:jfr-mcp`):
 
 ```bash
 jbang io.btrace:jfr-mcp:0.30.0
@@ -366,14 +368,14 @@ jbang io.btrace:jfr-mcp:0.30.0
 
 ### Development Snapshot Not Updating
 
-**Problem**: `jfr-mcp-latest@btraceio` (or the `jfr-mcp-dev` command) doesn't have the latest changes
+**Problem**: `jafar-mcp-latest@btraceio` (or the `jafar-mcp-dev` command) doesn't have the latest changes
 
 **Solution**: Force a fresh fetch:
 
 ```bash
 # Clear cache and reinstall
 jbang cache clear
-jbang --fresh jfr-mcp-latest@btraceio
+jbang --fresh jafar-mcp-latest@btraceio
 ```
 
 ---
@@ -390,7 +392,7 @@ jbang --fresh jfr-mcp-latest@btraceio
 
 2. Test server manually:
    ```bash
-   jbang jfr-mcp@btraceio --stdio
+   jbang jafar-mcp@btraceio --stdio
    # Should start and wait for input
    ```
 
@@ -409,7 +411,7 @@ jbang --fresh jfr-mcp-latest@btraceio
 **Solution**: This is normal - JBang downloads Java and dependencies on first run. Subsequent runs are fast due to caching. To see what's happening:
 
 ```bash
-jbang --verbose jfr-mcp@btraceio
+jbang --verbose jafar-mcp@btraceio
 ```
 
 ---
@@ -426,7 +428,7 @@ jbang cache clear
 
 # Clear and force reinstall
 jbang cache clear --force
-jbang app install --force jfr-mcp@btraceio
+jbang app install --force jafar-mcp@btraceio
 ```
 
 ## Performance Considerations
@@ -444,10 +446,10 @@ First run downloads ~70MB (Java + MCP SDK + Jetty + dependencies). Subsequent ru
 
 ```bash
 # First run: ~10-30 seconds (downloads dependencies)
-jbang jfr-mcp@btraceio
+jbang jafar-mcp@btraceio
 
 # Subsequent runs: <2 seconds (cached)
-jbang jfr-mcp@btraceio
+jbang jafar-mcp@btraceio
 ```
 
 ### Network Requirements
@@ -457,7 +459,7 @@ jbang jfr-mcp@btraceio
 - STDIO mode works offline after initial download:
 
 ```bash
-jbang --offline jfr-mcp@btraceio --stdio
+jbang --offline jafar-mcp@btraceio --stdio
 ```
 
 ## Comparison with Other Installation Methods
@@ -485,7 +487,7 @@ jbang --offline jfr-mcp@btraceio --stdio
 
 ```bash
 # Install
-jbang app install jfr-mcp@btraceio
+jbang app install jafar-mcp@btraceio
 
 # Configure Claude Desktop
 cat << EOF > ~/Library/Application\ Support/Claude/claude_desktop_config.json
@@ -493,7 +495,7 @@ cat << EOF > ~/Library/Application\ Support/Claude/claude_desktop_config.json
   "mcpServers": {
     "jafar": {
       "command": "jbang",
-      "args": ["jfr-mcp@btraceio", "--stdio"],
+      "args": ["jafar-mcp@btraceio", "--stdio"],
       "env": {}
     }
   }
@@ -508,11 +510,11 @@ EOF
 
 ```bash
 # Switch to development version
-jbang app uninstall jfr-mcp
-jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
+jbang app uninstall jafar-mcp
+jbang app install --name jafar-mcp-dev jafar-mcp-latest@btraceio
 
 # Update Claude Desktop config to use dev version
-# (change "jfr-mcp@btraceio" to "jfr-mcp-latest@btraceio")
+# (change "jafar-mcp@btraceio" to "jafar-mcp-latest@btraceio")
 
 # Test new features
 # When done, switch back to stable
@@ -523,13 +525,13 @@ jbang app install --name jfr-mcp-dev jfr-mcp-latest@btraceio
 ```bash
 # Install both tools
 jbang app install jfr-shell@btraceio
-jbang app install jfr-mcp@btraceio
+jbang app install jafar-mcp@btraceio
 
 # Use jfr-shell for interactive analysis
 jfr-shell recording.jfr
 
-# Use jfr-mcp for AI-assisted analysis via Claude
-jfr-mcp --stdio
+# Use jafar-mcp for AI-assisted analysis via Claude
+jafar-mcp --stdio
 ```
 
 ## See Also

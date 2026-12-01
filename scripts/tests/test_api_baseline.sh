@@ -298,6 +298,67 @@ expect "previous_tag stays in the plane" "core/v0.29.0" \
     "$( (cd "$R" && source "$script" && git tag core/v0.30.0 && previous_tag core/v0.30.0) )"
 expect "previous_tag of the oldest is empty" "" "$( (cd "$R" && source "$script" && previous_tag v0.29.0) )"
 
+# A renamed artifact (maven:<artifactId>,<formerArtifactId>): io.btrace:jfr-mcp became
+# io.btrace:jafar-mcp after mcp/v0.30.0. The baseline's jar is where its release put it: under the
+# former artifactId for a release from before the rename, under the artifactId from then on. From
+# the rename on, the former coordinates hold a relocation POM and no jar
+mkrepo
+tag mcp/v0.30.0
+commit after-rename
+cat >"$R/surfaces-renamed.txt" <<'EOF'
+mcp :jfr-mcp mcp maven:jafar-mcp,jfr-mcp pkg:io.jafar.mcp
+EOF
+renamed() { # renamed <out-dir>: run the renamed row against $R/m2
+    OUT=$( (cd "$R" && JAFAR_MAVEN_REPO_URL="file://$R/m2" \
+        "$script" --surfaces "$R/surfaces-renamed.txt" --out "$R/$1") 2>&1 ) && RC=0 || RC=$?
+}
+mk_m2 jfr-mcp 0.30.0
+renamed out-renamed-1
+expect "renamed, baseline from before the rename: exits 0" "0" "$RC"
+expect "  fetched under the former artifactId" "io.btrace:jfr-mcp:0.30.0" \
+    "$(stamp_get "$R/out-renamed-1/mcp/BASELINE" coordinates)"
+expect "  and says so" "1" \
+    "$(grep -c 'mcp: mcp/v0.30.0 was released as io.btrace:jfr-mcp, before it became io.btrace:jafar-mcp' <<<"$OUT")"
+expect "  which is not the missing-release fallback" "0" "$(grep -c 'comparing against' <<<"$OUT")"
+
+# The first release under the new name, still syncing: neither name has its jar yet, so the
+# release before it is the baseline, under the name that one was published as
+tag mcp/v0.31.0
+commit after-first-renamed-release
+renamed out-renamed-2
+expect "renamed, first release still syncing: exits 0" "0" "$RC"
+expect "  falls back one release" "1" \
+    "$(grep -c 'mcp: mcp/v0.31.0 is not on Maven Central.*comparing against mcp/v0.30.0, the release before it' <<<"$OUT")"
+expect "  to the jar under the former artifactId" "io.btrace:jfr-mcp:0.30.0" \
+    "$(stamp_get "$R/out-renamed-2/mcp/BASELINE" coordinates)"
+
+# Once Maven Central has it, the baseline is the new artifact and the former name is not read
+mk_m2 jafar-mcp 0.31.0
+renamed out-renamed-3
+expect "renamed, baseline released under the new name: exits 0" "0" "$RC"
+expect "  fetched under the artifactId" "io.btrace:jafar-mcp:0.31.0" \
+    "$(stamp_get "$R/out-renamed-3/mcp/BASELINE" coordinates)"
+expect "  with no note about the former name" "0" "$(grep -c 'was released as' <<<"$OUT")"
+
+# Neither name has the newest release nor the one before: the failure names the artifactId's URL
+rm -rf "$R/m2"
+renamed out-renamed-4
+expect "renamed, nothing published: exits 1" "1" "$RC"
+expect "  naming the artifactId's newest URL" "1" \
+    "$(grep -cF "failed to fetch file://$R/m2/io/btrace/jafar-mcp/0.31.0/jafar-mcp-0.31.0.jar" <<<"$OUT")"
+
+# One former name, not a list
+cat >"$R/surfaces-renamed.txt" <<'EOF'
+mcp :jfr-mcp mcp maven:jafar-mcp,jfr-mcp,older pkg:io.jafar.mcp
+EOF
+renamed out-renamed-5
+expect "two former artifactIds are refused" "1" "$(grep -c 'bad artifactId in baseline column' <<<"$OUT")"
+
+# The real table names the mcp artifact and its former name
+expect "gradle/api-surfaces.txt: the mcp row is jafar-mcp, formerly jfr-mcp" \
+    "$(printf 'mcp\t:jfr-mcp\tmcp\tmaven:jafar-mcp,jfr-mcp\tpkg:io.jafar.mcp')" \
+    "$(parse_surfaces "$repo/gradle/api-surfaces.txt" | awk -F'\t' '$1 == "mcp"')"
+
 rm -rf "$R" 2>/dev/null || true
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

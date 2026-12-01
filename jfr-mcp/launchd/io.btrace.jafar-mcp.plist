@@ -6,8 +6,8 @@
     <string>io.btrace.jafar-mcp</string>
     <key>ProgramArguments</key>
     <array>
-        <!-- Replace jfr-mcp with jfr-mcp-dev below to run the development snapshot instead. -->
-        <string>__HOME__/.jbang/bin/jfr-mcp</string>
+        <!-- Replace jafar-mcp with jafar-mcp-dev below to run the development snapshot instead. -->
+        <string>__HOME__/.jbang/bin/jafar-mcp</string>
     </array>
     <key>RunAtLoad</key>
     <true/>

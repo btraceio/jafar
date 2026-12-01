@@ -758,7 +758,7 @@ on its own, or from a client other than Claude Code.
 curl -Ls https://raw.githubusercontent.com/btraceio/jafar/main/install.sh | bash
 ```
 
-This installs [JBang](https://www.jbang.dev) (if needed) and the `jfr-mcp` command, then registers
+This installs [JBang](https://www.jbang.dev) (if needed) and the `jafar-mcp` command, then registers
 the [jafar-perf](https://github.com/btraceio/agent-plugins/tree/main/plugins/jafar-perf) plugin with every supported agent
 harness on your PATH. The plugin brings the MCP server plus analysis skills (and, in Claude Code,
 specialist subagents), so no separate MCP registration is needed.
@@ -777,19 +777,19 @@ curl -Ls https://raw.githubusercontent.com/btraceio/jafar/main/install.sh | bash
 | Option | Effect |
 |--------|--------|
 | `--harness <list>` | Register only these harnesses (`claude`, `pi`, or `all`) |
-| `--no-harness` | Install `jfr-mcp` only |
-| `--daemon` | Also run `jfr-mcp` as a supervised SSE daemon ([doc/mcp/Daemon.md](doc/mcp/Daemon.md)) |
-| `--dev` | Install the development snapshot (`jfr-mcp-dev`); the harness plugins still run the stable release |
+| `--no-harness` | Install `jafar-mcp` only |
+| `--daemon` | Also run `jafar-mcp` as a supervised SSE daemon ([doc/mcp/Daemon.md](doc/mcp/Daemon.md)) |
+| `--dev` | Install the development snapshot (`jafar-mcp-dev`); the harness plugins still run the stable release |
 
 Re-running the installer updates everything in place. To install only the server, use
-`jfr-mcp/install.sh`, which takes `--daemon` and `JFR_MCP_DEV=1` the same way.
+`jfr-mcp/install.sh`, which takes `--daemon` and `JAFAR_MCP_DEV=1` the same way.
 
 ### Claude Code (MCP server only)
 
 Without the plugin, register just the server:
 
 ```bash
-claude mcp add jafar -- jbang jfr-mcp@btraceio --stdio
+claude mcp add jafar -- jbang jafar-mcp@btraceio --stdio
 ```
 
 ### Claude Desktop
@@ -799,7 +799,7 @@ claude mcp add jafar -- jbang jfr-mcp@btraceio --stdio
   "mcpServers": {
     "jafar": {
       "command": "jbang",
-      "args": ["jfr-mcp@btraceio", "--stdio"]
+      "args": ["jafar-mcp@btraceio", "--stdio"]
     }
   }
 }
@@ -914,7 +914,7 @@ re-publish the shells or the LLM plugins.
 |---|---|---|
 | shell | `vX.Y.Z` | `jafar-shell` (the interactive shell), `jfr-shell-jdk`, `jfr-shell-jafar` plugins |
 | core | `core/vX.Y.Z` | `jafar-parser` (+core/codegen), `jafar-tools`, `jafar-gradle-plugin`; also tags `go-parser/vX.Y.Z` |
-| mcp | `mcp/vX.Y.Z` | `jfr-mcp` |
+| mcp | `mcp/vX.Y.Z` | `jafar-mcp` |
 | llm-anthropic | `llm-anthropic/vX.Y.Z` | `llm-anthropic` |
 | llm-openai | `llm-openai/vX.Y.Z` | `llm-openai` |
 
