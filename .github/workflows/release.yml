@@ -457,7 +457,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
           # Stage all modified catalog files
-          git add jbang-catalog.json jafar-shell.java jafar-shell-latest.java jfr-mcp-latest.java jafar-tools-latest.java
+          git add jbang-catalog.json jafar-shell.java jafar-shell-latest.java jafar-mcp-latest.java jafar-tools-latest.java
 
           if git commit -m "Release $VERSION; bump snapshots to next version"; then
             git push || echo "⚠️ Push failed - update catalog manually at https://github.com/btraceio/jbang-catalog"
