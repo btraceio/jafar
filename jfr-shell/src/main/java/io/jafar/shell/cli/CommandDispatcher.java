@@ -615,10 +615,11 @@ public class CommandDispatcher {
    * with nothing in it alongside a vendor type with thousands of events. Told only the names, a
    * model picks the one it recognises and queries an empty type.
    *
-   * <p>This is a full pass over the recording. It is done once per session and cached, and it is
-   * the same pass the query that follows the question will make anyway — {@code ask} answers with a
-   * query, and running that query streams every event regardless. Set {@code llm.count-events =
-   * false} to skip it on a recording large enough that one extra pass is not worth the accuracy.
+   * <p>The counts come from the recording's index ({@code io.jafar.shell.index}) when it has a
+   * valid one, so a recording counted in an earlier session costs no pass here. Otherwise this is
+   * one pass over the event headers, which builds and stores the index for the next time. It is
+   * done once per session and cached. Set {@code llm.count-events = false} to skip it on a
+   * recording large enough that one extra pass is not worth the accuracy.
    */
   private Map<String, Long> eventCounts(JFRSession jfr) {
     if ("false".equalsIgnoreCase(readSetting("llm.count-events"))) {
@@ -628,15 +629,9 @@ public class CommandDispatcher {
     if (key.equals(countsFor) && countsCache != null) {
       return countsCache;
     }
-    var cached = EventCountCache.read(jfr.getRecordingPath());
-    if (cached.isPresent()) {
-      countsCache = Map.copyOf(cached.get());
-      countsFor = key;
-      return countsCache;
-    }
     try {
+      // From the recording index when it is valid; else counted, and the index stored
       Map<String, Long> counted = new JfrPathEvaluator().countAllEventTypes(jfr);
-      EventCountCache.write(jfr.getRecordingPath(), counted);
       countsCache = Map.copyOf(counted);
       countsFor = key;
     } catch (Exception e) {

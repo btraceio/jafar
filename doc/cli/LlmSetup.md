@@ -338,10 +338,11 @@ lists an empty `jdk.ExecutionSample` next to a vendor type holding thousands of 
 told only the names picks the one it recognises. The shell counts the events once, lists the types that
 have data with their counts, and collapses the rest into one line the model is told not to query.
 
-That count is a pass over the recording, done once and then cached under
-`$XDG_CACHE_HOME/jafar/event-counts` (else `~/.cache/jafar/`), keyed by the file's path, size and
-modification time, so later sessions reuse it and a replaced file does not answer from a stale
-count. It is the same pass the query answering your question makes anyway. Set
+That count is a pass over the event headers, done once; it also builds the recording's index,
+kept under `$XDG_CACHE_HOME/jafar/jfr-index` (else `~/.cache/jafar/jfr-index`), so later sessions
+count from the index without reading the recording. The index answers only while the file's size,
+modification time and chunk headers are those it was built for, so a replaced file does not answer
+from a stale count. Set
 `llm.count-events = false` to skip it on a recording large enough that one extra pass is not worth
 the accuracy.
 
