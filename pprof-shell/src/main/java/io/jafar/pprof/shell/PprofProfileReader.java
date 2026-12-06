@@ -35,7 +35,8 @@ import java.util.stream.Collectors;
  *
  * <p>pprof records no stack truncation, so the profile says truncation is unknown. {@code
  * default_sample_type} is not parsed (the parser does not read field 14), so the default sample
- * type is the first CPU one, else the first.
+ * type is the first CPU one, else the last, as {@code go tool pprof} picks without it (a Go heap
+ * profile defaults to {@code inuse_space}, a mutex or block profile to {@code delay}).
  */
 public final class PprofProfileReader implements ProfileReader {
 
@@ -95,8 +96,8 @@ public final class PprofProfileReader implements ProfileReader {
       if (column >= 0) {
         reason = "default: the first CPU sample type";
       } else {
-        column = 0;
-        reason = "default: no CPU sample type, so the first sample type";
+        column = types.size() - 1;
+        reason = "default: no CPU sample type, so the last sample type, as go tool pprof does";
       }
     }
     PprofProfile.ValueType selected = types.get(column);
@@ -268,8 +269,20 @@ public final class PprofProfileReader implements ProfileReader {
     PprofProfile.ValueType selected = types.get(column);
     String unit = selected.unit();
     boolean scaled = kind.isAllocation() || kind == SamplerKind.LOCK;
-    if ("count".equalsIgnoreCase(unit) && !scaled) {
+    if ("count".equalsIgnoreCase(unit)
+        && (!scaled || SamplerKind.countsSampledAllocations(selected.type(), unit))) {
       return new CountSource(true, column, 0, "counts: the column itself");
+    }
+    if (kind.isAllocation()) {
+      // async-profiler's allocations/bytes beside allocations/count: the count column counts the
+      // sampled allocations (SamplerKind.countsSampledAllocations)
+      for (int i = 0; i < types.size(); i++) {
+        PprofProfile.ValueType t = types.get(i);
+        if (i != column && SamplerKind.countsSampledAllocations(t.type(), t.unit())) {
+          return new CountSource(
+              true, i, 0, "counts: the " + t.type() + "/" + t.unit() + " column");
+        }
+      }
     }
     int partner = partner(types, column);
     if (partner >= 0) {

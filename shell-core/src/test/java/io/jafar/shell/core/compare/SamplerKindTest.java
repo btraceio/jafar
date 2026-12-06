@@ -1,6 +1,8 @@
 package io.jafar.shell.core.compare;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -75,6 +77,20 @@ class SamplerKindTest {
             "samples", "count", List.<String[]>of(new String[] {"cpu-time", "nanoseconds"})));
     assertSame(
         SamplerKind.UNKNOWN, SamplerKind.forSampleType("samples", "count", List.<String[]>of()));
+  }
+
+  @Test
+  void onlyAsyncProfilersAllocationCountsCountSampledAllocations() {
+    // async-profiler: jfrconv's allocations/count and the OTLP agent's object_sampler/count
+    assertTrue(SamplerKind.countsSampledAllocations("allocations", "count"));
+    assertTrue(SamplerKind.countsSampledAllocations("object_sampler", "count"));
+    assertTrue(SamplerKind.countsSampledAllocations("Allocations", "COUNT"));
+    // the byte columns, and other producers' scaled object counts, are not trials
+    assertFalse(SamplerKind.countsSampledAllocations("allocations", "bytes"));
+    assertFalse(SamplerKind.countsSampledAllocations("object_sampler", "bytes"));
+    assertFalse(SamplerKind.countsSampledAllocations("alloc_objects", "count"));
+    assertFalse(SamplerKind.countsSampledAllocations("inuse_objects", "count"));
+    assertFalse(SamplerKind.countsSampledAllocations(null, "count"));
   }
 
   private static SamplerKind kind(String type, String unit) {

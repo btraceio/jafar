@@ -840,6 +840,8 @@ public final class JfrAnalyses {
    */
   public static boolean isNativeFrame(String methodName) {
     if (methodName == null) return false;
+    // A Java constructor or class initializer is <init>/<clinit>, not a C++ template.
+    if (methodName.endsWith("<init>") || methodName.endsWith("<clinit>")) return false;
     // C++ mangled names typically have < > :: or start with special chars
     return methodName.contains("<")
         || methodName.contains(">::")

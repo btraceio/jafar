@@ -438,28 +438,31 @@ Decided 2026-11-27 with the maintainer, and done:
   changes `jfr_compare`'s method values for such frames. `ap-cpu.jfr` and its conversion now have
   identical leaf and inclusive frame counts (`RealProfilesCompareTest`).
 
+Decided 2026-12-06 with the maintainer, and done:
+
+- **async-profiler's `allocations/count` counts samples**, and so does its OTLP agent's
+  `object_sampler/count` (section 11): in 4.1 and 4.6, bytes over count is the 512 KiB sampling
+  interval. Both are now trusted as observation counts by name (`SamplerKind.countsSampledAllocations`),
+  and a pprof `allocations/bytes` column takes its counts from an `allocations/count` beside it. Go's
+  `alloc_objects` and `inuse_objects` stay estimates. An async-profiler allocation pair is judged.
+- **The default pprof sample type** with no CPU type is the last, as `go tool pprof` picks: Go heap
+  defaults to `inuse_space`, mutex and block to `delay`. OTLP keeps "first CPU, else first"
+  (async-profiler writes one profile per file, so the rule rarely matters there).
+- **`JfrAnalyses.isNativeFrame`** no longer calls `<init>` and `<clinit>` native, everywhere it is
+  used (`NativeFrameTest`).
+- **OTLP v1.8/v1.9** (section 11): keep refusing what can be detected.
+
 Open (not changed; each needs a decision):
 
 - **async-profiler's wall profile is named `cpu/count`** by `jfrconv --wall`. The reader cannot tell
   it from a CPU profile, so CPU against wall is not refused. Options: (a) document it (done in
   `Usage.md`); (b) guess wall from the stacks. Recommended: (a), and an upstream report.
-- **async-profiler's `allocations/count` counts samples** (bytes over count is about 512 KiB, the
-  sampling interval), unlike Go's `alloc_objects`, but every allocation count is treated as an
-  estimate, so an async-profiler allocation pair is not judged. Options: (a) keep it; (b) trust
-  `allocations/count` by name. Recommended: (b) once a second async-profiler version confirms it.
-- **The default sample type** is the first CPU type, else the first; Go's tool uses the last. For
-  Go heap that is `alloc_objects` against `inuse_space`, for mutex `contentions` against `delay`.
-  Options: (a) keep; (b) the last type when no CPU type. Recommended: (b), matching what Go users
-  see.
 - **async-profiler's JFR wall events** (`profiler.WallClockSample`) are not a JFR sample type, so
   `ap-wall.jfr` lists none; each event carries a `samples` count (300 events, 945 samples in the
   pprof conversion), so counting one per event would be wrong. Needs the weighting decision (D6).
 - **An allocation profile's leaf is the allocated class** in async-profiler's pprof (`byte[]`,
   `java.lang.String`); a JFR allocation event's leaf is the allocating method. Self-time rows of a
   JFR-against-pprof allocation compare do not line up.
-- **`JfrAnalyses.isNativeFrame`** calls any name with `<` native, so a constructor
-  (`MethodHandle.<init>`) gets `type: native` in compare rows. Shared with other analyses, so not
-  changed here.
 
 ## 11. OTLP, checked against async-profiler (2026-11-27)
 
@@ -550,7 +553,6 @@ Open (each needs a decision):
   v1.10.0 each sample weighs 1 nanosecond; the shares are right, the unit is not. Recommended:
   report upstream; the reader counts the timestamps, so counts are right.
 - **The agent's `object_sampler/count` counts sampled allocations** (1,405, about the 1,430 of 4.1's
-  pprof), but every allocation count is treated as an estimate (section 10's open item), so an
-  async-profiler allocation pair is not judged. The same decision applies.
+  pprof). Decided 2026-12-06 (section 10): trusted as observation counts.
 - **`OtlpSession.getStatistics()`** reports table sizes including the zero values (one more than the
   real entries). Cosmetic; not changed.

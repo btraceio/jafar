@@ -19,6 +19,15 @@ mcp/v0.30.0 (no source change under `shell-core/` or `parser*/` since then); the
 `Embedded-Modules` manifest attribute names each embedded module and version.
 
 ### Changed
+- **Compare: async-profiler allocation profiles are judged; pprof defaults to the last sample type;
+  constructors are not native frames** - async-profiler's `allocations/count` (pprof, via
+  `jfrconv`) and `object_sampler/count` (its OTLP agent) count sampled allocations one by one (bytes
+  over count is the 512 KiB sampling interval in 4.1 and 4.6), so they now give observation counts and
+  an async-profiler allocation pair can be called significant; Go's scaled `alloc_objects` stays an
+  estimate. A pprof profile with no CPU sample type defaults to its last type, as `go tool pprof`
+  does (Go heap: `inuse_space`; mutex and block: `delay`). `JfrAnalyses.isNativeFrame` no longer
+  marks `<init>`/`<clinit>` frames native, in compare rows and every other analysis that uses it.
+  See section 10 of [doc/plans/cross-format-compare.md](doc/plans/cross-format-compare.md)
 - **The MCP server is `jafar-mcp` (it was `jfr-mcp`).** It serves heap dumps, pprof and OTLP
   profiles and live JFR streams besides recordings, and "JFR MCP server" names a category, not this
   server. Renamed: the Maven artifact (`io.btrace:jafar-mcp`), the fat jar

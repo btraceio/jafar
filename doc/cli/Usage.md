@@ -181,7 +181,8 @@ jfr-shell constants <jfr-file> [options]
 jfr-shell compare <baseline> <candidate> [options]
   --json                    Print the full result as JSON
   --event-type <type>       Execution sample event type of a JFR side (default: detected)
-  --sample-type <t[/unit]>  Sample type of a pprof or OTLP side (default: first CPU, else first)
+  --sample-type <t[/unit]>  Sample type of a pprof or OTLP side (default: first CPU; else the last
+                            for pprof, as go tool pprof picks, and the first for OTLP)
   --baseline-sample-type, --candidate-sample-type <t[/unit]>
                             The same for one side; overrides --sample-type
   --allow-mixed-samplers    Compare CPU against wall clock instead of refusing (nothing judged)
@@ -272,7 +273,8 @@ module that recognises it. The comparison is the same, with these differences:
 
 - **Shares are of the chosen sample type.** A pprof profile has one value column per sample type.
   `--sample-type` (or `--baseline-sample-type` / `--candidate-sample-type`) picks one by `type` or
-  `type/unit`; the default is the first CPU type, else the first, and the side's description says
+  `type/unit`; the default is the first CPU type, else the last (as `go tool pprof` picks: a Go heap
+  profile defaults to `inuse_space`, a mutex or block profile to `delay`), and the side's description says
   which was chosen, why, and where its counts came from (`sampleTypeChosen`).
   `--list-sample-types` prints them (a JFR side by its bare event type, which `--event-type` takes).
   Using an option on a side of the other format (`--sample-type` with two recordings) is a usage
