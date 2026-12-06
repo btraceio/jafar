@@ -7,7 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Recording index (phases 1 and 2 of [the sidecar index design](doc/plans/jfr-sidecar-index.md)).**
+  `UntypedJafarParser.buildIndex()` builds per-chunk statistics of a recording in one pass over
+  the event headers: each chunk's position and timing, and per event type the count, the real
+  smallest and largest `startTime` (the events' own, never the chunk's bounds) and the bytes.
+  `RecordingIndex` writes and reads them in a checksummed binary format, and
+  `withIndex(RecordingIndex)` makes a parse skip the chunks that hold no event its type-filtered
+  handlers want, by type and by both bounds of a start-time range. The shells and jafar-mcp keep
+  one index per recording under `$XDG_CACHE_HOME/jafar/jfr-index` (else
+  `~/.cache/jafar/jfr-index`; `-Djafar.index.dir` overrides it), never beside the recording; it
+  answers only while the file's size, modification time and chunk headers, and the Jafar build,
+  are those it was built for, and only from a directory and file the user owns that nobody else can
+  write. `count()` without a predicate, `countAllEventTypes` (`jfr_list_types` with `scan`, the
+  analyses, `ask`'s inventory, compare), `TypeDiscovery.getTypeCounts` and the TUI's event summary
+  answer from a valid index and build it when there is none; every JfrPath query on named types
+  skips chunks by it. Results are the same as without an index (differential tests on every JFR
+  fixture in the repository, both untyped readers). `-Djafar.index=false` turns it off. The
+  `index` commands and a `jfr_open` argument (phase 3) are not part of this change
+
+### Changed
+- **`EventCountCache` is gone.** `ask`'s per-type event counts persist across sessions through the
+  recording index instead of `$XDG_CACHE_HOME/jafar/event-counts`, which was written in place
+
 ### Fixed
+- **A `startTime` comparison's chunk-skipping bound was up to 256 ns too narrow.** The filter
+  compares `startTime` and its literal as doubles, which are 256 ns apart at today's epoch
+  nanoseconds, so `[startTime<=t]` accepts events a little after `t`; the bound handed to the
+  parser stopped at `t`. Time pruning's 1 s margin hid it; the index, which skips by the exact
+  bound, does not, so the bound is now one double step wider beyond 2^53
 - **`-q`/`--quiet` suppresses the banner (#355).** `jafar-shell` and `jfr-shell` both documented
   `-q, --quiet  Suppress banner (interactive mode)` and neither read the option, so the banner
   printed anyway. Both prompts now start without it when the flag is given

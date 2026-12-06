@@ -152,3 +152,40 @@ Not verified for this section: it ran on a different virtual machine than sectio
 model string, 4 processors, 15 GB RAM; another kernel build), so part of the difference may be the
 machine; the load average was not logged, though no other job was started during the runs.
 
+## 7. With the recording index (2026-12-06)
+
+Phases 1 and 2 of [jfr-sidecar-index.md](../plans/jfr-sidecar-index.md) on the same machine type,
+files and harness shape as section 6: whole `jfr-shell show` processes (JVM start-up included),
+built from this branch's jars on JDK 25 with an empty plugin directory. jafar-mcp's
+`jfr_list_types` with `scan=true` (which runs `countAllEventTypes`) is timed as the tool call alone,
+after `initialize` and `jfr_open`, one server per run. Three configurations, interleaved in a
+rotating order in each of 3 rounds: **off** (`-Djafar.index=false`), **build** (index on, empty cache
+directory: the run builds and stores the index), **valid** (index on, cache holding a valid index).
+The 1-minute load average, logged before each run, was 1.9 to 4.7; nothing but these runs was
+started. Seconds, 3 runs each, warm page cache:
+
+| Query | 4.16 GB off | 4.16 GB build | 4.16 GB valid | 1.03 GB off | 1.03 GB build | 1.03 GB valid |
+|---|---|---|---|---|---|---|
+| `events/jdk.ResidentSetSize \| count()` | 3.54-5.11 | 4.62-4.90 | 1.22-1.36 | 1.59-1.62 (one cold run: 43.4) | 1.89-2.07 | 0.58-0.76 |
+| `events/jdk.ExecutionSample \| count()` | 4.09-4.12 | 4.57-5.19 | 1.20-1.25 | 1.69-1.85 | 1.84-2.13 | 0.71-0.75 |
+| `events/jdk.ThreadPark[duration>1ms] \| count()` (control) | 3.69-4.00 | 3.88-4.06 | 4.01-4.39 | 1.63-1.76 | 1.59-1.68 | 1.73-1.88 |
+| `jfr_list_types` `scan=true`, the call only | 3.31-3.43 | 3.41-3.82 | 0.074-0.097 | 0.97-1.02 | 1.04-1.07 | 0.034-0.039 |
+
+Index files: 2,375,876 bytes for the 4.16 GB file (690 chunks, 0.057%), 587,076 bytes for 1.03 GB
+(170 chunks). Every result is the same in every configuration.
+
+- **A valid index** answers `count()` in 1.2-1.4 s on 4.16 GB, of which about 0.9 s is JVM start-up
+  (section 1), and `countAllEventTypes` in under 0.1 s. The rest is reading the index (2.4 MB, CRC,
+  the chunk-header walk) in a cold JVM.
+- **Building it** is the counting pass with start times: 0.1 to 1 s more than the pass without an
+  index on 4.16 GB, once.
+- **The control query** cannot use the index (its predicate needs decoded values, and
+  `jdk.ThreadPark` is in every chunk), and it was 0.1 to 0.4 s slower with a valid index in every
+  round on both files: the lookup reads and checks the whole index before the parse. Not broken
+  down further; caching the decoded index per process, or reading it lazily, would remove it.
+- The 43.4 s run is the first read of the 1.03 GB file after the 4.16 GB runs had evicted it from
+  the page cache; it is not an index effect, and it is excluded from the range.
+
+Not verified for this section: cold runs (no `drop_caches`), the TUI summary and `ask` paths (they
+share `IndexedCounts` with `count()`), `jafar-shell` (the second shell; it uses the same
+`JfrPathEvaluator`), and machines other than this 4-processor one.

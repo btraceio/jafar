@@ -1,7 +1,14 @@
 # JFR sidecar index: persisted per-chunk statistics for a recording
 
-Status: design accepted 2026-11-26; every decision in section 14 was taken as recommended. Phase 0
-(section 13, tasks 0.1 and 0.2) is implemented; no index code exists yet. Step 4 of "JFR as a query engine"; steps 1
+Status: design accepted 2026-11-26; every decision in section 14 was taken as recommended. Phases
+0, 1 and 2 (section 13, tasks 0.1 to 2.3) are implemented: `RecordingIndex`, `ChunkStats`,
+`buildIndex()` and `withIndex()` in parser-core, `io.jafar.shell.index` in shell-core. Phase 3
+(the `index` commands, the `jfr_open` argument, the documentation pass) is not. Where the
+implementation went beyond or against this text: an index is also built on a counting pass of
+named types (`count()`), not only of all types, since section 7.1 counts `countEvents` among the
+passes that make it close to free; a sidecar is read only through an explicit call, no setting
+turns it on yet; and `StartTimeBounds` had to widen its bounds by one double step (see the
+CHANGELOG), which the differential test of section 9 found. Step 4 of "JFR as a query engine"; steps 1
 and 2 (type filter, time-range chunk pruning) are implemented
 ([jfrpath-predicate-pushdown.md](jfrpath-predicate-pushdown.md), sections 10 and 11). The numbers
 in section 3.3 come from throwaway code that was not committed; every other number is cited.
