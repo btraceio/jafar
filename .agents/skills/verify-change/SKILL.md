@@ -96,7 +96,7 @@ recording run at the same time. When writing or reviewing one:
     ./gradlew -Pjafar.activeProcessorCount=$n \
       :shell-core:test --tests '*JFRSessionDeterminismTest' --rerun \
       :jfr-shell:test --tests '*MultiChunkDeterminismTest' --tests '*ConstantPoolChunkLocalityTest' --rerun \
-      :parser-core:test --tests '*EventDecodeFailureTest' --tests '*JfrGoldenDumpTest' --rerun \
+      :parser-core:test --tests '*EventDecodeFailureTest' --tests '*JfrGoldenDumpTest' --tests '*RecordingIndexTest' --tests '*IndexSkippingTest' --rerun \
       :parser-codegen:test --tests '*GeneratedEventDecodeFailureTest' --tests '*SharedParsingContextStressTest' --tests '*TypedTypeFilterChunkRaceTest' --rerun
   done
   ```

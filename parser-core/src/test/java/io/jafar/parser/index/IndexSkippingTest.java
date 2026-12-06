@@ -15,6 +15,7 @@ import io.jafar.parser.api.UntypedJafarParser;
 import io.jafar.parser.internal_api.ChunkParserListener;
 import io.jafar.parser.internal_api.metadata.MetadataEvent;
 import io.jafar.testsupport.JfrCorpus;
+import io.jafar.testsupport.ProcessorCount;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -25,6 +26,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -34,6 +36,15 @@ import org.junit.jupiter.api.Test;
  * parse without the index.
  */
 class IndexSkippingTest {
+
+  /**
+   * In the processor-count matrix (doc/agents/Gates.md): the index builder runs on every chunk
+   * thread.
+   */
+  @BeforeAll
+  static void assertProcessorCountMatrixReachedThisJvm() {
+    ProcessorCount.assertExpected();
+  }
 
   /** Per chunk order and type: the decoded start times, {@code null} for an unknown one. */
   private static final class Timeline {

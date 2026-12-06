@@ -16,6 +16,7 @@ import io.jafar.parser.api.UntypedJafarParser;
 import io.jafar.parser.internal_api.ChunkHeader;
 import io.jafar.parser.internal_api.ChunkParserListener;
 import io.jafar.testsupport.JfrCorpus;
+import io.jafar.testsupport.ProcessorCount;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -31,6 +32,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.SortedMap;
 import java.util.zip.CRC32;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -40,6 +42,15 @@ import org.junit.jupiter.api.io.TempDir;
  * that decodes, the built index equals the numbers computed by decoding every event.
  */
 class RecordingIndexTest {
+
+  /**
+   * In the processor-count matrix (doc/agents/Gates.md): the index builder runs on every chunk
+   * thread.
+   */
+  @BeforeAll
+  static void assertProcessorCountMatrixReachedThisJvm() {
+    ProcessorCount.assertExpected();
+  }
 
   private static Path tck() {
     return JfrCorpus.TCK_TEST.path();
