@@ -124,6 +124,39 @@ class UntypedWorkBudgetTest {
   }
 
   /**
+   * The type-filtered parse with the recording's index ({@code withIndex}): jdk.GCHeapSummary
+   * events are only in tck-test.jfr's first chunk, so the second chunk is skipped from its header,
+   * before its metadata, and only the first chunk's events are read. The index is built before the
+   * measured parses.
+   */
+  @Test
+  void untypedIndexed() throws Exception {
+    RecordingIndex index;
+    try (UntypedJafarParser parser = parser(TCK)) {
+      index = parser.buildIndex();
+    }
+    assertEquals(0, index.chunk(2).count(FILTERED_TYPE), "the type is no longer only in chunk 1");
+    Map<String, Long> counted =
+        check(
+            "parser-core.untyped-indexed.tck-test.jfr",
+            () -> {
+              AtomicInteger events = new AtomicInteger();
+              try (UntypedJafarParser parser = parser(TCK)) {
+                parser.withIndex(index);
+                parser.handle(
+                    TypeFilter.named(FILTERED_TYPE),
+                    (type, value, ctl) -> events.incrementAndGet());
+                parser.run();
+              }
+              assertEquals(FILTERED_EVENTS, events.get(), FILTERED_TYPE + " count changed");
+            });
+    assertEquals(
+        1L,
+        counted.get(WorkProbes.CHUNKS_STARTED) - counted.get(WorkProbes.CHUNKS_READ),
+        "the index should skip exactly the second chunk");
+  }
+
+  /**
    * Header handlers that use start times, on the generated recording: each header skips the two
    * fields before its startTime and reads one varint, and nothing is decoded.
    */

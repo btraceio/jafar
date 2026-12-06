@@ -2,6 +2,7 @@ package io.jafar.parser.impl;
 
 import io.jafar.parser.TimeRange;
 import io.jafar.parser.TypeFilter;
+import io.jafar.parser.api.ChunkStats;
 import io.jafar.parser.api.Control;
 import io.jafar.parser.api.EventDecodingException;
 import io.jafar.parser.api.HandlerRegistration;
@@ -111,6 +112,9 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
 
   private volatile DecodeErrorHandler decodeErrorHandler;
 
+  /** The index chunks are skipped by ({@link #withIndex}), or {@code null}. */
+  private volatile RecordingIndex index;
+
   /**
    * Constructs a new UntypedJafarParserImpl for the specified path and context.
    *
@@ -152,6 +156,7 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
     this.owners = other.owners;
     this.owners.incrementAndGet();
     this.decodeErrorHandler = other.decodeErrorHandler;
+    this.index = other.index;
     this.parserListener = listener;
   }
 
@@ -444,9 +449,9 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
   /**
    * The listener the event stream delegates to: the caller's, wrapped for chunk skipping when a
    * handler registered so far asked for a start-time range, and for collecting a recording index
-   * while {@link #buildIndex()} runs. Without one nothing is wrapped, so
-   * parsers that do not use ranges pay nothing for them; a range registered after {@code run()}
-   * began therefore skips no chunk, which the range's contract allows.
+   * while {@link #buildIndex()} runs. Without one nothing is wrapped, so parsers that do not use
+   * ranges pay nothing for them; a range registered after {@code run()} began therefore skips no
+   * chunk, which the range's contract allows.
    */
   private ChunkParserListener delegateListener() {
     EventHandler[] registered = handlers.snapshot();
@@ -462,7 +467,184 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
     if (collector != null) {
       listener = collector.listener(listener);
     }
+    RecordingIndex skipBy = index;
+    if (skipBy != null) {
+      listener = new IndexSkippingListener(listener, handlers, skipBy);
+    }
     return listener;
+  }
+
+  /**
+   * Skips the chunks a {@link RecordingIndex} shows no registered handler can need (see {@link
+   * #withIndex}). Decides in {@code onChunkStart} when every handler's filter is a {@link
+   * TypeFilter.Named}, else in {@code onMetadata}; the decision for a chunk lives in the chunk's
+   * context, so concurrent chunks never share it.
+   */
+  private static final class IndexSkippingListener implements ChunkParserListener {
+    private enum Decision {
+      KEEP,
+      SKIP,
+      AFTER_METADATA
+    }
+
+    /** The chunk's index record, while its decision waits for the metadata. */
+    private static final class Pending {
+      final ChunkStats stats;
+
+      Pending(ChunkStats stats) {
+        this.stats = stats;
+      }
+    }
+
+    private final ChunkParserListener delegate;
+    private final HandlerRegistry<EventHandler> handlers;
+    private final RecordingIndex index;
+
+    IndexSkippingListener(
+        ChunkParserListener delegate,
+        HandlerRegistry<EventHandler> handlers,
+        RecordingIndex index) {
+      this.delegate = delegate;
+      this.handlers = handlers;
+      this.index = index;
+    }
+
+    @Override
+    public void onRecordingStart(ParserContext context) {
+      if (delegate != null) {
+        delegate.onRecordingStart(context);
+      }
+    }
+
+    @Override
+    public boolean onChunkStart(ParserContext context, int chunkIndex, ChunkHeader header) {
+      boolean proceed = delegate == null || delegate.onChunkStart(context, chunkIndex, header);
+      ChunkStats stats = index.chunk(chunkIndex);
+      if (stats == null || !sameChunk(stats, header)) {
+        if (LOG.isDebugEnabled()) {
+          LOG.debug(
+              "Chunk {} read: the index has no record of a chunk at offset {} with this header",
+              chunkIndex,
+              header.offset);
+        }
+        return proceed;
+      }
+      Decision decision = decideByName(stats, handlers.snapshot());
+      if (decision == Decision.SKIP) {
+        if (LOG.isDebugEnabled()) {
+          LOG.debug("Chunk {} skipped: the index shows no event any handler wants", chunkIndex);
+        }
+        return false;
+      }
+      if (decision == Decision.AFTER_METADATA) {
+        context.put(Pending.class, new Pending(stats));
+      }
+      return proceed;
+    }
+
+    @Override
+    public boolean onMetadata(ParserContext context, MetadataEvent metadata) {
+      if (delegate != null && !delegate.onMetadata(context, metadata)) {
+        return false;
+      }
+      Pending pending = context.get(Pending.class);
+      if (pending == null) {
+        return true;
+      }
+      context.remove(Pending.class);
+      if (needed(pending.stats, handlers.snapshot(), metadata.getClasses())) {
+        return true;
+      }
+      if (LOG.isDebugEnabled()) {
+        LOG.debug(
+            "Chunk {} skipped after its metadata: the index shows no event any handler wants",
+            context.getChunkIndex());
+      }
+      return false;
+    }
+
+    @Override
+    public boolean onCheckpoint(ParserContext context, CheckpointEvent checkpoint) {
+      return delegate == null || delegate.onCheckpoint(context, checkpoint);
+    }
+
+    @Override
+    public boolean onEvent(
+        ParserContext context, long typeId, long eventStartPos, long rawSize, long payloadSize) {
+      return delegate == null
+          || delegate.onEvent(context, typeId, eventStartPos, rawSize, payloadSize);
+    }
+
+    @Override
+    public boolean onChunkEnd(ParserContext context, int chunkIndex, boolean skipped) {
+      context.remove(Pending.class);
+      return delegate == null || delegate.onChunkEnd(context, chunkIndex, skipped);
+    }
+
+    @Override
+    public void onRecordingEnd(ParserContext context) {
+      if (delegate != null) {
+        delegate.onRecordingEnd(context);
+      }
+    }
+
+    /** Whether the index's record is of this very chunk, as far as its header tells. */
+    private static boolean sameChunk(ChunkStats stats, ChunkHeader header) {
+      return stats.offset() == header.offset
+          && stats.size() == header.size
+          && stats.startNanos() == header.startNanos
+          && stats.durationNanos() == header.duration
+          && stats.startTicks() == header.startTicks
+          && stats.frequency() == header.frequency;
+    }
+
+    /** The decision from the handlers' filters' names alone, before the chunk's metadata. */
+    private static Decision decideByName(ChunkStats stats, EventHandler[] registered) {
+      if (registered.length == 0) {
+        return Decision.KEEP; // no handler at all keeps every chunk, as without an index
+      }
+      boolean deferred = false;
+      for (int i = 0; i < registered.length; i++) {
+        if (!(registered[i] instanceof FilteredHandler)) {
+          return Decision.KEEP; // unfiltered, or a header handler: wants every chunk
+        }
+        FilteredHandler handler = (FilteredHandler) registered[i];
+        if (!(handler.filter instanceof TypeFilter.Named)) {
+          deferred = true;
+          continue;
+        }
+        for (String name : ((TypeFilter.Named) handler.filter).names()) {
+          int type = stats.indexOf(name);
+          if (type >= 0 && inRange(stats, type, handler.startTime)) {
+            return Decision.KEEP;
+          }
+        }
+      }
+      return deferred ? Decision.AFTER_METADATA : Decision.SKIP;
+    }
+
+    /** Whether a handler needs the chunk, asking its filter about each of the chunk's types. */
+    private static boolean needed(
+        ChunkStats stats, EventHandler[] registered, java.util.Collection<MetadataClass> classes) {
+      for (int i = 0; i < registered.length; i++) {
+        if (!(registered[i] instanceof FilteredHandler)) {
+          return true;
+        }
+        FilteredHandler handler = (FilteredHandler) registered[i];
+        for (MetadataClass type : classes) {
+          int found = stats.indexOf(type.getName());
+          if (found >= 0 && handler.filter.test(type) && inRange(stats, found, handler.startTime)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    private static boolean inRange(ChunkStats stats, int type, TimeRange range) {
+      return range == null
+          || stats.mayHoldStartTimeIn(type, range.fromEpochNanos(), range.toEpochNanos());
+    }
   }
 
   /**
@@ -823,6 +1005,12 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
     } catch (Exception e) {
       throw new IOException(e);
     }
+  }
+
+  @Override
+  public UntypedJafarParser withIndex(RecordingIndex index) {
+    this.index = index;
+    return this;
   }
 
   @Override

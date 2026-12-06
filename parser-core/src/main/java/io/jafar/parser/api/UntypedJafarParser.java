@@ -329,6 +329,9 @@ public interface UntypedJafarParser extends JafarParser, AutoCloseable {
    *       is a chunk in which an accepted type's {@code startTime} is not a tick timestamp.
    * </ul>
    *
+   * <p>With a {@link #withIndex recording index} the parser knows each chunk's real start times per
+   * type, and skips by both bounds of the range.
+   *
    * <p>A chunk is skipped only when no registered handler can need it: one handler registered
    * without a range keeps every chunk. The handlers registered when {@link #run()} starts decide
    * whether chunks are examined at all; a range registered later skips nothing. For skipping, the
@@ -495,5 +498,40 @@ public interface UntypedJafarParser extends JafarParser, AutoCloseable {
    */
   default RecordingIndex buildIndex() throws IOException {
     throw new UnsupportedOperationException(getClass().getName() + " does not support buildIndex");
+  }
+
+  /**
+   * Lets the parser skip the chunks that {@code index} shows cannot hold an event any registered
+   * handler wants. Only use an index that describes this recording ({@link
+   * RecordingIndex#describes}): the parser trusts it to say which types, and which start times,
+   * each chunk holds. As a safeguard, a chunk whose position, size or timing differs from the
+   * index's record of it is always read.
+   *
+   * <p>A chunk is skipped when, for every registered handler, the handler was registered with a
+   * type filter ({@link #handle(TypeFilter, EventHandler)} or {@link #handle(TypeFilter, TimeRange,
+   * EventHandler)}) and the chunk holds no event of an accepted type, or, for a handler with a
+   * start-time range, none whose start time can be in the range: the index stores the smallest and
+   * largest start time of each type in each chunk, so unlike the range alone both bounds can rule a
+   * chunk out. As with the range, the handler still receives every event of its types from the
+   * chunks that are read, and checks the start time itself; no event an index-free parse would
+   * deliver to it from a chunk it needs is withheld.
+   *
+   * <p>With a {@link TypeFilter#named} filter the decision is made from the chunk's header alone,
+   * before its metadata is read; with any other filter, after the metadata, by asking the filter
+   * about each of the chunk's types. A handler registered without a type filter, a header handler
+   * ({@link #handleHeaders}), or no handler at all keeps every chunk. A skipped chunk is reported
+   * to a {@link #withParserListener parser listener} with {@code onChunkStart} and {@code
+   * onChunkEnd(skipped = true)}, and {@code onMetadata} when the decision needed it. The handlers
+   * registered when a chunk starts decide.
+   *
+   * <p>The default implementation throws {@link UnsupportedOperationException}; parsers created by
+   * {@link #open} support it.
+   *
+   * @param index the index of this recording, or {@code null} to stop using one
+   * @return this parser
+   * @throws UnsupportedOperationException if this parser does not implement it
+   */
+  default UntypedJafarParser withIndex(RecordingIndex index) {
+    throw new UnsupportedOperationException(getClass().getName() + " does not support withIndex");
   }
 }

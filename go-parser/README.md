@@ -360,6 +360,12 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   `ParseWith` does without `OnError`, where Java's `countEvents` fails on an undeclared event
   type by default. Pinned by `header_test.go` here and
   `UntypedHeaderHandlerTest` in Java, which check the same `jfr summary` sizes for test-ap.jfr.
+* **No recording index here.** Java's `UntypedJafarParser.buildIndex()` builds per-chunk
+  statistics (counts, real min/max `startTime`, bytes per type) and `withIndex(RecordingIndex)`
+  skips chunks by them; they serve JfrPath and jfr-mcp, which have no Go counterpart, so they are
+  not ported (decision O6 of `doc/plans/jfr-sidecar-index.md`). A Go index needs no parser change:
+  the `EventHeader` already carries its chunk, whose header has `Order` and `Offset`, and the file
+  format (big-endian, documented in that plan's section 6) is language-neutral.
 * **Sequential.** The Java parser hands chunks to a thread pool and calls
   handlers from those threads. This one decodes chunks in recording order and
   calls the handler on the calling goroutine, so events arrive in file order.
