@@ -8,6 +8,7 @@ import io.jafar.parser.api.HandlerRegistration;
 import io.jafar.parser.api.JafarParser;
 import io.jafar.parser.api.ParserContext;
 import io.jafar.parser.api.ParsingContext;
+import io.jafar.parser.api.RecordingIndex;
 import io.jafar.parser.api.UntypedJafarParser;
 import io.jafar.parser.api.UntypedStrategy;
 import io.jafar.parser.internal_api.CheckpointEvent;
@@ -221,6 +222,25 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
     return result;
   }
 
+  @Override
+  public RecordingIndex buildIndex() throws IOException {
+    RecordingIndex.Fingerprint before = RecordingIndex.fingerprint(path);
+    IndexCollector collector = new IndexCollector();
+    HandlerRegistration<?> registration =
+        addHeaderHandler(
+            new HeaderHandler(type -> true, (type, size, startTime, ctl) -> {}, true, collector));
+    try {
+      run();
+    } finally {
+      registration.close();
+    }
+    RecordingIndex.Fingerprint after = RecordingIndex.fingerprint(path);
+    if (!before.equals(after)) {
+      throw new IOException("no index: " + path + " changed while it was being indexed");
+    }
+    return collector.result(before);
+  }
+
   /**
    * A header handler, in the registry among the value handlers so that registration counting and
    * removal work as for them. Dispatch never calls {@link #handle}: {@link #select} calls {@link
@@ -236,10 +256,26 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
      */
     final boolean startTime;
 
+    /**
+     * The index builder this registration feeds, or {@code null} for an ordinary header handler. A
+     * builder's registration accepts every type and wants start times; {@link #select} adds each
+     * header to the chunk's accumulator instead of calling {@link #handler}.
+     */
+    final IndexCollector collector;
+
     HeaderHandler(TypeFilter filter, EventHeaderHandler handler, boolean startTime) {
+      this(filter, handler, startTime, null);
+    }
+
+    HeaderHandler(
+        TypeFilter filter,
+        EventHeaderHandler handler,
+        boolean startTime,
+        IndexCollector collector) {
       this.filter = filter;
       this.handler = handler;
       this.startTime = startTime;
+      this.collector = collector;
     }
 
     @Override
@@ -257,6 +293,7 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
       }
       HeaderHandler other = (HeaderHandler) o;
       return startTime == other.startTime
+          && collector == other.collector
           && filter.equals(other.filter)
           && handler.equals(other.handler);
     }
@@ -406,19 +443,26 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
 
   /**
    * The listener the event stream delegates to: the caller's, wrapped for chunk skipping when a
-   * handler registered so far asked for a start-time range. Without one nothing is wrapped, so
+   * handler registered so far asked for a start-time range, and for collecting a recording index
+   * while {@link #buildIndex()} runs. Without one nothing is wrapped, so
    * parsers that do not use ranges pay nothing for them; a range registered after {@code run()}
    * began therefore skips no chunk, which the range's contract allows.
    */
   private ChunkParserListener delegateListener() {
     EventHandler[] registered = handlers.snapshot();
+    ChunkParserListener listener = parserListener;
     for (int i = 0; i < registered.length; i++) {
       if (registered[i] instanceof FilteredHandler
           && ((FilteredHandler) registered[i]).startTime != null) {
-        return new PruningListener(parserListener, handlers);
+        listener = new PruningListener(parserListener, handlers);
+        break;
       }
     }
-    return parserListener;
+    IndexCollector collector = collectorOf(registered);
+    if (collector != null) {
+      listener = collector.listener(listener);
+    }
+    return listener;
   }
 
   /**
@@ -441,10 +485,14 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
 
     final Control.ChunkInfo chunkInfo;
 
+    /** The chunk's index accumulators while an index is being built, else {@code null}. */
+    final IndexCollector.Chunk indexChunk;
+
     ChunkSelection(ParserContext context) {
       this.stream = context.get(RecordingStream.class);
       Control.ChunkInfo info = context.get(Control.ChunkInfo.class);
       this.chunkInfo = info != null ? info : Control.ChunkInfo.NONE;
+      this.indexChunk = context.get(IndexCollector.Chunk.class);
     }
   }
 
@@ -469,14 +517,22 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
      */
     final int startTimeKind;
 
+    /**
+     * Where the type's headers are counted for the index being built, or {@code null}. Chunk-local,
+     * like this object.
+     */
+    final IndexCollector.TypeStats index;
+
     TypeTargets(
         MetadataClass type,
         EventHandler[] handlers,
         EventHeaderHandler[] headers,
-        boolean startTimeWanted) {
+        boolean startTimeWanted,
+        IndexCollector.TypeStats index) {
       this.type = type;
       this.handlers = handlers;
       this.headers = headers;
+      this.index = index;
       this.beforeStartTime = startTimeWanted ? fieldsBeforeStartTime(type) : null;
       this.startTimeKind =
           beforeStartTime != null ? TemporalNormalizer.kindOf(type, "startTime") : 0;
@@ -554,7 +610,8 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
     }
     TypeTargets targets = targets(selection, typeId, type, registered);
     EventHeaderHandler[] headers = targets.headers;
-    if (headers.length > 0) {
+    IndexCollector.TypeStats index = targets.index;
+    if (headers.length > 0 || index != null) {
       long startTime = EventHeaderHandler.NO_START_TIME;
       if (targets.beforeStartTime != null) {
         // With no value handler to decode the event, select returns null and nothing reads the
@@ -566,6 +623,9 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
             raw == EventHeaderHandler.NO_START_TIME
                 ? raw
                 : TemporalNormalizer.normalizeKind(targets.startTimeKind, raw, selection.chunkInfo);
+      }
+      if (index != null) {
+        index.add(size, startTime);
       }
       for (int i = 0; i < headers.length; i++) {
         headers[i].onEvent(type, size, startTime, ctl);
@@ -635,15 +695,31 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
       ChunkSelection selection, long typeId, MetadataClass type, EventHandler[] registered) {
     TypeTargets targets = selection.byTypeId.get(typeId);
     if (targets == null || targets.type != type) {
+      IndexCollector collector = collectorOf(registered);
+      IndexCollector.Chunk chunk = selection.indexChunk;
       targets =
           new TypeTargets(
               type,
               accepting(registered, type),
               headersAccepting(registered, type),
-              startTimeWanted(registered, type));
+              startTimeWanted(registered, type),
+              collector != null && chunk != null && chunk.collector == collector
+                  ? chunk.forType(typeId, type)
+                  : null);
       selection.byTypeId.put(typeId, targets);
     }
     return targets;
+  }
+
+  /** The index builder registered among {@code registered}, or {@code null}. */
+  private static IndexCollector collectorOf(EventHandler[] registered) {
+    for (int i = 0; i < registered.length; i++) {
+      if (registered[i] instanceof HeaderHandler
+          && ((HeaderHandler) registered[i]).collector != null) {
+        return ((HeaderHandler) registered[i]).collector;
+      }
+    }
+    return null;
   }
 
   /** Whether a header handler of {@code registered} that accepts {@code type} uses start times. */
@@ -669,8 +745,8 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
         continue;
       }
       HeaderHandler header = (HeaderHandler) registered[i];
-      if (!header.filter.test(type)) {
-        continue;
+      if (header.collector != null || !header.filter.test(type)) {
+        continue; // an index builder's headers go to its accumulators, see select
       }
       if (accepted == null) {
         accepted = new EventHeaderHandler[registered.length];

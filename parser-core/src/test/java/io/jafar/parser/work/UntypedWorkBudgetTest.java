@@ -8,6 +8,7 @@ import io.jafar.parser.TimeRange;
 import io.jafar.parser.TypeFilter;
 import io.jafar.parser.api.ParserContext;
 import io.jafar.parser.api.ParsingContext;
+import io.jafar.parser.api.RecordingIndex;
 import io.jafar.parser.api.UntypedJafarParser;
 import io.jafar.parser.impl.UntypedJafarParserImpl;
 import io.jafar.parser.internal_api.ChunkHeader;
@@ -94,6 +95,28 @@ class UntypedWorkBudgetTest {
           }
           long total = 0;
           for (long count : counts.values()) {
+            total += count;
+          }
+          assertEquals(TCK_EVENTS, total, "tck-test.jfr event count changed");
+        });
+  }
+
+  /**
+   * {@code buildIndex()}: one header pass with start times over every event, nothing decoded. On
+   * tck-test.jfr every type's startTime is its first field, so each header reads one varint more
+   * than {@code countEvents()} does and skips nothing more.
+   */
+  @Test
+  void buildIndex() throws Exception {
+    check(
+        "parser-core.build-index.tck-test.jfr",
+        () -> {
+          RecordingIndex index;
+          try (UntypedJafarParser parser = parser(TCK)) {
+            index = parser.buildIndex();
+          }
+          long total = 0;
+          for (long count : index.counts().values()) {
             total += count;
           }
           assertEquals(TCK_EVENTS, total, "tck-test.jfr event count changed");

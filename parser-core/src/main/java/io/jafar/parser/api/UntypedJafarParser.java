@@ -466,4 +466,34 @@ public interface UntypedJafarParser extends JafarParser, AutoCloseable {
   default SortedMap<String, Long> countEvents(TypeFilter filter) throws IOException {
     throw new UnsupportedOperationException(getClass().getName() + " does not support countEvents");
   }
+
+  /**
+   * Builds the per-chunk statistics of the recording in one pass over its event headers, without
+   * decoding an event: for every chunk its header's position and timing, and for every event type
+   * in it the number of events, their smallest and largest {@code startTime} and the bytes they
+   * take. See {@link RecordingIndex}.
+   *
+   * <p>The pass is a header pass with start times (see {@link #handleHeaders}): every event's
+   * header is read, and its {@code startTime} as a decoded event would carry it, so an index
+   * answers exactly as a scan would. The start times stored are the events' own, never their
+   * chunk's bounds.
+   *
+   * <p>Before and after the pass the chunk headers are walked again ({@link
+   * RecordingIndex#fingerprint}); a recording that changed in between, a chunk whose events were
+   * not read (an aborted parse, or a parser listener that skipped it) or chunks that do not match
+   * the file's headers fail the call rather than give an index that does not describe the file.
+   *
+   * <p>As with {@link #countEvents(TypeFilter)}, handlers registered earlier run in the same parse;
+   * call it when no other parse of this parser is running.
+   *
+   * <p>The default implementation throws {@link UnsupportedOperationException}, so that existing
+   * implementations of this interface keep compiling; parsers created by {@link #open} support it.
+   *
+   * @return the index of the recording as it is now
+   * @throws IOException if the parse fails, or the index would not describe the file
+   * @throws UnsupportedOperationException if this parser does not implement it
+   */
+  default RecordingIndex buildIndex() throws IOException {
+    throw new UnsupportedOperationException(getClass().getName() + " does not support buildIndex");
+  }
 }

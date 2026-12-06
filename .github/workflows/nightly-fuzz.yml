@@ -82,6 +82,7 @@ jobs:
           status=0
           targets=(
             'io.jafar.parser.fuzz.UntypedParserFuzzTest.parseUntyped'
+            'io.jafar.parser.fuzz.RecordingIndexFuzzTest.readIndex'
           )
           for target in "${targets[@]}"; do
             echo "::group::Fuzz $target"
