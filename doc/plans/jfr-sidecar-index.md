@@ -345,6 +345,10 @@ the wins section 3.2 shows.
 
 **Decided 2026-11-26 with the maintainer: every recommendation below, O1 to O9, as written.**
 
+**Amended 2026-12-06 with the maintainer (O1):** the index is also built on a counting pass for named
+types (`count()` of one or more types), not only on full header passes. Phase 2 needed it: without it
+a plain `count()` never creates an index before phase 3's explicit `index` command.
+
 | # | Question | Recommendation |
 |---|---|---|
 | O1 | Default or opt-in? | Use by default once the differential tests pass; build only on full header passes and on request. |
