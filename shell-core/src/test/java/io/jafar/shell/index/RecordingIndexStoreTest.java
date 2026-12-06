@@ -12,7 +12,10 @@ import io.jafar.parser.api.ChunkStats;
 import io.jafar.parser.api.ParsingContext;
 import io.jafar.parser.api.RecordingIndex;
 import io.jafar.parser.api.UntypedJafarParser;
+import io.jafar.shell.JFRSession;
 import io.jafar.shell.index.RecordingIndexStore.Status;
+import io.jafar.shell.jfrpath.JfrPathEvaluator;
+import io.jafar.shell.jfrpath.JfrPathParser;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -25,6 +28,8 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -149,6 +154,7 @@ class RecordingIndexStoreTest {
     }
     Files.setLastModifiedTime(recording, mtime);
     assertMiss(Status.STALE, "appended chunk");
+    assertCountsAreTheScans();
   }
 
   @Test
@@ -158,6 +164,7 @@ class RecordingIndexStoreTest {
     Files.write(recording, Arrays.copyOf(original, (int) index.chunks().get(0).size()));
     Files.setLastModifiedTime(recording, mtime);
     assertMiss(Status.STALE, "truncated recording");
+    assertCountsAreTheScans();
   }
 
   /** Same size, same modification time, other chunk headers: the digest tells. */
@@ -171,6 +178,7 @@ class RecordingIndexStoreTest {
     RecordingIndexStore.Lookup lookup = store.lookup(recording);
     assertEquals(Status.STALE, lookup.status());
     assertEquals("chunk headers differ", lookup.detail());
+    assertCountsAreTheScans();
   }
 
   @Test
@@ -178,6 +186,7 @@ class RecordingIndexStoreTest {
     saved();
     Files.setLastModifiedTime(recording, FileTime.fromMillis(mtime.toMillis() + 1));
     assertMiss(Status.STALE, "touched recording");
+    assertCountsAreTheScans();
   }
 
   @Test
@@ -194,6 +203,7 @@ class RecordingIndexStoreTest {
     RecordingIndexStore.Lookup lookup = store.lookup(recording);
     assertEquals(Status.STALE, lookup.status());
     assertTrue(lookup.detail().contains("built by jafar-parser 0.0.1"), lookup.detail());
+    assertCountsAreTheScans();
   }
 
   @Test
@@ -201,6 +211,7 @@ class RecordingIndexStoreTest {
     byte[] bytes = bytes(build(recording));
     writeRaw(withCrc(patchInt(bytes, 4, RecordingIndex.FORMAT_VERSION + 1)));
     assertMiss(Status.CORRUPT, "format version");
+    assertCountsAreTheScans();
   }
 
   @Test
@@ -209,6 +220,7 @@ class RecordingIndexStoreTest {
     bytes[bytes.length / 2] ^= 0x01;
     writeRaw(bytes);
     assertMiss(Status.CORRUPT, "flipped byte");
+    assertCountsAreTheScans();
   }
 
   @Test
@@ -216,6 +228,7 @@ class RecordingIndexStoreTest {
     byte[] bytes = bytes(build(recording));
     writeRaw(Arrays.copyOf(bytes, bytes.length - 7));
     assertMiss(Status.CORRUPT, "truncated index");
+    assertCountsAreTheScans();
   }
 
   /** Counts larger than the chunk can hold, with a valid checksum and identity: refused. */
@@ -224,6 +237,7 @@ class RecordingIndexStoreTest {
     RecordingIndex index = build(recording);
     writeRaw(bytes(withCounts(index, index.chunks().get(0).size())));
     assertMiss(Status.CORRUPT, "oversized counts");
+    assertCountsAreTheScans();
   }
 
   /**
@@ -249,6 +263,7 @@ class RecordingIndexStoreTest {
         dir.resolve("cache"), PosixFilePermissions.fromString("rwxrwxrwx"));
     assertMiss(Status.UNTRUSTED, "world-writable directory");
     assertFalse(store.save(recording, build(recording)), "nor written into");
+    assertCountsAreTheScans();
   }
 
   @Test
@@ -258,6 +273,7 @@ class RecordingIndexStoreTest {
     Files.setPosixFilePermissions(
         store.indexFile(recording), PosixFilePermissions.fromString("rw-rw-rw-"));
     assertMiss(Status.UNTRUSTED, "world-writable file");
+    assertCountsAreTheScans();
   }
 
   @Test
@@ -282,6 +298,7 @@ class RecordingIndexStoreTest {
     RecordingIndexStore.Lookup named = RecordingIndexStore.readSidecar(sidecar, recording);
     assertEquals(Status.VALID, named.status(), named.toString());
     assertEquals(index, named.index());
+    assertCountsAreTheScans();
   }
 
   @Test
@@ -352,6 +369,35 @@ class RecordingIndexStoreTest {
     try (var files = Files.list(dir.resolve("cache"))) {
       assertEquals(1, files.count(), "temporary files are cleaned up");
     }
+  }
+
+  /**
+   * The rest of test 4: whatever the stored file holds, the counts JfrPath gives are the scan's.
+   * With the default store pointed at this test's cache, a miss scans (and rebuilds the index); the
+   * reference is the same call with indexes off.
+   */
+  private void assertCountsAreTheScans() throws Exception {
+    String dirBefore = System.getProperty(RecordingIndexStore.DIR_PROPERTY);
+    String enabledBefore = System.getProperty(RecordingIndexStore.ENABLED_PROPERTY);
+    try (JFRSession session = new JFRSession(recording, ParsingContext.create())) {
+      System.setProperty(RecordingIndexStore.DIR_PROPERTY, store.directory().toString());
+      JfrPathEvaluator evaluator = new JfrPathEvaluator();
+      System.setProperty(RecordingIndexStore.ENABLED_PROPERTY, "false");
+      Map<String, Long> scan = new TreeMap<>(evaluator.countAllEventTypes(session));
+      long scanOne = count(evaluator, session, "events/jdk.GCHeapSummary | count()");
+      System.setProperty(RecordingIndexStore.ENABLED_PROPERTY, "true");
+      assertEquals(scanOne, count(evaluator, session, "events/jdk.GCHeapSummary | count()"));
+      assertEquals(scan, new TreeMap<>(evaluator.countAllEventTypes(session)));
+    } finally {
+      restore(RecordingIndexStore.DIR_PROPERTY, dirBefore);
+      restore(RecordingIndexStore.ENABLED_PROPERTY, enabledBefore);
+    }
+  }
+
+  private static long count(JfrPathEvaluator evaluator, JFRSession session, String query)
+      throws Exception {
+    Object n = evaluator.evaluate(session, JfrPathParser.parse(query)).get(0).get("count");
+    return ((Number) n).longValue();
   }
 
   // ---- helpers ----

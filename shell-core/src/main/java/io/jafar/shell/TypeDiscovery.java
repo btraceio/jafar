@@ -112,10 +112,9 @@ public final class TypeDiscovery {
    * @throws IOException if reading fails
    */
   public Map<String, Long> getTypeCounts(Path recordingPath) throws Exception {
-    // Counted from the event headers: no event is decoded (UntypedJafarParser.countEvents).
-    try (UntypedJafarParser parser = parsingContext.newUntypedParser(recordingPath)) {
-      return parser.countEvents();
-    }
+    // From the recording's index, or counted from the event headers (no event is decoded),
+    // building the index on the way.
+    return io.jafar.shell.index.IndexedCounts.count(recordingPath, null, parsingContext);
   }
 
   /**

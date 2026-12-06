@@ -85,8 +85,8 @@ final class StartTimeBounds {
 
   /**
    * {@code startTime <op> literal}. The filter compares numbers as doubles, which near today's
-   * epoch nanoseconds are 256 ns apart, so the bound is rounded outwards; a strict comparison
-   * becomes an inclusive bound, which is wider.
+   * epoch nanoseconds are 256 ns apart, so the bound is widened by one double step ({@link
+   * #floor}); a strict comparison becomes an inclusive bound, which is wider.
    */
   private static TimeRange comparison(JfrPath.Op op, Object literal) {
     if (!(literal instanceof Number n)) {
@@ -156,12 +156,26 @@ final class StartTimeBounds {
     return ((JfrPath.LiteralArg) args.get(index)).value;
   }
 
+  /**
+   * The smallest start time a comparison with {@code n} can accept. The filter compares the event's
+   * value and the literal as doubles ({@code Coerce.compareNumeric}), which near today's epoch
+   * nanoseconds are 256 ns apart, so an event on the other side of the literal can compare equal to
+   * it: on tck-test.jfr, {@code startTime <= 1765998909896267350} accepts the event at
+   * 1765998909896267351. Beyond 2^53, where doubles are more than 1 apart, the bound therefore goes
+   * a whole step (one ulp) past the literal's double. (A recording index skips chunks by these
+   * bounds exactly; the 1 s margin of time pruning used to hide the difference.)
+   */
   private static long floor(Number n) {
-    return isIntegral(n) ? n.longValue() : (long) Math.floor(n.doubleValue());
+    double d = n.doubleValue();
+    long exact = isIntegral(n) ? n.longValue() : (long) Math.floor(d);
+    return Math.ulp(d) < 1 ? exact : Math.min(exact, (long) Math.floor(d - Math.ulp(d)));
   }
 
+  /** The largest start time a comparison with {@code n} can accept; see {@link #floor}. */
   private static long ceil(Number n) {
-    return isIntegral(n) ? n.longValue() : (long) Math.ceil(n.doubleValue());
+    double d = n.doubleValue();
+    long exact = isIntegral(n) ? n.longValue() : (long) Math.ceil(d);
+    return Math.ulp(d) < 1 ? exact : Math.max(exact, (long) Math.ceil(d + Math.ulp(d)));
   }
 
   private static boolean isIntegral(Number n) {
