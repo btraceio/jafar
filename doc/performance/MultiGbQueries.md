@@ -121,3 +121,34 @@ each of them as removed on one side and new on the other. It is fixed in the sam
   not broken down. Mapped file pages would count toward them; whether the heap grows with the file
   was not checked.
 - The JDK backend (`jfr-shell-jdk`) was not measured.
+
+## 6. Re-measured 2026-12-06
+
+The same 8 queries on the same 4.16 GB realistic recording, with the same harness (whole `jfr-shell
+show` processes, 3 warm runs, then 1 cold run after `drop_caches`), on `main` at `babef3ed` plus
+`028b81dc` (a compare change that no query below uses). Seconds:
+
+| Query | 2026-11-26, warm | 2026-12-06, warm | 2026-12-06, cold |
+|---|---|---|---|
+| `events/jdk.ResidentSetSize \| count()` (rarest type) | 6.96-7.54 | 3.77-3.95 | 6.40 |
+| `events/jdk.ThreadPark[duration>1ms] \| count()` | 7.70-8.25 | 4.05-4.19 | 5.87 |
+| `events/jdk.ExecutionSample \| count()` | 12.38-12.82 | 4.18-4.57 | 6.00 |
+| `events/jdk.ExecutionSample[sampledThread/javaName="main"] \| count()` | 16.03-16.65 | 7.09-7.60 | 8.25 |
+| `events/jdk.ExecutionSample[sampledThread/javaName="no-such-thread"] \| count()` | 17.48-18.74 | 7.23-7.48 | 8.62 |
+| `events/jdk.ObjectAllocationSample \| groupBy(objectClass/name, ...)` | 14.17-14.46 | 5.98-6.47 | 8.12 |
+| `events/jdk.ExecutionSample \| groupBy(sampledThread/javaName, ...)` | 19.01-21.04 | 7.05-7.88 | 9.29 |
+| `events/jdk.ExecutionSample \| groupBy(stackTrace/frames[0]/method/name, ...)` | 37.08-39.85 | 16.20-17.14 | 18.19 |
+
+Every result is the same as on 2026-11-26. In between came the parser's thread-per-processor default
+and the lock-free aggregations ([ParserParallelism.md](ParserParallelism.md), #315), the header-only
+`count()` (#271), parsing each filter path once (#317), and other JfrPath fixes (#310-#316) that were
+not measured separately; the table shows their sum, not any one's share.
+
+The floor (section 2) is now about 3.8 s warm for the rarest type, of which about 0.9 s is JVM
+start-up: the sidecar index ([jfr-sidecar-index.md](../plans/jfr-sidecar-index.md)) would be judged
+against these numbers.
+
+Not verified for this section: it ran on a different virtual machine than sections 2-4 (same CPU
+model string, 4 processors, 15 GB RAM; another kernel build), so part of the difference may be the
+machine; the load average was not logged, though no other job was started during the runs.
+
