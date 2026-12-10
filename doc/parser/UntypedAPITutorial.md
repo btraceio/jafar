@@ -87,8 +87,12 @@ The `Values` utility class provides safe field access:
   (`STATE_RUNNABLE`), as in the typed API. A genuine one-field struct keeps its map. Decided by the
   recording's metadata via `ComplexType.isSimpleType()`
 
-`UntypedStrategy` is accepted by `newUntypedParser(path, strategy)` but is currently a hint with no
-effect: every strategy yields the same events (see the `UntypedStrategy` Javadoc).
+`UntypedStrategy` is accepted by `newUntypedParser(path, strategy)` and every strategy yields the
+same events (see the `UntypedStrategy` Javadoc). Runtime bytecode generation is disabled
+automatically inside GraalVM `native-image` JVMs (both image build and native runtime), or
+explicitly with `-Djafar.codegen=false` (both typed and untyped parsers) or
+`-Djafar.untyped.generated=false` (untyped parser only), falling back to the generic `EventStream`
+reader without loading `parser-codegen`.
 
 ## Accessing Event Fields
 

@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Disable runtime bytecode generation in GraalVM `native-image` JVMs (#361).** Both the untyped
+  and typed parsers now detect GraalVM `native-image` build-time (including `-J-javaagent`
+  `premain()`) and runtime JVMs and skip `parser-codegen` `ServiceLoader` discovery altogether:
+  `UntypedJafarParser` falls back to the generic `EventStream` reader, and `TypedJafarParser` uses
+  only build-time `HandlerFactory`s (failing the parse with an `IOException` caused by
+  `IllegalStateException` if a handled event type lacks one). Embedding applications can also force
+  this explicitly with `-Djafar.codegen=false` (in addition to the existing untyped-only
+  `-Djafar.untyped.generated=false`).
 - **`-q`/`--quiet` suppresses the banner (#355).** `jafar-shell` and `jfr-shell` both documented
   `-q, --quiet  Suppress banner (interactive mode)` and neither read the option, so the banner
   printed anyway. Both prompts now start without it when the flag is given

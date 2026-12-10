@@ -1,15 +1,19 @@
 package io.jafar.processor.codegen;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.jafar.parser.api.Control;
 import io.jafar.parser.api.HandlerFactory;
+import io.jafar.parser.api.JfrType;
 import io.jafar.parser.api.ParsingContext;
 import io.jafar.parser.api.TypedJafarParser;
 import io.jafar.parser.api.UntypedJafarParser;
 import io.jafar.parser.api.Values;
 import io.jafar.parser.internal_api.DeserializerFactory;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,9 +23,12 @@ import java.util.Map;
 import java.util.ServiceLoader;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * With {@code parser-codegen} on the classpath, a build-time handler factory still decodes every
@@ -190,5 +197,83 @@ class BuildTimeFactoryWithRuntimeCodegenTest {
     }
     assertEquals(22, other.values().stream().mapToInt(Integer::intValue).sum(), other.toString());
     assertEquals(expected, seen);
+  }
+
+  /**
+   * An interface with no build-time HandlerFactory, for testing mixed-handler fail-loud (#361).
+   * Intentionally nested: {@code JfrTypeProcessor} skips nested interfaces (verified by {@link
+   * #bothGeneratorsArePresentAndTheReferenceIsRead}), so no build-time factory is registered for
+   * it.
+   */
+  @JfrType("jdk.GCHeapSummary")
+  public interface UnprocessedGcSummary {
+    long startTime();
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "org.graalvm.nativeimage.imagecode, buildtime",
+    "com.oracle.graalvm.isaot, true",
+    "jafar.codegen, false"
+  })
+  void buildTimeFactoriesStillDecodeEveryChunkWhenRuntimeCodegenIsDisabled(
+      String prop, String value) throws Exception {
+    String old = System.getProperty(prop);
+    System.setProperty(prop, value);
+    try {
+      Map<String, Integer> seen = new TreeMap<>();
+      try (TypedJafarParser parser = open(TCK, 2, seen)) {
+        parser.run();
+      }
+      assertEquals(expected, seen);
+    } finally {
+      if (old == null) {
+        System.clearProperty(prop);
+      } else {
+        System.setProperty(prop, old);
+      }
+    }
+  }
+
+  @Test
+  void mixedBuildTimeAndRuntimeOnlyHandlersFailLoudlyForTheRuntimeOnlyTypeWhenCodegenIsDisabled() {
+    String prop = "org.graalvm.nativeimage.imagecode";
+    String old = System.getProperty(prop);
+    System.setProperty(prop, "buildtime");
+    try {
+      AtomicInteger runtimeOnlyCalls = new AtomicInteger();
+      IOException thrown =
+          assertThrows(
+              IOException.class,
+              () -> {
+                Map<String, Integer> seen = new TreeMap<>();
+                try (TypedJafarParser parser = open(TCK, 1, seen)) {
+                  parser.handle(
+                      UnprocessedGcSummary.class, (ev, ctl) -> runtimeOnlyCalls.incrementAndGet());
+                  parser.run();
+                }
+              });
+      assertEquals(0, runtimeOnlyCalls.get());
+      Throwable cause = thrown;
+      IllegalStateException ise = null;
+      while (cause != null) {
+        if (cause instanceof IllegalStateException) {
+          ise = (IllegalStateException) cause;
+          break;
+        }
+        cause = cause.getCause();
+      }
+      assertNotNull(ise, "expected IllegalStateException in cause chain: " + thrown);
+      assertTrue(ise.getMessage().contains("jdk.GCHeapSummary"), ise.getMessage());
+      assertTrue(
+          ise.getMessage().contains("org.graalvm.nativeimage.imagecode=buildtime"),
+          ise.getMessage());
+    } finally {
+      if (old == null) {
+        System.clearProperty(prop);
+      } else {
+        System.setProperty(prop, old);
+      }
+    }
   }
 }

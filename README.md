@@ -414,7 +414,8 @@ try (TypedJafarParser p = JafarParser.newTypedParser(Paths.get("/path/to/recordi
 - Memory allocation is a bottleneck
 - Running in memory-constrained environments (containers)
 - GC pauses affect latency SLAs
-- Deploying to GraalVM native images
+- Deploying to GraalVM native images (runtime bytecode generation is disabled automatically inside
+  GraalVM `native-image` JVMs, or explicitly with `-Djafar.codegen=false`)
 - Event types are known at compile time
 
 ✅ **Use runtime generation when:**
