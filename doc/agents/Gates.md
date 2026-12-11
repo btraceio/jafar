@@ -966,17 +966,32 @@ and the artifact uploads run either way (`if: always()`).
 
 **The session bound.** `@FuzzTest(maxDuration)` defaults to `"5m"` in
 jazzer-junit 0.30.0 and is only a fallback: Jazzer resolves the bound from
-the `jazzer.max.duration` system property (or `JAZZER_MAX_DURATION` env)
+the `jazzer.max_duration` system property (or `JAZZER_MAX_DURATION` env)
 first, and applies the annotation value only when that option is still at
 its default. `parser-core/build.gradle` therefore wires
 `-Pjafar.fuzz.maxDuration` (default `5m`) to that system property, and the
 annotation stays bare. `UntypedParserFuzzTest.sessionBoundIsWiredToTheTestJvm`
-is the wiring's permanent fire proof: it fails if the build stops setting
-the property, and also refuses the two values that would silently *unbound*
-a session — an empty string (Jazzer: unlimited) and a zero duration
-(libFuzzer's `-max_total_time=0` means no limit). Verified against the
-0.30.0 jars: the override flows through `Opt.maxDuration` to libFuzzer's
+is the wiring's permanent fire proof: it reads the value back through
+Jazzer's own option parser (`Opt.maxDuration`, from a private class loader,
+so the read does not freeze the option for the session) and fails unless
+Jazzer sees what the build set; it also refuses the two values that would
+silently *unbound* a session — an empty string (Jazzer: unlimited) and a
+zero duration (libFuzzer's `-max_total_time=0` means no limit). The
+override flows through `Opt.maxDuration` to libFuzzer's
 `-max_total_time=<seconds>`.
+
+> **Case file — a knob nobody turned.** Until December 2026 the build set
+> `jazzer.max.duration`. Jazzer's property for its `max_duration` option is
+> `"jazzer." + "max_duration"`, underscore kept, so the dotted name was never
+> read: every session ran the annotation's five minutes, whatever
+> `-Pjafar.fuzz.maxDuration` or the workflow's `max_duration` input said. The
+> 301 s sessions above were that default, and the "90 s" keep-going session
+> that took 333 s was bounded by the same five minutes, not by 90 s (the
+> 30 s run found its escape in 19 runs, before any bound mattered). The fire
+> proof only checked that the build had set
+> the property it named. Found by asking for 25 minutes and getting
+> `Done 759106 runs in 301 second(s)`. Ask the consumer what it read, not the
+> producer what it wrote (R9).
 
 **Artifacts, and why nothing is committed (AC-7.1, Q11).** Crash inputs
 land where Jazzer's `artifact_prefix` points — the **committed corpus
