@@ -24,7 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer from a valid index and build it when there is none; every JfrPath query on named types
   skips chunks by it. Results are the same as without an index (differential tests on every JFR
   fixture in the repository, both untyped readers). `-Djafar.index=false` turns it off. The
-  `index` commands and the `jfr_open` argument are phase 3, below
+  `index` commands and the `jfr_open` argument are phase 3, below. The index
+  reader accepts only what the writer produces: a type with one start time known and the other
+  not is refused by the reader itself, and so is a type name or builder string in a non-canonical
+  modified UTF-8 form (a raw zero byte or an overlong encoding), which it used to accept and then
+  write back as different bytes; both found by fuzzing the decoder past the index's checksum
 - **Recording index, phase 3.** `jfr-shell index [--sidecar] <recording>` builds a recording's
   index (or keeps a valid one) in the user cache and says what it did; `jfr-shell index status
   <recording>` shows which index a query would use, why the cache or the sidecar does not answer,
