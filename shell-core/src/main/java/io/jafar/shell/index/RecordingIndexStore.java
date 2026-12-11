@@ -13,12 +13,14 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -32,8 +34,9 @@ import org.slf4j.LoggerFactory;
  * directory: {@value #DIR_PROPERTY} when set, else {@code $XDG_CACHE_HOME/jafar/jfr-index}, else
  * {@code ~/.cache/jafar/jfr-index}. Never beside the recording by default: recordings sit in
  * read-only, shared or untrusted directories ({@code doc/plans/jfr-sidecar-index.md}, sections 6
- * and 11). A sidecar {@code <recording>.jfri} is read and written only when asked for by name
- * ({@link #readSidecar}, {@link #writeSidecar}).
+ * and 11). A sidecar {@code <recording>.jfri} is written only when asked for ({@link
+ * #writeSidecar}, {@code jfr-shell index --sidecar}), and read only when asked for by name ({@link
+ * #readSidecar}) or with {@value #SIDECAR_PROPERTY}{@code =true}.
  *
  * <p><b>Validity.</b> An index answers only when, at the time of the lookup, it reads back intact
  * (magic, version, CRC, structure: {@link RecordingIndex#read}), was built by the running Jafar,
@@ -43,6 +46,16 @@ import org.slf4j.LoggerFactory;
  * <p><b>Trust.</b> An index is a set of claims anyone who can write the file can make up, so the
  * directory and the file must belong to the user running the shell and be writable by nobody else;
  * otherwise the index is ignored. The reader is a parser of untrusted input and fails closed.
+ *
+ * <p><b>Sidecars</b> ({@value #SIDECAR_PROPERTY}{@code =true}, off by default) are looked at only
+ * when the cache has no valid index, and believed only as far as the recording itself is: the
+ * sidecar must pass every validity check above, must be a regular file (not a link), and must let
+ * nobody write it who cannot already write the recording — it belongs to the user running the shell
+ * or to the recording's owner, and is group- or world-writable only where the recording is too (for
+ * the group, the same group). Whoever can write the recording can make a scan say anything already;
+ * a sidecar that passes this rule gives nobody else that power ({@link #distrustSidecar}). Every
+ * lookup says which file answered ({@link Lookup#source()}), at debug level and in {@code index
+ * status}.
  *
  * <p><b>Writes</b> go to a temporary file in the same directory, renamed into place atomically, so
  * a concurrent reader sees the old file or the new one, never part of one. Two concurrent writers
@@ -63,6 +76,13 @@ public final class RecordingIndexStore {
 
   /** The directory indexes are kept in, overriding the user cache directory. */
   public static final String DIR_PROPERTY = "jafar.index.dir";
+
+  /**
+   * {@code true} lets a lookup that finds no valid index in the cache read the sidecar {@code
+   * <recording>.jfri} beside the recording, under the trust rule in the class comment. Off by
+   * default: recordings arrive in shared and untrusted directories.
+   */
+  public static final String SIDECAR_PROPERTY = "jafar.index.sidecar";
 
   /** The extension of an index file, in the cache and for a sidecar. */
   public static final String EXTENSION = ".jfri";
@@ -90,6 +110,14 @@ public final class RecordingIndexStore {
     ERROR
   }
 
+  /** Which kind of file a lookup read. */
+  public enum Source {
+    /** The user's cache directory ({@link #indexFile}). */
+    CACHE,
+    /** The sidecar beside the recording ({@link #sidecarFile}). */
+    SIDECAR
+  }
+
   /**
    * The outcome of a lookup.
    *
@@ -97,38 +125,73 @@ public final class RecordingIndexStore {
    * @param index the index when {@code status} is {@link Status#VALID}, else {@code null}
    * @param file the index file looked at, or {@code null}
    * @param detail a short explanation for a person
+   * @param source the kind of file {@code file} is
    */
-  public record Lookup(Status status, RecordingIndex index, Path file, String detail) {
+  public record Lookup(
+      Status status, RecordingIndex index, Path file, String detail, Source source) {
+    /** A lookup in the cache directory. */
+    public Lookup(Status status, RecordingIndex index, Path file, String detail) {
+      this(status, index, file, detail, Source.CACHE);
+    }
+
     /** The index, when it may answer. */
     public Optional<RecordingIndex> valid() {
       return Optional.ofNullable(status == Status.VALID ? index : null);
+    }
+
+    /**
+     * Which index answered, for a person: {@code "cache <file>"} or {@code "sidecar <file>"}.
+     *
+     * @return the source and the file, or {@code "none"} without a file
+     */
+    public String origin() {
+      return file == null ? "none" : source.name().toLowerCase(Locale.ROOT) + " " + file;
+    }
+
+    private Lookup asSidecar() {
+      return new Lookup(status, index, file, detail, Source.SIDECAR);
     }
   }
 
   private final Path directory;
   private final boolean enabled;
+  private final boolean sidecars;
+
+  /**
+   * A store in {@code directory} that reads no sidecar.
+   *
+   * @param directory where index files live, or {@code null} when there is none
+   * @param enabled whether indexes are read and written at all
+   */
+  public RecordingIndexStore(Path directory, boolean enabled) {
+    this(directory, enabled, false);
+  }
 
   /**
    * A store in {@code directory}.
    *
    * @param directory where index files live, or {@code null} when there is none
    * @param enabled whether indexes are read and written at all
+   * @param sidecars whether a lookup that finds no valid index in {@code directory} reads the
+   *     recording's sidecar ({@value #SIDECAR_PROPERTY})
    */
-  public RecordingIndexStore(Path directory, boolean enabled) {
+  public RecordingIndexStore(Path directory, boolean enabled, boolean sidecars) {
     this.directory = directory;
     this.enabled = enabled;
+    this.sidecars = sidecars;
   }
 
   /**
    * The store this process uses, configured from {@value #ENABLED_PROPERTY}, {@value
-   * #DIR_PROPERTY}, {@code XDG_CACHE_HOME} and {@code user.home} as they are at the time of the
-   * call.
+   * #DIR_PROPERTY}, {@value #SIDECAR_PROPERTY}, {@code XDG_CACHE_HOME} and {@code user.home} as
+   * they are at the time of the call.
    *
    * @return the default store
    */
   public static RecordingIndexStore defaultStore() {
     boolean enabled = !"false".equalsIgnoreCase(System.getProperty(ENABLED_PROPERTY));
-    return new RecordingIndexStore(defaultDirectory(), enabled);
+    boolean sidecars = "true".equalsIgnoreCase(System.getProperty(SIDECAR_PROPERTY));
+    return new RecordingIndexStore(defaultDirectory(), enabled, sidecars);
   }
 
   private static Path defaultDirectory() {
@@ -154,6 +217,15 @@ public final class RecordingIndexStore {
    */
   public boolean enabled() {
     return enabled && directory != null;
+  }
+
+  /**
+   * Whether a lookup reads the recording's sidecar when the cache has no valid index.
+   *
+   * @return {@code true} with {@value #SIDECAR_PROPERTY}{@code =true}, unless indexes are off
+   */
+  public boolean readsSidecars() {
+    return enabled && sidecars;
   }
 
   /**
@@ -191,22 +263,60 @@ public final class RecordingIndexStore {
   }
 
   /**
-   * Looks up the stored index of {@code recording} and says why it may answer or why not.
+   * Looks up the stored index of {@code recording} and says why it may answer or why not: the
+   * cache's, and, when it does not answer and {@link #readsSidecars()}, the sidecar's.
    *
    * @param recording a recording path
-   * @return the outcome, never {@code null}
+   * @return the outcome, never {@code null}; when neither answers, the cache's
    */
   public Lookup lookup(Path recording) {
     Lookup result = doLookup(recording);
+    if (result.status() != Status.VALID && readsSidecars()) {
+      Lookup sidecar = lookupSidecar(recording);
+      log(recording, result);
+      if (sidecar.status() == Status.VALID) {
+        result = sidecar;
+      } else {
+        log(recording, sidecar);
+        return result;
+      }
+    }
+    log(recording, result);
+    return result;
+  }
+
+  private static void log(Path recording, Lookup result) {
     if (LOG.isDebugEnabled()) {
       LOG.debug(
           "Recording index for {}: {} ({}){}",
           recording,
           result.status(),
           result.detail(),
-          result.file() != null ? " at " + result.file() : "");
+          result.file() != null ? " in " + result.origin() : "");
     }
-    return result;
+  }
+
+  /**
+   * Looks at {@code recording}'s sidecar under the trust rule of {@value #SIDECAR_PROPERTY} (see
+   * the class comment), whether or not this store reads sidecars: what {@code index status} shows.
+   *
+   * @param recording a recording path
+   * @return the outcome, with {@link Source#SIDECAR}
+   */
+  public Lookup lookupSidecar(Path recording) {
+    Path sidecar = sidecarFile(recording).toAbsolutePath();
+    if (!enabled) {
+      return new Lookup(
+          Status.DISABLED, null, sidecar, "-D" + ENABLED_PROPERTY + "=false", Source.SIDECAR);
+    }
+    if (!Files.exists(sidecar, LinkOption.NOFOLLOW_LINKS)) {
+      return new Lookup(Status.ABSENT, null, sidecar, "no sidecar", Source.SIDECAR);
+    }
+    String distrust = distrustSidecar(sidecar, recording);
+    if (distrust != null) {
+      return new Lookup(Status.UNTRUSTED, null, sidecar, distrust, Source.SIDECAR);
+    }
+    return check(sidecar, recording).asSidecar();
   }
 
   private Lookup doLookup(Path recording) {
@@ -274,23 +384,44 @@ public final class RecordingIndexStore {
       return false;
     }
     try {
-      String mismatch = index.mismatch(RecordingIndex.fingerprint(recording));
-      if (mismatch != null || !index.isComplete()) {
-        LOG.debug("Recording index for {} not stored: {}", recording, mismatch);
-        return false;
-      }
-      ensureDirectory(directory);
-      String distrust = distrustDirectory(directory);
-      if (distrust != null) {
-        LOG.debug("Recording index for {} not stored: {}", recording, distrust);
-        return false;
-      }
-      writeAtomically(directory, indexFile(recording), index);
+      store(recording, index);
       return true;
     } catch (IOException | RuntimeException e) {
-      LOG.debug("Recording index for {} not stored: {}", recording, e.toString());
+      LOG.debug("Recording index for {} not stored: {}", recording, e.getMessage());
       return false;
     }
+  }
+
+  /**
+   * {@link #save}, saying why when the index is not stored.
+   *
+   * @param recording the recording
+   * @param index its index
+   * @return the file written
+   * @throws IOException with the reason, when the index is not stored
+   */
+  public Path store(Path recording, RecordingIndex index) throws IOException {
+    if (!enabled) {
+      throw new IOException("indexes are turned off (-D" + ENABLED_PROPERTY + "=false)");
+    }
+    if (directory == null) {
+      throw new IOException("no user cache directory (set -D" + DIR_PROPERTY + ")");
+    }
+    String mismatch = index.mismatch(RecordingIndex.fingerprint(recording));
+    if (mismatch != null) {
+      throw new IOException("the index does not describe the recording: " + mismatch);
+    }
+    if (!index.isComplete()) {
+      throw new IOException("the recording is not complete");
+    }
+    ensureDirectory(directory);
+    String distrust = distrustDirectory(directory);
+    if (distrust != null) {
+      throw new IOException("the cache directory is not trusted: " + distrust);
+    }
+    Path file = indexFile(recording);
+    writeAtomically(directory, file, index);
+    return file;
   }
 
   /**
@@ -314,9 +445,9 @@ public final class RecordingIndexStore {
    */
   public static Lookup readSidecar(Path sidecar, Path recording) {
     if (!Files.isRegularFile(sidecar)) {
-      return new Lookup(Status.ABSENT, null, sidecar, "no such file");
+      return new Lookup(Status.ABSENT, null, sidecar, "no such file", Source.SIDECAR);
     }
-    return check(sidecar, recording);
+    return check(sidecar, recording).asSidecar();
   }
 
   /**
@@ -416,6 +547,59 @@ public final class RecordingIndexStore {
       return null;
     } catch (IOException | UnsupportedOperationException | SecurityException e) {
       return "cannot check who may write " + path + ": " + e;
+    }
+  }
+
+  /**
+   * Why the sidecar {@code sidecar} may not be believed for {@code recording}, or {@code null}: it
+   * must be a regular file, not a link, and let nobody write it who cannot already write the
+   * recording (see the class comment). On a file system without POSIX permissions only the owner is
+   * checked.
+   */
+  static String distrustSidecar(Path sidecar, Path recording) {
+    try {
+      if (!Files.isRegularFile(sidecar, LinkOption.NOFOLLOW_LINKS)) {
+        return sidecar + " is not a regular file";
+      }
+      Path real = recording.toRealPath();
+      String owner = Files.getOwner(sidecar, LinkOption.NOFOLLOW_LINKS).getName();
+      String recordingOwner = Files.getOwner(real).getName();
+      String me = System.getProperty("user.name");
+      if (!owner.equals(me) && !owner.equals(recordingOwner)) {
+        return sidecar
+            + " belongs to "
+            + owner
+            + ", neither the recording's owner ("
+            + recordingOwner
+            + ") nor "
+            + me;
+      }
+      PosixFileAttributeView view =
+          Files.getFileAttributeView(
+              sidecar, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+      if (view == null) {
+        return null;
+      }
+      PosixFileAttributes attrs = view.readAttributes();
+      PosixFileAttributes rec =
+          Files.getFileAttributeView(real, PosixFileAttributeView.class).readAttributes();
+      Set<PosixFilePermission> perms = attrs.permissions();
+      Set<PosixFilePermission> recPerms = rec.permissions();
+      if (perms.contains(PosixFilePermission.OTHERS_WRITE)
+          && !recPerms.contains(PosixFilePermission.OTHERS_WRITE)) {
+        return sidecar + " is writable by everyone, the recording is not";
+      }
+      if (perms.contains(PosixFilePermission.GROUP_WRITE)
+          && (!recPerms.contains(PosixFilePermission.GROUP_WRITE)
+              || !attrs.group().equals(rec.group()))) {
+        return sidecar
+            + " is writable by group "
+            + attrs.group().getName()
+            + ", which cannot write the recording";
+      }
+      return null;
+    } catch (IOException | UnsupportedOperationException | SecurityException e) {
+      return "cannot check who may write " + sidecar + ": " + e;
     }
   }
 

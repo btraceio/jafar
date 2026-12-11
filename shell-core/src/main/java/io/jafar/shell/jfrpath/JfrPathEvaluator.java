@@ -11,6 +11,7 @@ import io.jafar.shell.JFRSession;
 import io.jafar.shell.backend.BackendRegistry;
 import io.jafar.shell.backend.JfrBackend;
 import io.jafar.shell.index.IndexedCounts;
+import io.jafar.shell.index.RecordingIndexStore;
 import io.jafar.shell.providers.ChunkProvider;
 import io.jafar.shell.providers.ConstantPoolProvider;
 import io.jafar.shell.providers.MetadataProvider;
@@ -31,6 +32,9 @@ import java.util.function.Consumer;
  * <p>v0 support: events/<type>[field/op/literal] ...
  */
 public final class JfrPathEvaluator {
+  private static final org.slf4j.Logger LOG =
+      org.slf4j.LoggerFactory.getLogger(JfrPathEvaluator.class);
+
   public interface EventSource {
     /**
      * Streams every event of the recording to {@code consumer}. The consumer may be called from
@@ -114,7 +118,14 @@ public final class JfrPathEvaluator {
    * (never with {@link #PUSHDOWN_PROPERTY} off, which is the reference that reads everything).
    */
   static RecordingIndex indexFor(Path recording) {
-    return pushdownEnabled() ? IndexedCounts.forQuery(recording) : null;
+    if (!pushdownEnabled()) {
+      return null;
+    }
+    RecordingIndexStore.Lookup lookup = IndexedCounts.lookupForQuery(recording);
+    if (lookup.status() == RecordingIndexStore.Status.VALID) {
+      LOG.debug("Query on {} skips chunks by the index in {}", recording, lookup.origin());
+    }
+    return lookup.valid().orElse(null);
   }
 
   /**
