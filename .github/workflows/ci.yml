@@ -39,8 +39,8 @@ jobs:
         id: version-check
         run: |
           # Tag-derived versioning (scripts/derive-version.sh mirrors
-          # gradle/version-from-tag.gradle): main builds are always the latest
-          # release tag + -SNAPSHOT
+          # gradle/version-from-tag.gradle): main builds are always the minor
+          # after the latest release tag, -SNAPSHOT (v0.30.0 -> 0.31.0-SNAPSHOT)
           VERSION=$(scripts/derive-version.sh)
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           if [[ "$VERSION" == *"-SNAPSHOT" ]]; then

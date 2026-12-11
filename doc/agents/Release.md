@@ -18,7 +18,8 @@ parser-only change re-ships ~1 MiB and does not re-publish the shell or the LLM 
 
 Versions are **derived from tags** (`gradle/version-from-tag.gradle` — the single source of
 truth for the root build, every subproject, and the included `jafar-gradle-plugin` build).
-Exactly on a plane's tag → `X.Y.Z`; elsewhere → `<newest tag of the plane's shape>-SNAPSHOT`; a
+Exactly on a plane's tag → `X.Y.Z`; elsewhere → `X.(Y+1).0-SNAPSHOT`, the minor after the newest
+tag of the plane's shape (Maven orders `X.Y.Z-SNAPSHOT` before `X.Y.Z`; RELEASING.md, "Why the next minor"); a
 plane that has never been tagged rides the newest bare `vX.Y.Z` number until its first tag
 lands. No version number is ever edited; a release is made by tagging.
 
@@ -33,7 +34,7 @@ lands. No version number is ever edited; a release is made by tagging.
    - R1 on the jars just built, for the planes being released. The catalog aliases run these
      jars' entry points (`jafar-shell` runs the jar's `Main-Class`, `jfr-shell` runs
      `io.jafar.shell.Main`, `jafar-mcp` and `jfr-mcp` the mcp jar's `Main-Class`), so run them the same way.
-     Before the tag exists the build's version is the newest tag + `-SNAPSHOT`
+     Before the tag exists the build's version is the minor after the newest tag, `-SNAPSHOT`
      (`gradle/version-from-tag.gradle`), so `--version` prints that, not the coming release;
      `build/libs` keeps jars of earlier versions, so take the newest:
      ```bash
@@ -112,7 +113,7 @@ publication and `verifyRelocationPom`; the relocation POMs already released stay
 
 ## Post-release
 
-Nothing to do: main reports each plane's `<newest tag>-SNAPSHOT` automatically the moment the
+Nothing to do: main reports each plane's `<newest tag's next minor>-SNAPSHOT` automatically the moment the
 tag exists; the catalog commits are automatic. `release.yml`'s `update-jbang-catalog` waits about
 10 minutes for Maven Central; when Central lags past that, the scheduled sync workflow
 (`sync-jbang-catalog.yml`) retries each plane on its own: the shell's files by the newest

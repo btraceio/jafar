@@ -14,15 +14,17 @@
 #
 # A plane moves only its own files (doc/agents/Release.md, "jbang-catalog"):
 #   shell  the jafar-shell alias (io.btrace:jafar-shell:<v>), jafar-shell.java (<v>) and
-#          jafar-shell-latest.java (<v>-SNAPSHOT)
+#          jafar-shell-latest.java (<dev>)
 #   mcp    the jafar-mcp alias and the jfr-mcp alias, its former name (both io.btrace:jafar-mcp:<v>),
-#          and jafar-mcp-latest.java (io.btrace:jafar-mcp:<v>-SNAPSHOT), which the jafar-mcp-latest
+#          and jafar-mcp-latest.java (io.btrace:jafar-mcp:<dev>), which the jafar-mcp-latest
 #          and jfr-mcp-latest aliases both run
-#   core   jafar-tools-latest.java (<v>-SNAPSHOT); the plane has no pinned alias
-# The -latest wrappers track the plane's development version, the newest release + -SNAPSHOT,
-# as main derives it (gradle/version-from-tag.gradle). Any other plane has no catalog files: its
-# status is "current" and update changes nothing. Used by release.yml (update-jbang-catalog) and
-# sync-jbang-catalog.yml, so both make the same edits.
+#   core   jafar-tools-latest.java (<dev>); the plane has no pinned alias
+# <dev> is the plane's development version as main derives it (gradle/version-from-tag.gradle):
+# the minor after the release, -SNAPSHOT (0.30.0 -> 0.31.0-SNAPSHOT). Up to 0.30.0 main built
+# <v>-SNAPSHOT, and the wrappers named that; main no longer publishes it, so a wrapper still naming
+# a snapshot lower than <dev> makes the plane "behind" and the next update moves it. Any other
+# plane has no catalog files: its status is "current" and update changes nothing. Used by
+# release.yml (update-jbang-catalog) and sync-jbang-catalog.yml, so both make the same edits.
 #
 # The mcp plane's artifact was io.btrace:jfr-mcp up to 0.30.0 and is io.btrace:jafar-mcp from the
 # release after it. The catalog pins io.btrace:jfr-mcp:0.30.0 under both alias names until that
@@ -71,8 +73,48 @@ compare() {
     if [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; then echo lt; else echo gt; fi
 }
 
-# The version that decides whether the plane is current: its pinned alias, or for core (no alias)
-# its -latest wrapper less the -SNAPSHOT
+# X.Y.Z -> X.(Y+1).0: the base of the development version that follows release X.Y.Z
+# (scripts/derive-version.sh, next_minor)
+next_minor() {
+    local major minor patch
+    IFS=. read -r major minor patch <<<"$1"
+    printf '%s.%s.0\n' "$major" "$((10#$minor + 1))"
+}
+dev_base=$(next_minor "$version")
+
+# The plane's -latest wrapper and the artifactIds its //DEPS line may carry
+latest_file() {
+    case "$plane" in
+        shell) echo jafar-shell-latest.java ;;
+        mcp) echo jafar-mcp-latest.java ;;
+        core) echo jafar-tools-latest.java ;;
+    esac
+}
+# latest_base: the wrapper's snapshot less the -SNAPSHOT; empty when it names none
+latest_base() {
+    local file found
+    file=$(latest_file)
+    case "$plane" in
+        shell) found=$(deps_version "$file" jafar-shell) || exit 1 ;;
+        core) found=$(deps_version "$file" jafar-tools) || exit 1 ;;
+        mcp)
+            found=$(deps_version "$file" jafar-mcp) || exit 1
+            [ -n "$found" ] || found=$(deps_version "$file" jfr-mcp) || exit 1
+            ;;
+    esac
+    found="${found%$'\r'}"
+    [[ "$found" == *-SNAPSHOT ]] && echo "${found%-SNAPSHOT}"
+    return 0
+}
+# latest_state: where the wrapper stands against <dev>: "lt" (to be moved up), "eq" or "gt"
+latest_state() {
+    local base
+    base=$(latest_base) || exit 1
+    if [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then compare "$base" "$dev_base"; else echo lt; fi
+}
+
+# The release the plane's pinned alias stands at. core has no alias: its -latest wrapper decides
+# alone (latest_state), and this is the release version itself
 found_version() {
     case "$plane" in
         shell) alias_version jafar-shell ;;
@@ -88,7 +130,6 @@ found_version() {
                 echo "$new"
             fi
             ;;
-        core) deps_version jafar-tools-latest.java jafar-tools | sed 's/-SNAPSHOT$//' ;;
         *) echo "$version" ;;
     esac
 }
@@ -112,16 +153,33 @@ set_deps() {
         -e "s|^//DEPS io\\.btrace:$former:[^[:space:]]*|//DEPS io.btrace:$artifact:$v|" "$dir/$file"
     rm -f "$dir/$file.bak"
 }
+# set_latest <artifact> [<former-artifact>]: the plane's -latest wrapper to <dev>, never lower
+set_latest() {
+    if [ "$(latest_state)" = gt ]; then
+        echo "$(latest_file) is at $(latest_base)-SNAPSHOT, newer than $dev_base-SNAPSHOT; not moving it down"
+        return 0
+    fi
+    set_deps "$(latest_file)" "$1" "$dev_base-SNAPSHOT" "${2:-$1}"
+}
 
 case "$cmd" in
     status)
         found=$(found_version)
-        if [ "$found" = "$version" ]; then
-            echo current
-        elif [[ "$found" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$(compare "$version" "$found")" = lt ]; then
+        [ -n "$(latest_file)" ] || { echo current; exit 0; }
+        latest=$(latest_state)
+        latest_found="$(latest_file) at $(latest_base)-SNAPSHOT"
+        if [[ "$found" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$(compare "$version" "$found")" = lt ]; then
             echo "ahead $found"
-        else
+        elif [ "$found" != "$version" ]; then
             echo "behind ${found:-none}"
+        elif [ "$latest" = lt ]; then
+            # The release is pinned (or, for core, there is nothing to pin) but the wrapper names
+            # a snapshot older than the plane's development version
+            echo "behind $latest_found"
+        elif [ "$latest" = gt ] && [ "$plane" = core ]; then
+            echo "ahead $latest_found"
+        else
+            echo current
         fi
         ;;
     update)
@@ -136,7 +194,7 @@ case "$cmd" in
             shell)
                 set_alias jafar-shell jafar-shell
                 set_deps jafar-shell.java jafar-shell "$version"
-                set_deps jafar-shell-latest.java jafar-shell "$version-SNAPSHOT"
+                set_latest jafar-shell
                 ;;
             mcp)
                 # Checked before anything is written: a catalog without one of the two names is
@@ -147,10 +205,10 @@ case "$cmd" in
                     || { echo "ERROR: $dir/jafar-mcp-latest.java not found" >&2; exit 1; }
                 set_alias jafar-mcp jafar-mcp
                 set_alias jfr-mcp jafar-mcp
-                set_deps jafar-mcp-latest.java jafar-mcp "$version-SNAPSHOT" jfr-mcp
+                set_latest jafar-mcp jfr-mcp
                 ;;
             core)
-                set_deps jafar-tools-latest.java jafar-tools "$version-SNAPSHOT"
+                set_latest jafar-tools
                 ;;
             *) echo "The $plane plane has no JBang catalog files; nothing to update" ;;
         esac

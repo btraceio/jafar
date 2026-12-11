@@ -20,9 +20,14 @@
 //
 // Per project, via the plane map below:
 //   exactly on the plane's tag      -> X.Y.Z            (release build)
-//   elsewhere, tags exist           -> X.Y.Z-SNAPSHOT   (development build), where
+//   elsewhere, tags exist           -> X.(Y+1).0-SNAPSHOT (development build), where
 //     X.Y.Z = the newest tag of the plane's own shape, falling back to the newest
-//     bare vX.Y.Z tag while the plane has never been tagged
+//     bare vX.Y.Z tag while the plane has never been tagged. The next minor, not the
+//     tag's own number: Maven orders X.Y.Z-SNAPSHOT before X.Y.Z, so a development
+//     build named after the release it follows would read as older than that release.
+//     The next minor, because that is what main releases next: patches are not
+//     regularly released, and one that is (from a release/X.Y._ branch) leaves this
+//     version unchanged and still sorting after it.
 //   no git metadata (src tarball)   -> 0.0.0-SNAPSHOT
 //
 // Coupling rules live in RELEASING.md ("Version planes"). In short: everything
@@ -142,9 +147,15 @@ if (newestPlaneVersion == null) {
     }
 }
 
+// X.Y.Z -> X.(Y+1).0: the base of the development version that follows release X.Y.Z
+def nextMinor = { String v ->
+    def parts = v.split('[.]').collect { it.toInteger() }
+    "${parts[0]}.${parts[1] + 1}.0".toString()
+}
+
 project.version = releaseVersion != null
     ? releaseVersion
-    : (newestPlaneVersion != null ? newestPlaneVersion + '-SNAPSHOT' : '0.0.0-SNAPSHOT')
+    : (newestPlaneVersion != null ? nextMinor(newestPlaneVersion) + '-SNAPSHOT' : '0.0.0-SNAPSHOT')
 
 if (!(project.version ==~ /^\d+\.\d+\.\d+(-SNAPSHOT)?$/)) {
     throw new GradleException("version-from-tag: derived version '${project.version}' for ${project.name} is not X.Y.Z or X.Y.Z-SNAPSHOT")

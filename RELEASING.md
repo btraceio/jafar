@@ -5,8 +5,9 @@ This document describes the automated release process for JAFAR.
 The project releases in **version planes** (see ["Version planes"](#version-planes) below):
 each plane tags independently and publishes only its own artifacts. Versions are **derived from
 tags** (`gradle/version-from-tag.gradle`), never stored in any build file: a build exactly on a
-plane's tag reports `X.Y.Z`, any other build reports `X.Y.Z-SNAPSHOT` from that plane's newest
-tag. A release is therefore made by tagging - no version numbers are edited anywhere.
+plane's tag reports `X.Y.Z`, any other build reports `X.(Y+1).0-SNAPSHOT`, the minor after that
+plane's newest tag `X.Y.Z` (see ["Why the next minor"](#why-the-next-minor)). A release is
+therefore made by tagging - no version numbers are edited anywhere.
 
 ## Prerequisites
 
@@ -165,7 +166,7 @@ jbang --fresh jfr-shell@btraceio --version
 - **Within 2.5 hours**: JBang catalog updated automatically (if Maven Central sync completes)
 
 There is no "prepare for next development iteration" step: main and release branches report
-`<latest tag>-SNAPSHOT` automatically as soon as the tag exists, and the release workflow commits
+`<latest tag's next minor>-SNAPSHOT` automatically as soon as the tag exists, and the release workflow commits
 the `jfr-shell-plugins.json` update to `main`.
 
 ### Plugin Catalog Version Rule
@@ -253,8 +254,22 @@ Per-project context:
 | Build context | Version |
 |---|---|
 | Exactly on the plane's tag | `X.Y.Z` |
-| Anywhere else with git metadata | `<newest tag of the plane's shape>-SNAPSHOT`; a plane never tagged rides the newest `vX.Y.Z` number until its first tag lands |
-| No git metadata (source tarball) | `0.0.0-SNAPSHOT` |
+| Anywhere else with git metadata | `X.(Y+1).0-SNAPSHOT`, where `X.Y.Z` is the newest tag of the plane's shape; a plane never tagged rides the newest `vX.Y.Z` number until its first tag lands |
+| No git metadata (source tarball), or no release tag at all | `0.0.0-SNAPSHOT` |
+
+#### Why the next minor
+
+Maven orders `X.Y.Z-SNAPSHOT` **before** `X.Y.Z`
+([POM reference, "Version Order Specification"](https://maven.apache.org/pom.html#Version_Order_Specification):
+the `snapshot` qualifier sorts below the release). Up to `v0.30.0` a development build was named
+after the tag it followed, so every build of main after the `0.30.0` release was
+`0.30.0-SNAPSHOT`: older than the release to every resolver, and to this project's own checks
+(`PluginManager` loads a SNAPSHOT backend from `~/.m2` only when its number is higher than the
+installed release's). The minor after the newest tag is what main releases next: patches are not
+regularly released, and one that is (`X.Y.(Z+1)`, from a `release/X.Y._` branch) leaves main's
+`X.(Y+1).0-SNAPSHOT` unchanged and still sorting after it. The newest tag counts wherever it
+sits, so a build on a `release/X.Y._` branch reports the same development version as main. The JBang `-latest` wrappers name the same
+version (`scripts/jbang-catalog.sh`).
 
 Only well-formed tags count (`vX.Y.Z` / `<plane>/vX.Y.Z`); loose globs can match rc tags, so
 every hit is re-checked. Tag names carry the plane, so no two planes' tags can collide.
