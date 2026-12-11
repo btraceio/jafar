@@ -2,6 +2,7 @@ package io.jafar.pprof.shell;
 
 import io.jafar.pprof.api.PprofParser;
 import io.jafar.pprof.api.PprofProfile;
+import io.jafar.shell.core.compare.AllocatedClassLeaf;
 import io.jafar.shell.core.compare.FrameNames;
 import io.jafar.shell.core.compare.ProfileReader;
 import io.jafar.shell.core.compare.ProfileSelection;
@@ -110,11 +111,23 @@ public final class PprofProfileReader implements ProfileReader {
     }
     boolean jvm = looksJvm(profile);
     Map<Long, String> functionKeys = new HashMap<>();
+    Map<Long, String> functionNames = new HashMap<>();
     for (PprofProfile.Function function : profile.functions()) {
       String name = function.name().isEmpty() ? function.systemName() : function.name();
       String key = FrameNames.symbolKey(name, jvm);
       if (key != null) {
         functionKeys.put(function.id(), key);
+        functionNames.put(function.id(), name);
+      }
+    }
+    // async-profiler's allocation stacks end with the allocated class, which a JFR allocation
+    // event's stack does not have (D6 W3)
+    boolean dropLeaf = false;
+    if (AllocatedClassLeaf.appliesTo(selected.type())) {
+      AllocatedClassLeaf leaves = allocatedClassLeaves(profile, locations, functionNames);
+      dropLeaf = leaves.strip();
+      if (dropLeaf) {
+        reason += "; " + leaves.note();
       }
     }
 
@@ -136,7 +149,7 @@ public final class PprofProfileReader implements ProfileReader {
       }
       totalWeight += weight;
       totalCount += count;
-      List<String> frames = frames(sample, locations, functionKeys, inclusive);
+      List<String> frames = frames(sample, locations, functionKeys, inclusive, dropLeaf);
       if (frames.isEmpty()) {
         continue; // still a sample: it counts towards the total, under no frame
       }
@@ -346,13 +359,18 @@ public final class PprofProfileReader implements ProfileReader {
     return type.type().equalsIgnoreCase(name) && "count".equalsIgnoreCase(type.unit());
   }
 
-  /** The sample's frame keys, leaf first; only the leaf unless {@code all}. */
+  /**
+   * The sample's frame keys, leaf first; only the leaf unless {@code all}. With {@code dropLeaf},
+   * the first frame is left out and the next one is the leaf ({@link AllocatedClassLeaf}).
+   */
   private static List<String> frames(
       PprofProfile.Sample sample,
       Map<Long, PprofProfile.Location> locations,
       Map<Long, String> functionKeys,
-      boolean all) {
+      boolean all,
+      boolean dropLeaf) {
     List<String> frames = new ArrayList<>();
+    boolean skip = dropLeaf;
     for (long locationId : sample.locationIds()) {
       PprofProfile.Location location = locations.get(locationId);
       if (location == null) {
@@ -363,6 +381,10 @@ public final class PprofProfileReader implements ProfileReader {
         if (key == null) {
           continue;
         }
+        if (skip) {
+          skip = false;
+          continue;
+        }
         frames.add(key);
         if (!all) {
           return frames;
@@ -370,5 +392,43 @@ public final class PprofProfileReader implements ProfileReader {
       }
     }
     return frames;
+  }
+
+  /**
+   * Every sample's frames, as {@link #frames} walks them, fed to an {@link AllocatedClassLeaf}: the
+   * leaf's name as stored and its line, and the names of the frames below it.
+   */
+  private static AllocatedClassLeaf allocatedClassLeaves(
+      PprofProfile.Profile profile,
+      Map<Long, PprofProfile.Location> locations,
+      Map<Long, String> functionNames) {
+    AllocatedClassLeaf leaves = new AllocatedClassLeaf();
+    for (PprofProfile.Sample sample : profile.samples()) {
+      String leaf = null;
+      long leafLine = 0;
+      List<String> callers = new ArrayList<>();
+      for (long locationId : sample.locationIds()) {
+        PprofProfile.Location location = locations.get(locationId);
+        if (location == null) {
+          continue;
+        }
+        for (PprofProfile.Line line : location.lines()) {
+          String name = functionNames.get(line.functionId());
+          if (name == null) {
+            continue;
+          }
+          if (leaf == null) {
+            leaf = name;
+            leafLine = line.lineNumber();
+          } else {
+            callers.add(name);
+          }
+        }
+      }
+      if (leaf != null) {
+        leaves.sample(leaf, leafLine, callers);
+      }
+    }
+    return leaves;
   }
 }

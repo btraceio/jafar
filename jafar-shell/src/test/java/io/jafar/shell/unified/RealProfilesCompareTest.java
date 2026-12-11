@@ -187,6 +187,23 @@ class RealProfilesCompareTest {
   }
 
   @Test
+  void anAsyncProfilerAllocationRecordingAndItsPprofConversionHaveTheSameFrames() throws Exception {
+    // jfrconv adds the allocated class above the allocating method on every stack; the JFR events
+    // have no such frame. With it dropped (D6 W3), recording and conversion agree frame for frame.
+    RecordingProfile jfr =
+        new JfrCompare()
+            .read(
+                REAL.resolve("ap-alloc.jfr"),
+                new ProfileSelection("jdk.ObjectAllocationInNewTLAB", true));
+    RecordingProfile converted = pprof("ap-alloc.pb.gz", null);
+    assertEquals(1_430, jfr.sampleCount());
+    assertEquals(jfr.sampleCount(), converted.sampleCount());
+    assertEquals(converted.leafFrameCounts(), jfr.leafFrameCounts());
+    assertEquals(converted.inclusiveFrameCounts(), jfr.inclusiveFrameCounts());
+    assertNothingMoved(ProfileCompare.compare(jfr, converted, ALL));
+  }
+
+  @Test
   void anAsyncProfilerAllocationProfileIsRefusedAgainstACpuProfile() {
     assertEquals(
         1,

@@ -51,6 +51,7 @@ $AP/bin/jfrconv --wall ap-wall.jfr ap-wall.pb.gz
 $AP/bin/jfrconv --alloc ap-alloc.jfr ap-alloc.pb.gz
 $AP/bin/jfrconv --alloc --total ap-alloc.jfr ap-alloc-total.pb.gz
 cp ap-cpu.jfr ap-wall.jfr ap-*.pb.gz ap-cpu.pprof <here>
+cp ap-alloc.jfr <here>     # added 2026-12-11, from the same out/ directory
 ```
 
 ## The files
@@ -66,7 +67,8 @@ repository's parser. None has `default_sample_type`, `drop_frames` or `keep_fram
 | `go-mutex.pb.gz` | 450 | `4175c715cdd24a60d9f83126910667308f0778d800ecd62c005da02ecf14c1f9` | `contentions/count` (1,430: 286 sampled x 5), `delay/nanoseconds` | `contentions/count` 1 | 0 |
 | `go-block.pb.gz` | 980 | `286050944a99003795f501ead25683e4b1d66a7fabd8fb9b7a6dcf8e97856180` | `contentions/count`, `delay/nanoseconds` | `contentions/count` 1 | 0 |
 | `ap-cpu.jfr` | 30,252 | `2144a1a1e629c9e3e7a290f196228f5271e19148396d6a4314caadab160b0c08` | JFR: 215 `jdk.ExecutionSample` | | |
-| `ap-wall.jfr` | 23,562 | `9d2c7f1f77ee8ba49972ae6854f15812a481f3712a9074aaaca61af7917b6a36` | JFR: `profiler.WallClockSample` | | |
+| `ap-wall.jfr` | 23,562 | `9d2c7f1f77ee8ba49972ae6854f15812a481f3712a9074aaaca61af7917b6a36` | JFR: 296 `profiler.WallClockSample`, `sum(samples)` 945 | | |
+| `ap-alloc.jfr` | 41,734 | `228eea34293c6ff11f6336efd2df8300443cc11bc28e738f0af6215146d0c63a` | JFR: 1,430 `jdk.ObjectAllocationInNewTLAB`; checked in on 2026-12-11 (its system properties name only `/usr/lib/jvm` and `/tmp/realprof` paths); `jfrconv --alloc` of it today reproduces `ap-alloc.pb.gz` byte for byte (after gunzip) | | |
 | `ap-cpu.pb.gz` | 5,201 | `111564dc38fc05d98d8c0ec48e41647b2ba71bd940264ebe9981574da6e95a2b` | `cpu/count` (215) | none (0) | 2.031 s |
 | `ap-cpu.pprof` | 11,322 | `0e529cba9ace3cfc64d140660335312a3516644668e63ccb09696cc5a0bf9db4` | the same, uncompressed | | |
 | `ap-wall.pb.gz` | 3,201 | `4820edabf3f37a39930975de437dc3701ce259e0282c00f8b2ca8e115b33d0c5` | `cpu/count` (945) - a wall profile, named `cpu` | none | 2.023 s |
@@ -87,7 +89,9 @@ Name shapes:
   `<init>` and `lambda$burn$0` appear; native and kernel frames are bare symbols
   (`Compile::Compile`, `start_thread`, `__pthread_mutex_lock@GLIBC_2.2.5`,
   `do_syscall_64`, `asm_exc_page_fault`). In an allocation profile the leaf frame is the allocated
-  class, dotted (`java.lang.String`, `byte[]`). No filenames and no `start_line`; a Java frame's
+  class, dotted (`java.lang.String`, `byte[]`), at line 0, above the allocating method on every
+  stack; `ap-alloc.jfr`'s events have no such frame, and the reader drops it (D6 W3,
+  `doc/plans/sample-weights.md`). No filenames and no `start_line`; a Java frame's
   `Line.line` is its line number (`RealProf.allocate` at 46), with or without `--lines`, and the
   name never carries it. One line per location (no location has two), one
   mapping named `async-profiler`, and the comment `Produced by async-profiler`. The JFR, by contrast, gives a C++ frame its library

@@ -156,10 +156,36 @@ class RealOtlpProfilesTest {
     assertTrue(alloc.countsKnown(), alloc.sampleTypeReason());
     assertEquals(1405, alloc.sampleCount());
     assertEquals(1405, alloc.totalWeight());
-    // The agent marks the allocated class byte[]_[i]; the key drops the mark.
+    // The agent puts the allocated class, marked (byte[]_[i]), above the allocating method on
+    // every stack; the JFR event has no such frame, so the reader drops it (D6 W3).
     assertEquals(
-        java.util.Set.of("byte[]", "java.lang.String", "java.lang.Object[]"),
+        java.util.Set.of(
+            "jdk.internal.misc.Unsafe.allocateUninitializedArray",
+            "jdk.internal.misc.Unsafe.allocateUninitializedArray0",
+            "java.lang.String.repeat",
+            "java.lang.StringConcatHelper.newString",
+            "java.lang.StringLatin1.newString",
+            "java.lang.StringLatin1.toUpperCase",
+            "java.util.Arrays.copyOf"),
         alloc.leafFrameWeights().keySet());
+    assertEquals(1405, alloc.leafFrameWeights().values().stream().mapToLong(Long::longValue).sum());
+    assertTrue(
+        alloc.sampleTypeReason().contains("leaf frame dropped from every stack (9 sample records)"),
+        alloc.sampleTypeReason());
+  }
+
+  @Test
+  void jfrconvsOtlpAllocationProfileKeepsItsLeaves() throws Exception {
+    // jfrconv 4.6 -o otlp writes no allocated-class frame: its leaves are the allocating methods,
+    // with line numbers, and none may be dropped.
+    RecordingProfile alloc = read("conv-alloc.otlp", null);
+    assertEquals("allocations/count", alloc.eventType());
+    assertSame(SamplerKind.ALLOC_COUNT, alloc.samplerKind());
+    assertEquals(1430, alloc.sampleCount());
+    assertEquals(
+        431L, alloc.leafFrameCounts().get("jdk.internal.misc.Unsafe.allocateUninitializedArray"));
+    assertEquals(575L, alloc.leafFrameCounts().get("java.lang.StringLatin1.toUpperCase"));
+    assertFalse(alloc.sampleTypeReason().contains("dropped"), alloc.sampleTypeReason());
   }
 
   @Test
