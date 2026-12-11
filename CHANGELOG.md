@@ -42,7 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([MultiGbQueries.md](doc/performance/MultiGbQueries.md) section 7.2). `-Djafar.index.sidecar=true`
   (off by default) reads `<recording>.jfri` beside the recording when the cache has no valid
   index, if it passes the same identity checks and nobody can write it who cannot write the
-  recording; `index --sidecar` writes one. The debug log and `index status` name the index file
+  recording (on a file system without POSIX permissions, such as NTFS, no sidecar is read);
+  `index --sidecar` writes one. The debug log and `index status` name the index file
   that answered (`cache <file>` or `sidecar <file>`)
 
 ### Changed

@@ -359,9 +359,12 @@ a `count()` whose filter tests only `startTime` counts the chunks wholly inside 
 index (section 8), deciding on each type's own minimum and maximum start time in the chunk and
 narrowing the range by the double step the filter cannot resolve; and a setting,
 `jafar.index.sidecar`, off by default, reads a sidecar when the cache has no valid index. Trust
-rule, chosen while implementing phase 3 and not yet reviewed by the maintainer: the sidecar must pass every check a cached index passes, be a regular file, and let nobody
-write it who cannot already write the recording (owned by the user or the recording's owner;
-group- or world-writable only where the recording is, for the group the same group). The result
+rule, chosen while implementing phase 3 and decided by the maintainer on 2026-12-11: the sidecar
+must pass every check a cached index passes, be a regular file, and let nobody write it who cannot
+already write the recording (owned by the user or the recording's owner; group- or world-writable
+only where the recording is, for the group the same group). On a file system without POSIX
+permissions (NTFS, for one) who may write a sidecar cannot be told, so no sidecar is believed
+there; the cache index still answers. The result
 names the index that answered (`index status`, the debug log).
 
 | # | Question | Recommendation |

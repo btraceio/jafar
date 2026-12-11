@@ -52,10 +52,10 @@ import org.slf4j.LoggerFactory;
  * sidecar must pass every validity check above, must be a regular file (not a link), and must let
  * nobody write it who cannot already write the recording — it belongs to the user running the shell
  * or to the recording's owner, and is group- or world-writable only where the recording is too (for
- * the group, the same group). Whoever can write the recording can make a scan say anything already;
- * a sidecar that passes this rule gives nobody else that power ({@link #distrustSidecar}). Every
- * lookup says which file answered ({@link Lookup#source()}), at debug level and in {@code index
- * status}.
+ * the group, the same group); on a file system without POSIX permissions no sidecar is believed.
+ * Whoever can write the recording can make a scan say anything already; a sidecar that passes this
+ * rule gives nobody else that power ({@link #distrustSidecar}). Every lookup says which file
+ * answered ({@link Lookup#source()}), at debug level and in {@code index status}.
  *
  * <p><b>Writes</b> go to a temporary file in the same directory, renamed into place atomically, so
  * a concurrent reader sees the old file or the new one, never part of one. Two concurrent writers
@@ -566,10 +566,22 @@ public final class RecordingIndexStore {
   /**
    * Why the sidecar {@code sidecar} may not be believed for {@code recording}, or {@code null}: it
    * must be a regular file, not a link, and let nobody write it who cannot already write the
-   * recording (see the class comment). On a file system without POSIX permissions only the owner is
-   * checked.
+   * recording (see the class comment). On a file system without POSIX permissions (NTFS, for one)
+   * who may write the sidecar cannot be told, so it is not believed.
    */
   static String distrustSidecar(Path sidecar, Path recording) {
+    return distrustSidecar(
+        sidecar,
+        recording,
+        Files.getFileAttributeView(
+            sidecar, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS));
+  }
+
+  /**
+   * {@link #distrustSidecar(Path, Path)} with the sidecar's POSIX attribute view given, {@code
+   * null} where the file system has none.
+   */
+  static String distrustSidecar(Path sidecar, Path recording, PosixFileAttributeView view) {
     try {
       if (!Files.isRegularFile(sidecar, LinkOption.NOFOLLOW_LINKS)) {
         return sidecar + " is not a regular file";
@@ -587,11 +599,9 @@ public final class RecordingIndexStore {
             + ") nor "
             + me;
       }
-      PosixFileAttributeView view =
-          Files.getFileAttributeView(
-              sidecar, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
       if (view == null) {
-        return null;
+        return sidecar
+            + " is on a file system without POSIX permissions, so who may write it cannot be told";
       }
       PosixFileAttributes attrs = view.readAttributes();
       PosixFileAttributes rec =

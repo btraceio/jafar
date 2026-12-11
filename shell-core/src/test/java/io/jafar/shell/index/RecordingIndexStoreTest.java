@@ -374,6 +374,18 @@ class RecordingIndexStoreTest {
     assertEquals(Status.UNTRUSTED, withSidecars().lookupSidecar(recording).status(), "a link");
   }
 
+  /**
+   * On a file system without POSIX permissions (NTFS, for one) who may write a sidecar cannot be
+   * told, so it is not believed; the cache index is unaffected.
+   */
+  @Test
+  void aSidecarWithoutPosixPermissionsIsNotTrusted() throws Exception {
+    Path sidecar = RecordingIndexStore.writeSidecar(recording, build(recording));
+    String distrust = RecordingIndexStore.distrustSidecar(sidecar, recording, null);
+    assertNotNull(distrust);
+    assertTrue(distrust.contains("without POSIX permissions"), distrust);
+  }
+
   /** A sidecar owned by someone who owns neither the recording nor runs the shell is not read. */
   @Test
   void aSidecarOfAnotherOwnerIsNotTrusted() throws Exception {
