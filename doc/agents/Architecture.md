@@ -87,10 +87,16 @@ Beyond the gates, the conventions the codebase already follows:
   `MapValueBuilder`) is in `parser-core`. `EventStreamGenerated` in `parser-codegen` generates a
   deserializer per event type with `UntypedCodeGenerator`, shaped by the `UntypedStrategy`.
   `UntypedJafarParserImpl` picks between them through the `UntypedEventStreamFactory` SPI
-  (ServiceLoader, like `DeserializerFactory`): every strategy reads with the generated reader when
-  `parser-codegen` is on the classpath, and with the generic one when it is not or when
-  `-Djafar.untyped.generated=false` is set. `UntypedJafarParserImpl.usesGeneratedReader()` reports
-  which, and `UntypedStrategyDispatchTest` observes it through the shared deserializer cache. They
+  (ServiceLoader, like `DeserializerFactory`, both resolved lazily via Initialization-on-Demand
+  Holders in `ParsingContextImpl`): every strategy reads with the generated reader when
+  `parser-codegen` is on the classpath, and with the generic one when it is not, when
+  `-Djafar.codegen=false` or `-Djafar.untyped.generated=false` is set, or inside a GraalVM
+  `native-image` JVM (detected via `org.graalvm.nativeimage.imagecode`,
+  `com.oracle.graalvm.isaot=true`, or `jdk.module.main=org.graalvm.nativeimage.builder` — the
+  latter two catch `-J-javaagent` `premain()` before `imagecode` is set, observed on GraalVM 21).
+  `UntypedJafarParserImpl.usesGeneratedReader()` reports which, and `UntypedStrategyDispatchTest` /
+  `NativeImageCodegenDisableTest` observe it through the shared deserializer cache and class-load
+  logs (zero `parser-codegen` classes loaded when disabled). They
   must yield the same values: the contract is in
   `UntypedCodeGenerator`'s Javadoc and `GeneratedUntypedParityTest` compares every event of
   `tck-test.jfr`. Generated code calls the generic path's own helpers through
@@ -101,7 +107,11 @@ Beyond the gates, the conventions the codebase already follows:
   from one of two generators. `jafar-processor` generates one at build time (a `<Interface>Handler`
   and its `HandlerFactory`, found by `ServiceLoader` or passed to `registerFactory`).
   `parser-codegen`'s `CodeGenerator` generates one at runtime, from the chunk's metadata, when no
-  factory serves the interface or the parser was told `ignoreDiscoveredFactories()`. They must read
+  factory serves the interface or the parser was told `ignoreDiscoveredFactories()` — unless
+  runtime codegen is disabled (`-Djafar.codegen=false` or GraalVM `native-image`, in which case
+  build-time `HandlerFactory`s still decode their types, `MetadataClass.skip()` uses `skipDirect()`,
+  and a handled event type without a build-time factory fails with `IllegalStateException` naming
+  the reason instead of delivering `null`). They must read
   the same values and do comparable work per value; `BuildTimeRuntimeParityTest` compares their
   values on the generated fixtures, and AGENTS.md has the rule and its gate. Kept differences:
   - The build-time handler is reused: `HandlerFactory.get` hands every event of a thread the same

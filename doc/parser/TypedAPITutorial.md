@@ -314,6 +314,12 @@ when the handlers use the interface it was generated for, and a handler for anot
 that type gets it decoded at runtime. `parser.ignoreDiscoveredFactories()`, called before any `handle()`, makes a
 parser ignore the factories found on the classpath.
 
+Inside GraalVM `native-image` JVMs (both image build and native runtime), or when
+`-Djafar.codegen=false` is set, runtime bytecode generation is disabled automatically without
+loading `parser-codegen`. Build-time `HandlerFactory` implementations continue to decode their
+types normally; handling an event type with no build-time factory fails with `IllegalStateException`
+explaining why runtime codegen is disabled.
+
 ### Early Termination
 
 Stop parsing when you've collected enough data:

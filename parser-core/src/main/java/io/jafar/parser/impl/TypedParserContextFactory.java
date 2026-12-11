@@ -11,6 +11,8 @@ import io.jafar.parser.internal_api.ParserContextFactory;
 import io.jafar.parser.internal_api.collections.IntObjectArrayMap;
 import io.jafar.parser.internal_api.metadata.MetadataFingerprint;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 // NOTE: this factory is shared across concurrent recordings; all per-recording state
 // must live in RecordingState (stored on the root context) — NOT in instance fields.
@@ -25,7 +27,9 @@ import java.util.Set;
  * metadata is compatible.
  */
 public final class TypedParserContextFactory implements ParserContextFactory {
-  private final DeserializerFactory deserializerFactory;
+  private static final Logger LOG = LoggerFactory.getLogger(TypedParserContextFactory.class);
+  private final boolean lazy;
+  private final DeserializerFactory explicitFactory;
 
   /**
    * Constructs a TypedParserContextFactory with the given DeserializerFactory.
@@ -33,16 +37,38 @@ public final class TypedParserContextFactory implements ParserContextFactory {
    * @param deserializerFactory the factory for creating deserializers, or null if unavailable
    */
   public TypedParserContextFactory(DeserializerFactory deserializerFactory) {
-    this.deserializerFactory = deserializerFactory;
+    this.lazy = false;
+    this.explicitFactory = deserializerFactory;
+  }
+
+  private TypedParserContextFactory() {
+    this.lazy = true;
+    this.explicitFactory = null;
   }
 
   /**
-   * Per-recording state: chunk-indexed maps for metadata and constant pools. Stored on the root
-   * context so each concurrent recording has its own isolated copy.
+   * Returns a TypedParserContextFactory that checks {@link CodegenPolicy#disabledReason()} and
+   * resolves {@link ParsingContextImpl#discoveredDeserializerFactory()} lazily once per recording.
+   */
+  static TypedParserContextFactory lazy() {
+    return new TypedParserContextFactory();
+  }
+
+  /**
+   * Per-recording state: chunk-indexed maps for metadata and constant pools, plus the factory
+   * decision resolved once at recording start so every chunk of one parse observes the same policy.
+   * Stored on the root context so each concurrent recording has its own isolated copy.
    */
   private static final class RecordingState {
     final IntObjectArrayMap<MutableMetadataLookup> chunkMetadataLookup = new IntObjectArrayMap<>();
     final IntObjectArrayMap<MutableConstantPools> chunkConstantPools = new IntObjectArrayMap<>();
+    final DeserializerFactory deserializerFactory;
+    final String codegenDisabledReason;
+
+    RecordingState(DeserializerFactory deserializerFactory, String codegenDisabledReason) {
+      this.deserializerFactory = deserializerFactory;
+      this.codegenDisabledReason = codegenDisabledReason;
+    }
   }
 
   /**
@@ -60,10 +86,27 @@ public final class TypedParserContextFactory implements ParserContextFactory {
     if (parent == null) {
       // New recording — create a fresh per-recording state and attach it to the root context.
       // Each concurrent recording gets its own RecordingState so chunk-indexed maps never collide.
+      String disabledReason = null;
+      DeserializerFactory factory;
+      if (lazy) {
+        disabledReason = CodegenPolicy.disabledReason();
+        factory =
+            disabledReason == null ? ParsingContextImpl.discoveredDeserializerFactory() : null;
+      } else {
+        factory = explicitFactory;
+      }
+      if (factory == null && LOG.isDebugEnabled()) {
+        LOG.debug(
+            "Typed parser runtime bytecode generation unavailable: {}",
+            disabledReason != null ? disabledReason : "parser-codegen is not on the classpath");
+      }
       TypedParserContext root = new TypedParserContext(null);
-      root.put(RecordingState.class, new RecordingState());
-      if (deserializerFactory != null) {
-        root.put(DeserializerFactory.class, deserializerFactory);
+      root.put(RecordingState.class, new RecordingState(factory, disabledReason));
+      if (factory != null) {
+        root.put(DeserializerFactory.class, factory);
+      }
+      if (disabledReason != null) {
+        root.setCodegenDisabledReason(disabledReason);
       }
       return root;
     }
@@ -85,8 +128,11 @@ public final class TypedParserContextFactory implements ParserContextFactory {
     TypedParserContext ctx =
         new TypedParserContext(
             lazyParent.getTypeFilter(), chunkIndex, metadataLookup, constantPools, null, this);
-    if (deserializerFactory != null) {
-      ctx.put(DeserializerFactory.class, deserializerFactory);
+    if (state.deserializerFactory != null) {
+      ctx.put(DeserializerFactory.class, state.deserializerFactory);
+    }
+    if (state.codegenDisabledReason != null) {
+      ctx.setCodegenDisabledReason(state.codegenDisabledReason);
     }
     // Propagate the per-recording state so resolveDeserializerCache can reach it
     ctx.put(RecordingState.class, state);

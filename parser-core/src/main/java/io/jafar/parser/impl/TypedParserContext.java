@@ -110,6 +110,13 @@ public final class TypedParserContext extends ParserContext {
   /** Factory reference for resolving deserializer cache. */
   private final TypedParserContextFactory factory;
 
+  /**
+   * Non-null when runtime bytecode generation was disabled by policy for this recording (see {@link
+   * CodegenPolicy}). Captured once at recording start so every chunk of the parse sees the same
+   * reason.
+   */
+  private String codegenDisabledReason;
+
   /** Constructs a new TypedParserContext with default settings. */
   public TypedParserContext() {
     this(new DeserializerCache.Impl());
@@ -252,6 +259,22 @@ public final class TypedParserContext extends ParserContext {
    */
   public TypedParserContextFactory getFactory() {
     return factory;
+  }
+
+  /**
+   * Records why runtime bytecode generation was disabled for this recording, or {@code null} if not
+   * disabled by policy.
+   */
+  void setCodegenDisabledReason(String reason) {
+    this.codegenDisabledReason = reason;
+  }
+
+  /**
+   * Returns why runtime bytecode generation was disabled for this recording, or {@code null} if not
+   * disabled by policy.
+   */
+  String getCodegenDisabledReason() {
+    return codegenDisabledReason;
   }
 
   /**

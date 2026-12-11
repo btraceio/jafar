@@ -15,10 +15,11 @@ package io.jafar.parser.api;
  *
  * <p>The strategy selects the generated deserializers of {@code parser-codegen}, which is on the
  * classpath of the {@code jafar-parser} artifact. If it is not (a {@code parser-core}-only
- * classpath), or the system property {@code jafar.untyped.generated} is {@code false}, the parser
- * reads with the generic reader instead; the strategy then has no effect, and the events are the
- * same. Both readers yield identical values. The generic fallback is logged at debug level by
- * {@code UntypedJafarParserImpl}.
+ * classpath), runtime bytecode generation is disabled via {@code -Djafar.codegen=false} or {@code
+ * -Djafar.untyped.generated=false}, or the JVM is a GraalVM {@code native-image} build or native
+ * executable, the parser reads with the generic reader instead; the strategy then has no effect,
+ * and the events are the same. Both readers yield identical values. The generic fallback is logged
+ * at debug level by {@code UntypedJafarParserImpl}.
  *
  * <h2>How to Choose</h2>
  *
