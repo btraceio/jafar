@@ -358,7 +358,15 @@ class IndexDifferentialTest {
 
   /** A failure's message without identity hashes ({@code [J@4c3035a2}), which differ per run. */
   private static String failure(Exception e) {
-    return "failed: " + String.valueOf(e.getMessage()).replaceAll("@[0-9a-f]+", "@");
+    return "failed: "
+        + String.valueOf(e.getMessage())
+            .replaceAll("@[0-9a-f]+", "@")
+            // A NullPointerException's helpful message is gone once the JIT throws it from
+            // compiled code (OmitStackTraceInFastThrow): which run gets which depends on how hot
+            // the parse code is, not on the index (go-parser's start-time-shapes.jfr)
+            .replaceAll(
+                "(java\\.lang\\.NullPointerException: )?Cannot invoke .* because .* is null",
+                "java.lang.NullPointerException");
   }
 
   private static List<Long> boundaries(RecordingIndex index) {

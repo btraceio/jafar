@@ -304,16 +304,14 @@ public final class JfrPathEvaluator {
     IndexedRangeCount.Plan plan = IndexedRangeCount.plan(lookup.index(), types, inner, outer);
     java.util.concurrent.atomic.LongAdder read = new java.util.concurrent.atomic.LongAdder();
     if (plan.reading() != null) {
-      DefaultEventSource.stream(
-          recording,
-          types,
-          outer,
-          plan.reading(),
-          ev -> {
-            if (MatchEngine.matchesAll(ev.value(), predicates, defaultListMatchMode)) {
-              read.increment();
-            }
-          });
+      new DefaultEventSource(types, outer, plan.reading())
+          .streamEvents(
+              recording,
+              ev -> {
+                if (MatchEngine.matchesAll(ev.value(), predicates, defaultListMatchMode)) {
+                  read.increment();
+                }
+              });
     }
     LOG.debug(
         "count() of {} on {}: {} events in {} chunks counted by the index in {}, {} chunks read"
@@ -973,35 +971,24 @@ public final class JfrPathEvaluator {
     /** The start times the caller wants; only meaningful with {@link #types}. */
     private final TimeRange startTime;
 
+    /**
+     * The index to skip chunks by, or {@code null} to look the recording's up: a ranged count
+     * passes one with the chunks it counted from the index removed ({@link #countByIndex}).
+     */
+    private final RecordingIndex reading;
+
     DefaultEventSource() {
-      this(null, TimeRange.all());
+      this(null, TimeRange.all(), null);
     }
 
-    private DefaultEventSource(Collection<String> types, TimeRange startTime) {
+    DefaultEventSource(Collection<String> types, TimeRange startTime, RecordingIndex reading) {
       this.types = types;
       this.startTime = startTime;
+      this.reading = reading;
     }
 
     @Override
     public void streamEvents(Path recording, Consumer<Event> consumer) throws Exception {
-      if (types == null) {
-        stream(recording, null, startTime, null, consumer);
-      } else {
-        stream(recording, types, startTime, indexFor(recording), consumer);
-      }
-    }
-
-    /**
-     * Streams the events of {@code types} (all, when {@code null}), skipping chunks by {@code
-     * index}.
-     */
-    static void stream(
-        Path recording,
-        Collection<String> types,
-        TimeRange startTime,
-        RecordingIndex index,
-        Consumer<Event> consumer)
-        throws Exception {
       try (UntypedJafarParser p =
           io.jafar.parser.api.ParsingContext.create().newUntypedParser(recording)) {
         // The one place this class names an event's type (see handleTypes on why that matters).
@@ -1010,7 +997,8 @@ public final class JfrPathEvaluator {
         if (types == null) {
           p.handle(handler);
         } else {
-          handleTypes(p, types, startTime, index, handler);
+          handleTypes(
+              p, types, startTime, reading != null ? reading : indexFor(recording), handler);
         }
         p.run();
       }
@@ -1041,7 +1029,7 @@ public final class JfrPathEvaluator {
     public void streamEvents(
         Path recording, Collection<String> types, TimeRange startTime, Consumer<Event> consumer)
         throws Exception {
-      new DefaultEventSource(types, startTime).streamEvents(recording, consumer);
+      new DefaultEventSource(types, startTime, null).streamEvents(recording, consumer);
     }
   }
 
