@@ -7,7 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Recording index (phases 1 and 2 of [the sidecar index design](doc/plans/jfr-sidecar-index.md)).**
+  `UntypedJafarParser.buildIndex()` builds per-chunk statistics of a recording in one pass over
+  the event headers: each chunk's position and timing, and per event type the count, the real
+  smallest and largest `startTime` (the events' own, never the chunk's bounds) and the bytes.
+  `RecordingIndex` writes and reads them in a checksummed binary format, and
+  `withIndex(RecordingIndex)` makes a parse skip the chunks that hold no event its type-filtered
+  handlers want, by type and by both bounds of a start-time range. The shells and jafar-mcp keep
+  one index per recording under `$XDG_CACHE_HOME/jafar/jfr-index` (else
+  `~/.cache/jafar/jfr-index`; `-Djafar.index.dir` overrides it), never beside the recording; it
+  answers only while the file's size, modification time and chunk headers, and the Jafar build,
+  are those it was built for, and only from a directory and file the user owns that nobody else can
+  write. `count()` without a predicate, `countAllEventTypes` (`jfr_list_types` with `scan`, the
+  analyses, `ask`'s inventory, compare), `TypeDiscovery.getTypeCounts` and the TUI's event summary
+  answer from a valid index and build it when there is none; every JfrPath query on named types
+  skips chunks by it. Results are the same as without an index (differential tests on every JFR
+  fixture in the repository, both untyped readers). `-Djafar.index=false` turns it off. The
+  `index` commands and a `jfr_open` argument (phase 3) are not part of this change
+
+### Changed
+- **`EventCountCache` is gone.** `ask`'s per-type event counts persist across sessions through the
+  recording index instead of `$XDG_CACHE_HOME/jafar/event-counts`, which was written in place
+
 ### Fixed
+- **A `startTime` comparison's chunk-skipping bound was up to 256 ns too narrow.** The filter
+  compares `startTime` and its literal as doubles, which are 256 ns apart at today's epoch
+  nanoseconds, so `[startTime<=t]` accepts events a little after `t`; the bound handed to the
+  parser stopped at `t`. Time pruning's 1 s margin hid it; the index, which skips by the exact
+  bound, does not, so the bound is now one double step wider beyond 2^53
 - **Disable runtime bytecode generation in GraalVM `native-image` JVMs (#361).** Both the untyped
   and typed parsers now detect GraalVM `native-image` build-time (including `-J-javaagent`
   `premain()`) and runtime JVMs and skip `parser-codegen` `ServiceLoader` discovery altogether:
@@ -27,6 +55,15 @@ mcp/v0.30.0 (no source change under `shell-core/` or `parser*/` since then); the
 `Embedded-Modules` manifest attribute names each embedded module and version.
 
 ### Changed
+- **Compare: async-profiler allocation profiles are judged; pprof defaults to the last sample type;
+  constructors are not native frames** - async-profiler's `allocations/count` (pprof, via
+  `jfrconv`) and `object_sampler/count` (its OTLP agent) count sampled allocations one by one (bytes
+  over count is the 512 KiB sampling interval in 4.1 and 4.6), so they now give observation counts and
+  an async-profiler allocation pair can be called significant; Go's scaled `alloc_objects` stays an
+  estimate. A pprof profile with no CPU sample type defaults to its last type, as `go tool pprof`
+  does (Go heap: `inuse_space`; mutex and block: `delay`). `JfrAnalyses.isNativeFrame` no longer
+  marks `<init>`/`<clinit>` frames native, in compare rows and every other analysis that uses it.
+  See section 10 of [doc/plans/cross-format-compare.md](doc/plans/cross-format-compare.md)
 - **The MCP server is `jafar-mcp` (it was `jfr-mcp`).** It serves heap dumps, pprof and OTLP
   profiles and live JFR streams besides recordings, and "JFR MCP server" names a category, not this
   server. Renamed: the Maven artifact (`io.btrace:jafar-mcp`), the fat jar

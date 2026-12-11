@@ -4,11 +4,13 @@ import static io.jafar.shell.jfrpath.JfrPath.*;
 
 import io.jafar.parser.TimeRange;
 import io.jafar.parser.TypeFilter;
+import io.jafar.parser.api.RecordingIndex;
 import io.jafar.parser.api.UntypedJafarParser;
 import io.jafar.parser.api.Values;
 import io.jafar.shell.JFRSession;
 import io.jafar.shell.backend.BackendRegistry;
 import io.jafar.shell.backend.JfrBackend;
+import io.jafar.shell.index.IndexedCounts;
 import io.jafar.shell.providers.ChunkProvider;
 import io.jafar.shell.providers.ConstantPoolProvider;
 import io.jafar.shell.providers.MetadataProvider;
@@ -108,14 +110,25 @@ public final class JfrPathEvaluator {
   }
 
   /**
+   * The recording's valid stored index, for a query's parse to skip chunks by, or {@code null}
+   * (never with {@link #PUSHDOWN_PROPERTY} off, which is the reference that reads everything).
+   */
+  static RecordingIndex indexFor(Path recording) {
+    return pushdownEnabled() ? IndexedCounts.forQuery(recording) : null;
+  }
+
+  /**
    * Registers {@code handler} for the event types named in {@code types}, so that the parser does
-   * not decode the others (unless {@link #PUSHDOWN_PROPERTY} turns that off). The handler must
-   * still check the type itself only if it is registered for more than it wants.
+   * not decode the others (unless {@link #PUSHDOWN_PROPERTY} turns that off), and, with the
+   * recording's {@code index}, skips the chunks that hold none of them in {@code startTime}. The
+   * handler must still check the type itself only if it is registered for more than it wants, and
+   * the start time always.
    */
   static void handleTypes(
       UntypedJafarParser parser,
       Collection<String> types,
       TimeRange startTime,
+      RecordingIndex index,
       UntypedJafarParser.EventHandler handler) {
     // TypeFilter.named, not a lambda on type.getName(): the type handed to a filter is parser
     // internal API, which this module may not reach into (arch-tests rule a).
@@ -123,6 +136,9 @@ public final class JfrPathEvaluator {
     if (pushdownEnabled()) {
       // The range lets the parser skip chunks; every caller still checks the event's startTime
       // through the query's predicates, because events outside the range are delivered too.
+      if (index != null) {
+        parser.withIndex(index);
+      }
       parser.handle(wanted, startTime, handler);
     } else {
       parser.handle(
@@ -379,6 +395,7 @@ public final class JfrPathEvaluator {
           p,
           query.eventTypes,
           StartTimeBounds.of(query.predicates),
+          indexFor(session.getRecordingPath()),
           (type, value, ctl) -> {
             @SuppressWarnings("unchecked")
             Map<String, Object> map = (Map<String, Object>) value;
@@ -802,6 +819,7 @@ public final class JfrPathEvaluator {
           p,
           List.of(eventType),
           StartTimeBounds.of(query.predicates),
+          indexFor(session.getRecordingPath()),
           (type, value, ctl) -> {
             @SuppressWarnings("unchecked")
             Map<String, Object> map = (Map<String, Object>) value;
@@ -913,7 +931,7 @@ public final class JfrPathEvaluator {
         if (types == null) {
           p.handle(handler);
         } else {
-          handleTypes(p, types, startTime, handler);
+          handleTypes(p, types, startTime, indexFor(recording), handler);
         }
         p.run();
       }
@@ -926,9 +944,10 @@ public final class JfrPathEvaluator {
     }
 
     /**
-     * Counts from the event headers, without decoding an event ({@link
-     * UntypedJafarParser#countEvents}). An event whose payload would fail to decode is counted all
-     * the same, where streaming it would have failed the query.
+     * Counts from the recording's index when it has a valid one, else from the event headers,
+     * without decoding an event ({@link UntypedJafarParser#countEvents}), building the index on the
+     * way ({@link IndexedCounts}). An event whose payload would fail to decode is counted all the
+     * same, where streaming it would have failed the query.
      */
     @Override
     public Map<String, Long> countEvents(Path recording, Collection<String> types)
@@ -936,10 +955,7 @@ public final class JfrPathEvaluator {
       if (!pushdownEnabled()) {
         return EventSource.super.countEvents(recording, types);
       }
-      try (UntypedJafarParser p =
-          io.jafar.parser.api.ParsingContext.create().newUntypedParser(recording)) {
-        return types == null ? p.countEvents() : p.countEvents(TypeFilter.named(types));
-      }
+      return IndexedCounts.count(recording, types, io.jafar.parser.api.ParsingContext.create());
     }
 
     @Override

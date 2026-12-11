@@ -158,11 +158,10 @@ public final class JfrTuiAdapter implements TuiAdapter {
   }
 
   private List<Map<String, Object>> loadEventsSummary(Path recording) throws Exception {
-    // Counted from the event headers: no event is decoded (UntypedJafarParser.countEvents).
-    Map<String, Long> counts;
-    try (var p = ParsingContext.create().newUntypedParser(recording)) {
-      counts = p.countEvents();
-    }
+    // From the recording's index, or counted from the event headers (no event is decoded),
+    // building the index on the way.
+    Map<String, Long> counts =
+        io.jafar.shell.index.IndexedCounts.count(recording, null, ParsingContext.create());
     List<Map<String, Object>> summary = new ArrayList<>();
     counts.forEach( // in name order
         (name, count) -> {

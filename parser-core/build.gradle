@@ -116,6 +116,30 @@ tasks.register('compileJava21', JavaCompile) {
     options.release.set(21)
 }
 
+// The build identity a recording index records (RecordingIndex.currentBuilder()): an index made by
+// another build may convert a value differently, so it is treated as stale (decision O4 of
+// doc/plans/jfr-sidecar-index.md). The version alone is not enough for development builds, which
+// all share X.Y.Z-SNAPSHOT, so the source commit goes with it when git can name one.
+def buildInfoDir = layout.buildDirectory.dir('generated/resources/buildInfo')
+def buildInfoCommit = providers.exec {
+    commandLine 'git', 'rev-parse', '--short=12', 'HEAD'
+    ignoreExitValue = true
+}.standardOutput.asText.map { it.trim() }
+def generateBuildInfo = tasks.register('generateBuildInfo') {
+    def outDir = buildInfoDir
+    def versionValue = component_version.toString()
+    def commitValue = buildInfoCommit.orElse('')
+    inputs.property('version', versionValue)
+    inputs.property('commit', commitValue)
+    outputs.dir(outDir)
+    doLast {
+        def file = outDir.get().file('io/jafar/parser/api/jafar-parser-build.properties').asFile
+        file.parentFile.mkdirs()
+        file.text = "version=${versionValue}\ncommit=${commitValue.get()}\n"
+    }
+}
+sourceSets.main.resources.srcDir(generateBuildInfo)
+
 // Ensure Java 21 classes are compiled before packaging
 tasks.named('jar') {
     dependsOn tasks.named('compileJava9')

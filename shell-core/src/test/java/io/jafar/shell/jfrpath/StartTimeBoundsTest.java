@@ -39,9 +39,14 @@ class StartTimeBoundsTest {
   /** The filter the analyses behind {@code jfr_use} and {@code jfr_tsa} build for a time window. */
   @Test
   void theWindowFilterOfTheAnalyses() {
+    // One double step (256 ns at this magnitude) wider on each side: the filter compares as
+    // doubles, so an event 100 ns before the window's start compares equal to it and matches.
     assertEquals(
-        TimeRange.between(1794735974000000000L, 1794735975000000000L),
+        TimeRange.between(1794735974000000000L - 256, 1794735975000000000L + 256),
         bounds("startTime>=1794735974000000000 and startTime<=1794735975000000000"));
+    assertTrue(
+        MatchEngine.compare(1794735974000000000L - 100, JfrPath.Op.GE, 1794735974000000000L),
+        "the filter accepts what the old exact bound excluded");
   }
 
   @Test

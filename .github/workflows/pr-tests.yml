@@ -281,7 +281,7 @@ jobs:
           ./gradlew --stacktrace --no-daemon -Pjafar.activeProcessorCount=${{ matrix.apc }} \
             :shell-core:test --tests '*JFRSessionDeterminismTest' --rerun \
             :jfr-shell:test --tests '*MultiChunkDeterminismTest' --tests '*ConstantPoolChunkLocalityTest' --rerun \
-            :parser-core:test --tests '*EventDecodeFailureTest' --tests '*JfrGoldenDumpTest' --rerun \
+            :parser-core:test --tests '*EventDecodeFailureTest' --tests '*JfrGoldenDumpTest' --tests '*RecordingIndexTest' --tests '*IndexSkippingTest' --rerun \
             :parser-codegen:test --tests '*GeneratedEventDecodeFailureTest' --tests '*SharedParsingContextStressTest' --tests '*TypedTypeFilterChunkRaceTest' --rerun
 
       # R9: a green task proves nothing about which JVM produced it. Every
@@ -303,6 +303,8 @@ jobs:
             ConstantPoolChunkLocalityTest
             EventDecodeFailureTest
             JfrGoldenDumpTest
+            RecordingIndexTest
+            IndexSkippingTest
             GeneratedEventDecodeFailureTest
             SharedParsingContextStressTest
             TypedTypeFilterChunkRaceTest

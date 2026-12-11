@@ -110,19 +110,20 @@ class RealPprofProfilesTest {
             "inuse_objects/count ALLOC_COUNT",
             "inuse_space/bytes ALLOC_BYTES"),
         labels(reader().sampleTypes(file)));
-    for (String type : new String[] {null, "alloc_space", "inuse_objects", "inuse_space"}) {
+    for (String type : new String[] {null, "alloc_objects", "alloc_space", "inuse_objects"}) {
       RecordingProfile profile = reader().read(file, new ProfileSelection(type, true));
       assertFalse(profile.countsKnown(), () -> type + ": " + profile.sampleTypeReason());
       assertEquals(0.0, profile.durationSeconds(), "Go writes no duration for a heap profile");
     }
+    // No CPU type: the last one is the default, as go tool pprof picks it (inuse_space).
     RecordingProfile defaulted = reader().read(file, new ProfileSelection(null, false));
-    assertEquals("alloc_objects/count", defaulted.eventType());
-    // The profile has a count column and a period; the reason says why neither counts samples.
+    assertEquals("inuse_space/bytes", defaulted.eventType());
+    // The profile has count columns and a period; the reason says why none counts samples.
     assertEquals(
-        "default: no CPU sample type, so the first sample type; observation counts unknown:"
-            + " alloc_objects/count is an allocation measure, which producers scale up from the"
-            + " sampled events (so its period does not give counts either), and no column counts"
-            + " the samples",
+        "default: no CPU sample type, so the last sample type, as go tool pprof does; observation"
+            + " counts unknown: inuse_space/bytes is an allocation measure, which producers scale up"
+            + " from the sampled events (so its period does not give counts either), and no column"
+            + " counts the samples",
         defaulted.sampleTypeReason());
   }
 
@@ -136,15 +137,21 @@ class RealPprofProfilesTest {
       assertEquals(
           List.of("contentions/count LOCK", "delay/nanoseconds LOCK"),
           labels(reader().sampleTypes(file)));
-      for (String type : new String[] {null, "delay"}) {
+      for (String type : new String[] {null, "contentions", "delay"}) {
         RecordingProfile profile = reader().read(file, new ProfileSelection(type, false));
         assertFalse(
             profile.countsKnown(), () -> name + " " + type + ": " + profile.sampleTypeReason());
       }
     }
     RecordingProfile mutex =
-        reader().read(REAL.resolve("go-mutex.pb.gz"), new ProfileSelection(null, false));
+        reader().read(REAL.resolve("go-mutex.pb.gz"), new ProfileSelection("contentions", false));
     assertEquals(1_430, mutex.totalWeight());
+    // No CPU type: delay, the last, is the default, as go tool pprof picks it.
+    assertEquals(
+        "delay/nanoseconds",
+        reader()
+            .read(REAL.resolve("go-mutex.pb.gz"), new ProfileSelection(null, false))
+            .eventType());
   }
 
   // --- async-profiler -------------------------------------------------------------------------
@@ -203,7 +210,10 @@ class RealPprofProfilesTest {
         reader().read(REAL.resolve("ap-alloc.pb.gz"), new ProfileSelection(null, false));
     assertEquals("allocations/count", count.eventType());
     assertSame(SamplerKind.ALLOC_COUNT, count.samplerKind());
-    assertFalse(count.countsKnown(), count.sampleTypeReason());
+    // async-profiler's allocations/count counts sampled allocations (about 512 KiB apart), so it
+    // gives observation counts; Go's alloc_objects, scaled up, does not (goHeapHas... above).
+    assertTrue(count.countsKnown(), count.sampleTypeReason());
+    assertEquals(1_430, count.sampleCount());
     assertEquals(1_430, count.totalWeight());
     // The leaf of an allocation stack is the allocated class, not a method.
     assertTrue(count.leafFrameCounts().containsKey("byte[]"), count.leafFrameCounts().toString());
@@ -212,7 +222,8 @@ class RealPprofProfilesTest {
         reader().read(REAL.resolve("ap-alloc-total.pb.gz"), new ProfileSelection(null, false));
     assertEquals("allocations/bytes", bytes.eventType());
     assertSame(SamplerKind.ALLOC_BYTES, bytes.samplerKind());
-    assertFalse(bytes.countsKnown());
+    // --total writes bytes only, with no allocations/count column beside it: counts unknown.
+    assertFalse(bytes.countsKnown(), bytes.sampleTypeReason());
   }
 
   // ---------------------------------------------------------------------------------------------

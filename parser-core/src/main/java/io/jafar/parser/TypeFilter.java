@@ -54,6 +54,16 @@ public interface TypeFilter extends Predicate<MetadataClass> {
       return names.contains(type.getName());
     }
 
+    /**
+     * The names this filter accepts. A parser uses them to decide about a chunk from a {@link
+     * io.jafar.parser.api.RecordingIndex} before reading the chunk's metadata.
+     *
+     * @return the names, unmodifiable
+     */
+    public Set<String> names() {
+      return java.util.Collections.unmodifiableSet(names);
+    }
+
     @Override
     public boolean equals(Object o) {
       return o instanceof Named && names.equals(((Named) o).names);

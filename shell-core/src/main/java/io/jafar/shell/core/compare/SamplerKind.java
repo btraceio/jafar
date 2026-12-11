@@ -32,6 +32,22 @@ public enum SamplerKind {
     return this == CPU || this == WALL;
   }
 
+  /**
+   * Whether a {@code count} column of this name counts sampled allocations one by one, so that it
+   * can serve as observation counts although it measures allocation. True for async-profiler's
+   * {@code allocations} (written by {@code jfrconv}) and {@code object_sampler} (its OTLP agent):
+   * in both 4.1 and 4.6, bytes over count is the 512 KiB sampling interval, one count per sampled
+   * allocation. Other producers' allocation counts ({@code alloc_objects}, {@code inuse_objects})
+   * are scaled up from the samples and are not trials.
+   */
+  public static boolean countsSampledAllocations(String type, String unit) {
+    if (type == null || !"count".equalsIgnoreCase(unit)) {
+      return false;
+    }
+    String t = type.toLowerCase(java.util.Locale.ROOT);
+    return t.equals("allocations") || t.equals("object_sampler");
+  }
+
   /** The kind of a JFR event type read as samples. */
   public static SamplerKind forJfrEventType(String eventType) {
     if (eventType == null) {

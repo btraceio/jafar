@@ -8,6 +8,7 @@ import io.jafar.parser.TimeRange;
 import io.jafar.parser.TypeFilter;
 import io.jafar.parser.api.ParserContext;
 import io.jafar.parser.api.ParsingContext;
+import io.jafar.parser.api.RecordingIndex;
 import io.jafar.parser.api.UntypedJafarParser;
 import io.jafar.parser.impl.UntypedJafarParserImpl;
 import io.jafar.parser.internal_api.ChunkHeader;
@@ -98,6 +99,61 @@ class UntypedWorkBudgetTest {
           }
           assertEquals(TCK_EVENTS, total, "tck-test.jfr event count changed");
         });
+  }
+
+  /**
+   * {@code buildIndex()}: one header pass with start times over every event, nothing decoded. On
+   * tck-test.jfr every type's startTime is its first field, so each header reads one varint more
+   * than {@code countEvents()} does and skips nothing more.
+   */
+  @Test
+  void buildIndex() throws Exception {
+    check(
+        "parser-core.build-index.tck-test.jfr",
+        () -> {
+          RecordingIndex index;
+          try (UntypedJafarParser parser = parser(TCK)) {
+            index = parser.buildIndex();
+          }
+          long total = 0;
+          for (long count : index.counts().values()) {
+            total += count;
+          }
+          assertEquals(TCK_EVENTS, total, "tck-test.jfr event count changed");
+        });
+  }
+
+  /**
+   * The type-filtered parse with the recording's index ({@code withIndex}): jdk.GCHeapSummary
+   * events are only in tck-test.jfr's first chunk, so the second chunk is skipped from its header,
+   * before its metadata, and only the first chunk's events are read. The index is built before the
+   * measured parses.
+   */
+  @Test
+  void untypedIndexed() throws Exception {
+    RecordingIndex index;
+    try (UntypedJafarParser parser = parser(TCK)) {
+      index = parser.buildIndex();
+    }
+    assertEquals(0, index.chunk(2).count(FILTERED_TYPE), "the type is no longer only in chunk 1");
+    Map<String, Long> counted =
+        check(
+            "parser-core.untyped-indexed.tck-test.jfr",
+            () -> {
+              AtomicInteger events = new AtomicInteger();
+              try (UntypedJafarParser parser = parser(TCK)) {
+                parser.withIndex(index);
+                parser.handle(
+                    TypeFilter.named(FILTERED_TYPE),
+                    (type, value, ctl) -> events.incrementAndGet());
+                parser.run();
+              }
+              assertEquals(FILTERED_EVENTS, events.get(), FILTERED_TYPE + " count changed");
+            });
+    assertEquals(
+        1L,
+        counted.get(WorkProbes.CHUNKS_STARTED) - counted.get(WorkProbes.CHUNKS_READ),
+        "the index should skip exactly the second chunk");
   }
 
   /**

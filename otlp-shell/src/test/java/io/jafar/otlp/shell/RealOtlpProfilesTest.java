@@ -151,7 +151,10 @@ class RealOtlpProfilesTest {
 
     RecordingProfile alloc = read("ap-alloc.otlp", null);
     assertSame(SamplerKind.ALLOC_COUNT, alloc.samplerKind());
-    assertFalse(alloc.countsKnown(), alloc.sampleTypeReason());
+    // object_sampler/count counts sampled allocations (period object_sampler/bytes 524287), so it
+    // gives observation counts: an async-profiler allocation pair can be judged.
+    assertTrue(alloc.countsKnown(), alloc.sampleTypeReason());
+    assertEquals(1405, alloc.sampleCount());
     assertEquals(1405, alloc.totalWeight());
     // The agent marks the allocated class byte[]_[i]; the key drops the mark.
     assertEquals(

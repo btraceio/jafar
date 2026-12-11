@@ -111,8 +111,8 @@ model chose correctly from a list that was wrong.
 `JFRSession.eventTypeCounts` is seeded to `0L` from metadata and incremented only while a query's
 handlers run. Before any query, every value is zero — and zero is indistinguishable from "no events"
 unless you know that. `getEventTypeCounts()` is truthful only after a scan; for real counts use
-`JfrPathEvaluator.countAllEventTypes`, which is one pass and is cached per recording by
-`EventCountCache`.
+`JfrPathEvaluator.countAllEventTypes`, which is one header pass, or none when the recording has a
+valid index (`io.jafar.shell.index`; the pass builds one).
 
 Related: the numbers shown by `metadata --events-only` are **class IDs**, not counts.
 `jdk.ActiveRecording` displays as `1830` and has one event.

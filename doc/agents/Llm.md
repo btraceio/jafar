@@ -48,8 +48,9 @@ Architecture, and the reasons it is shaped this way:
   the [recovery limits](../cli/Backends.md#backend-capabilities). A recording from an agent with its own sampler carries an empty
   `jdk.ExecutionSample` beside a vendor type with thousands of events, and a model given only names
   picks the familiar one. `CommandDispatcher.eventCounts` counts once via
-  `JfrPathEvaluator.countAllEventTypes`, caches in-session and across sessions
-  (`EventCountCache`, keyed on path+size+mtime), and `renderInventory` puts zero-count types in a
+  `JfrPathEvaluator.countAllEventTypes`, caches in-session, and across sessions through the
+  recording index (`io.jafar.shell.index`: keyed on the path, valid only while size, mtime, chunk
+  headers and the Jafar build match), and `renderInventory` puts zero-count types in a
   separate "do not query" line. A type absent from a *successful* count is 0, not unknown — the
   distinction matters, since -1 means counting did not happen and the model must infer nothing.
   Disable with `llm.count-events = false`.

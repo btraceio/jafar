@@ -242,6 +242,12 @@ allprojects {
             testTask.systemProperty 'jafar.expectedProcessors', String.valueOf(matrixProcessorCount)
         }
         testTask.systemProperty 'jafar.repo.root', rootProject.rootDir.absolutePath
+        // Recording indexes (shell-core io.jafar.shell.index) are on by default and kept in the
+        // user's cache directory. Tests keep them in the task's own temporary directory instead,
+        // and so do the processes they start (XDG_CACHE_HOME, set in doFirst below): a test must
+        // never read or write the developer's cache.
+        testTask.systemProperty 'jafar.index.dir',
+            new File(testTask.temporaryDir, 'jfr-index').absolutePath
         testTask.systemProperty 'jafar.golden.dir', testTask.project.file('src/test/golden').absolutePath
         testTask.systemProperty 'jafar.golden.actualDir',
             testTask.project.layout.buildDirectory.dir('golden-actual').get().asFile.absolutePath
@@ -260,6 +266,8 @@ allprojects {
                 it.startsWith('JAFAR_LLM_') || it == 'LLM_ENABLED' ||
                     it.startsWith('ANTHROPIC_') || it.startsWith('OPENAI_')
             }
+            testTask.environment('XDG_CACHE_HOME',
+                new File(testTask.temporaryDir, 'xdg-cache').absolutePath)
             def llmConfig = new File(testTask.temporaryDir, 'llm.properties')
             llmConfig.text = ''
             llmConfig.setReadable(false, false)

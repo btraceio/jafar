@@ -372,9 +372,10 @@ public final class OtlpProfileReader implements ProfileReader {
    *
    * <ol>
    *   <li>the value itself, when its unit is {@code count} and it counts samples: any kind but
-   *       allocation and lock, whose counts producers scale up from the samples (async-profiler's
-   *       agent writes {@code object_sampler/count}, sampled allocations, and {@code
-   *       lock_tracer/count});
+   *       allocation and lock, whose counts producers scale up from the samples ({@code
+   *       lock_tracer/count}), except async-profiler's {@code object_sampler/count} and {@code
+   *       allocations/count}, which count sampled allocations one by one ({@link
+   *       SamplerKind#countsSampledAllocations});
    *   <li>one per timestamp, when every sample of the profile has timestamps and the kind is
    *       neither allocation nor lock: opentelemetry-proto v1.10.0 says a sample's timestamps are
    *       its events, so a {@code cpu/nanoseconds} profile with timestamps counts its samples;
@@ -391,6 +392,12 @@ public final class OtlpProfileReader implements ProfileReader {
     String unit = selected.unit();
     String label = label(selected);
     boolean scaled = kind.isAllocation() || kind == SamplerKind.LOCK;
+    if (SamplerKind.countsSampledAllocations(selected.type(), unit)) {
+      return new CountSource(
+          Rule.VALUE,
+          0,
+          "counts: the sample type itself (" + label + " counts sampled allocations)");
+    }
     if (scaled) {
       return new CountSource(
           Rule.UNKNOWN,
