@@ -375,15 +375,79 @@ class JfrCompareTest {
     assertEquals(4_294_967_295L, profile.sampleCount());
   }
 
+  /**
+   * A real JDK recording of {@code jdk.ObjectAllocationSample} from a program whose two threads
+   * allocated known byte totals; see {@code src/test/resources/compare/README.md}.
+   */
+  private static final Path JDK_ALLOC_SAMPLE =
+      Path.of("src", "test", "resources", "compare", "jdk-alloc-sample.jfr").toAbsolutePath();
+
+  @Test
+  void anObjectAllocationSampleWeighsItsBytesAndCountsOnce() throws Exception {
+    // D6 W2: jdk.ObjectAllocationSample's weight (@DataAmount BYTES) is the bytes the thread
+    // allocated since its previous sample. big() allocated 62.03% of the bytes (the program
+    // printed them); by events it had 80.67%.
+    RecordingProfile profile =
+        new JfrCompare()
+            .read(JDK_ALLOC_SAMPLE, new ProfileSelection("jdk.ObjectAllocationSample", true));
+    assertEquals(SamplerKind.ALLOC_BYTES, profile.samplerKind());
+    assertEquals("bytes", profile.sampleUnit());
+    assertEquals(300, profile.sampleCount(), "one observation per event");
+    assertEquals(15_871_093_560L, profile.totalWeight());
+    assertEquals(242L, profile.leafFrameCounts().get("AllocThreads.big"));
+    assertEquals(9_821_000_640L, profile.leafFrameWeights().get("AllocThreads.big"));
+    assertEquals(62.03, profile.selfPct("AllocThreads.big"), 0.5);
+    assertEquals(37.97, profile.selfPct("AllocThreads.small"), 0.5);
+    assertEquals(
+        "weights: the weight field (bytes); counts: one per event", profile.sampleTypeReason());
+  }
+
+  @Test
+  void aDatadogExecutionSampleWeighsItsWeightField() throws Exception {
+    // D6 W2: datadog.ExecutionSample's weight is the weight; each event is one observation, so
+    // significance still counts events.
+    List<Map<String, Object>> events = new ArrayList<>();
+    events.addAll(
+        withField(samples(Map.of(List.of("app.Light.run", "app.Main.main"), 30L)), "weight", 1L));
+    events.addAll(
+        withField(samples(Map.of(List.of("app.Heavy.run", "app.Main.main"), 30L)), "weight", 3L));
+    RecordingProfile profile =
+        new JfrCompare(scripted(events, "datadog.ExecutionSample"))
+            .profile(target("dd.jfr"), "datadog.ExecutionSample", true);
+    assertEquals(SamplerKind.CPU, profile.samplerKind());
+    assertEquals(60, profile.sampleCount());
+    assertEquals(120, profile.totalWeight());
+    assertEquals(30L, profile.leafFrameCounts().get("app.Heavy.run"));
+    assertEquals(75.0, profile.selfPct("app.Heavy.run"), 1e-9);
+    assertEquals(100.0, profile.totalPct("app.Main.main"), 1e-9);
+    assertEquals("weights: the weight field; counts: one per event", profile.sampleTypeReason());
+  }
+
+  @Test
+  void theCheckedInDatadogRecordingWeighsEverySampleOne() throws Exception {
+    // The only Datadog recording at hand (ddprof 1.34.0): all 14,202 weights are 1, so reading
+    // the field changes no share there.
+    RecordingProfile profile =
+        new JfrCompare().read(TCK_RECORDING, new ProfileSelection("datadog.ExecutionSample", true));
+    assertEquals(14_202, profile.sampleCount());
+    assertEquals(14_202, profile.totalWeight());
+    assertEquals(profile.leafFrameCounts(), profile.leafFrameWeights());
+    assertEquals("weights: the weight field; counts: one per event", profile.sampleTypeReason());
+  }
+
   // ---------------------------------------------------------------------------------------------
 
-  /**
-   * Each event with its weighing field ({@code samples}, or {@code weight}) set to {@code value}.
-   */
+  /** Each event with its weighing field ({@code samples}) set to {@code value}. */
   private static List<Map<String, Object>> withField(
       List<Map<String, Object>> events, Object value) {
+    return withField(events, "samples", value);
+  }
+
+  /** Each event with {@code field} set to {@code value}. */
+  private static List<Map<String, Object>> withField(
+      List<Map<String, Object>> events, String field, Object value) {
     for (Map<String, Object> event : events) {
-      event.put("samples", value);
+      event.put(field, value);
     }
     return events;
   }

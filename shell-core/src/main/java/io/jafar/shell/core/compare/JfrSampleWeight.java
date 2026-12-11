@@ -21,6 +21,17 @@ record JfrSampleWeight(String field, String unit, boolean counts) {
    *       folds that many wall-clock samples of one thread into one event, so it is both the weight
    *       and the count. {@code ap-wall.jfr} (pprof-shell's real fixtures): 296 events, {@code
    *       sum(samples)} 945, the 945 samples of its {@code jfrconv} pprof conversion.
+   *   <li>{@code jdk.ObjectAllocationSample}: its {@code weight} field, which the JDK declares
+   *       {@code @DataAmount("BYTES")}: the bytes the thread allocated since its previous sample.
+   *       It is the weight, so shares are shares of bytes ({@link SamplerKind#ALLOC_BYTES}); each
+   *       event is one observation. The JDK throttles the event by rate, not by bytes, so counting
+   *       one per event misstates shares: in {@code jdk-alloc-sample.jfr} (shell-core's test
+   *       resources) a thread that allocated 62.0% of the bytes has 80.7% of the events and 61.9%
+   *       of the weight.
+   *   <li>{@code datadog.ExecutionSample}: its {@code weight} field ({@code @Label("Sample
+   *       weight")}, no unit); each event is one observation. In the one Datadog recording checked
+   *       ({@code tck-test.jfr}, ddprof 1.34.0) every one of its 14,202 events has weight 1, so
+   *       this changes no share there; what a weight above 1 means is not established.
    * </ul>
    */
   static JfrSampleWeight forJfrEventType(String eventType) {
@@ -29,6 +40,8 @@ record JfrSampleWeight(String field, String unit, boolean counts) {
     }
     return switch (eventType) {
       case "profiler.WallClockSample" -> new JfrSampleWeight("samples", "count", true);
+      case "jdk.ObjectAllocationSample" -> new JfrSampleWeight("weight", "bytes", false);
+      case "datadog.ExecutionSample" -> new JfrSampleWeight("weight", "count", false);
       default -> null;
     };
   }
@@ -51,6 +64,10 @@ record JfrSampleWeight(String field, String unit, boolean counts) {
   String describe() {
     return counts
         ? "weights and counts: the " + field + " field (samples folded into one event)"
-        : "weights: the " + field + " field (" + unit + "); counts: one per event";
+        : "weights: the "
+            + field
+            + " field"
+            + ("count".equals(unit) ? "" : " (" + unit + ")")
+            + "; counts: one per event";
   }
 }

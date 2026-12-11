@@ -57,8 +57,9 @@ public enum SamplerKind {
       case "jdk.ExecutionSample", "jdk.CPUTimeSample", "datadog.ExecutionSample" -> CPU;
       // async-profiler's wall-clock events; each folds several samples (JfrSampleWeight)
       case "jdk.NativeMethodSample", "datadog.MethodSample", "profiler.WallClockSample" -> WALL;
-      case "jdk.ObjectAllocationSample",
-          "jdk.ObjectAllocationInNewTLAB",
+      // Weighed by its weight field, in bytes (JfrSampleWeight)
+      case "jdk.ObjectAllocationSample" -> ALLOC_BYTES;
+      case "jdk.ObjectAllocationInNewTLAB",
           "jdk.ObjectAllocationOutsideTLAB",
           "datadog.ObjectSample" ->
           ALLOC_COUNT;
