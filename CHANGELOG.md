@@ -47,6 +47,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that answered (`cache <file>` or `sidecar <file>`)
 
 ### Changed
+- **Compare weighs JFR samples by their weight fields (decision D6,
+  [sample weights](doc/plans/sample-weights.md)).** `jfr-shell compare`, `jafar-shell compare`,
+  `jfr_compare` and `profile_compare`:
+  - read async-profiler's `profiler.WallClockSample` as a wall-clock sampler, with its `samples`
+    field (the samples folded into one event) as weight and count, and pick it when a recording has
+    no other execution sample type. `ap-wall.jfr` (296 events) gives 945 samples, the count and
+    frame counts of its `jfrconv` pprof conversion;
+  - take `jdk.ObjectAllocationSample`'s `weight` (bytes) and `datadog.ExecutionSample`'s `weight`
+    as the weight, each event one observation. `jdk.ObjectAllocationSample` is now an
+    `ALLOC_BYTES` sampler; in a recording of two threads, one with 62.0% of the bytes allocated,
+    its share moved from 80.7% (events) to 61.9%. In the Datadog recording checked every weight
+    is 1, so its shares do not change;
+  - drop the allocated-class frame (`byte[]`, `java.lang.String`) async-profiler puts at the leaf
+    of its pprof and agent-OTLP allocation stacks, so the allocating method is the leaf, as in its
+    JFR. A JFR allocation recording and its pprof conversion now agree frame for frame.
+
+  A JFR side weighed by a field names it in the text output
 - **`EventCountCache` is gone.** `ask`'s per-type event counts persist across sessions through the
   recording index instead of `$XDG_CACHE_HOME/jafar/event-counts`, which was written in place
 

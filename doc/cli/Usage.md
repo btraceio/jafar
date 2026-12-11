@@ -293,6 +293,20 @@ Java 8) and in a lambda body (`lambda$main$0`). Two recordings come from two JVM
 two builds, so with those parts the same frame would have a different name on each side. Frames
 that differ only in them are counted as one.
 
+Most event types count one sample per event. Three are weighed by a field, and the side's first
+line names it (`profiler.WallClockSample (weights and counts: the samples field ...)`):
+
+- async-profiler's `profiler.WallClockSample` folds several wall-clock samples of a thread into one
+  event; its `samples` field is both each event's weight and its number of samples. It is a
+  wall-clock sampler, and compare picks it when a recording has no `jdk.ExecutionSample`,
+  `datadog.ExecutionSample` or `jdk.NativeMethodSample`.
+- `jdk.ObjectAllocationSample`'s `weight` is the bytes its thread allocated since the previous
+  sample, so shares are shares of bytes (an `ALLOC_BYTES` sampler). The JDK throttles the event by
+  rate, so counting events would overweight threads that allocate large objects.
+- `datadog.ExecutionSample`'s `weight` gives the shares.
+
+For the last two, each event is still one sample for the significance test.
+
 JFR cuts every stack at its stack depth, 64 frames unless the recorded JVM ran with
 `-XX:FlightRecorderOptions:stackdepth=<n>`. On JDK 21 that option was measured to cap at 2048 frames.
 A cut stack lacks its outermost frames, so their inclusive share is understated. Each side's
@@ -354,13 +368,20 @@ module that recognises it. The comparison is the same, with these differences:
   async-profiler's `allocations` and `malloc`; lock types `contentions`, `delay`, `lock` and
   async-profiler's `locks`. A sample type whose kind is not recognised is compared with a note. The
   kind comes from the name alone: async-profiler's `jfrconv --wall` names its column `cpu`, so a
-  wall-clock profile it converted reads as CPU. Two recordings are never refused: they get the event-type note, as with
+  wall-clock profile it converted reads as CPU, and comparing it against the recording it came
+  from (`profiler.WallClockSample`, wall clock) needs `--allow-mixed-samplers`. Two recordings are never refused: they get the event-type note, as with
   `jfr_compare`.
 - **Frame names follow the profile.** A slashed Java name (`java/lang/String.indexOf`) is dotted
   only when the profile looks JVM-originated: some function is `<init>`, `<clinit>` or a
   `$$Lambda`, or comes from a `.java`, `.kt` or `.scala` file. A Go profile keeps
   `encoding/json.Marshal` as stored. A trailing `:<line>` is dropped, so a recording still matches
   its conversion with `includeLineNumbers: true`.
+- **async-profiler's allocated-class frame is dropped.** In an async-profiler allocation profile
+  (`allocations`, or its agent's `object_sampler`), every stack ends with the allocated class
+  (`byte[]`, `java.lang.String`) above the allocating method; a JFR allocation event's stack ends
+  with the method. When every stack of the profile ends in such a frame (a class name at line 0
+  that never appears as a caller), it is dropped, so the allocating method is the leaf on both
+  sides, and `sampleTypeChosen` says so. `jfrconv -o otlp` writes no such frame.
 - **No event rates** unless both sides are recordings, and **no truncation count** for a pprof side:
   pprof does not record when a stack was cut, so a note says inclusive shares may be understated.
   Inclusive moves are still judged.
