@@ -55,7 +55,8 @@ public enum SamplerKind {
     }
     return switch (eventType) {
       case "jdk.ExecutionSample", "jdk.CPUTimeSample", "datadog.ExecutionSample" -> CPU;
-      case "jdk.NativeMethodSample", "datadog.MethodSample" -> WALL;
+      // async-profiler's wall-clock events; each folds several samples (JfrSampleWeight)
+      case "jdk.NativeMethodSample", "datadog.MethodSample", "profiler.WallClockSample" -> WALL;
       case "jdk.ObjectAllocationSample",
           "jdk.ObjectAllocationInNewTLAB",
           "jdk.ObjectAllocationOutsideTLAB",

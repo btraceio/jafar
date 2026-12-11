@@ -339,7 +339,54 @@ class JfrCompareTest {
     assertEquals(List.of(), result.inclusiveFrames(), "the same accessor, renumbered by javac");
   }
 
+  @Test
+  void aWallClockEventWeighsAndCountsItsFoldedSamples() throws Exception {
+    // async-profiler folds a thread's wall-clock samples into one profiler.WallClockSample with an
+    // unsigned samples field (D6 W1): it is both the weight and the observation count.
+    List<Map<String, Object>> events = new ArrayList<>();
+    events.addAll(withField(samples(Map.of(List.of("app.Sleep.park", "app.Main.run"), 1L)), 9));
+    events.addAll(withField(samples(Map.of(List.of("app.Busy.spin", "app.Main.run"), 3L)), 1));
+    RecordingProfile profile =
+        new JfrCompare(scripted(events, "profiler.WallClockSample"))
+            .profile(target("wall.jfr"), null, true);
+
+    assertEquals("profiler.WallClockSample", profile.eventType(), "detected though not asked");
+    assertEquals(SamplerKind.WALL, profile.samplerKind());
+    assertEquals(12, profile.sampleCount(), "9 + 3 folded samples, not 4 events");
+    assertEquals(12, profile.totalWeight());
+    assertEquals(9L, profile.leafFrameCounts().get("app.Sleep.park"));
+    assertEquals(9L, profile.leafFrameWeights().get("app.Sleep.park"));
+    assertEquals(3L, profile.leafFrameCounts().get("app.Busy.spin"));
+    assertEquals(12L, profile.inclusiveFrameWeights().get("app.Main.run"));
+    assertEquals(75.0, profile.selfPct("app.Sleep.park"), 1e-9);
+    assertTrue(
+        profile.sampleTypeReason().contains("the samples field"), profile.sampleTypeReason());
+  }
+
+  @Test
+  void aWallClockSamplesFieldIsReadUnsigned() throws Exception {
+    // The field is an unsigned int; a parser handing it over as a negative Integer means > 2^31.
+    RecordingProfile profile =
+        new JfrCompare(
+                scripted(
+                    withField(samples(Map.of(List.of("app.Sleep.park"), 1L)), -1),
+                    "profiler.WallClockSample"))
+            .profile(target("wall.jfr"), "profiler.WallClockSample", false);
+    assertEquals(4_294_967_295L, profile.sampleCount());
+  }
+
   // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Each event with its weighing field ({@code samples}, or {@code weight}) set to {@code value}.
+   */
+  private static List<Map<String, Object>> withField(
+      List<Map<String, Object>> events, Object value) {
+    for (Map<String, Object> event : events) {
+      event.put("samples", value);
+    }
+    return events;
+  }
 
   private static CompareResult compare(
       List<Map<String, Object>> baseline,
@@ -363,6 +410,11 @@ class JfrCompareTest {
   }
 
   private static JfrQuerySource scripted(List<Map<String, Object>> events) {
+    return scripted(events, "jdk.ExecutionSample");
+  }
+
+  /** {@link #scripted(List)}, with the events counted as {@code eventType}. */
+  private static JfrQuerySource scripted(List<Map<String, Object>> events, String eventType) {
     return new JfrQuerySource() {
       @Override
       public List<Map<String, Object>> evaluate(JFRSession session, JfrPath.Query query) {
@@ -377,7 +429,7 @@ class JfrCompareTest {
 
       @Override
       public Map<String, Long> countAllEventTypes(JFRSession session) {
-        return Map.of("jdk.ExecutionSample", (long) events.size());
+        return Map.of(eventType, (long) events.size());
       }
     };
   }
