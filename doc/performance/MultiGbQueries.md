@@ -181,11 +181,34 @@ Index files: 2,375,876 bytes for the 4.16 GB file (690 chunks, 0.057%), 587,076 
   index on 4.16 GB, once.
 - **The control query** cannot use the index (its predicate needs decoded values, and
   `jdk.ThreadPark` is in every chunk), and it was 0.1 to 0.4 s slower with a valid index in every
-  round on both files: the lookup reads and checks the whole index before the parse. Not broken
-  down further; caching the decoded index per process, or reading it lazily, would remove it.
+  round on both files: the lookup reads and checks the whole index before the parse. Broken down
+  on 2026-12-11 (below): a per-process cache would not remove it.
 - The 43.4 s run is the first read of the 1.03 GB file after the 4.16 GB runs had evicted it from
   the page cache; it is not an index effect, and it is excluded from the range.
 
 Not verified for this section: cold runs (no `drop_caches`), the TUI summary and `ask` paths (they
 share `IndexedCounts` with `count()`), `jafar-shell` (the second shell; it uses the same
 `JfrPathEvaluator`), and machines other than this 4-processor one.
+
+### 7.1 The lookup's cost, measured (2026-12-11)
+
+On `main` at `b534f29e`, with the 4.16 GB recording's index (2,375,876 bytes) in a scratch cache:
+
+- **What one lookup costs.** A harness calling the store directly, six rounds in one JVM: reading
+  and decoding the index took 28.3 ms the first time and 11.6-22.9 ms after; the chunk-header walk
+  (the fingerprint) 14.1 ms the first time and 1.1-2.5 ms after; the whole `lookup` 26.0 ms the
+  first time and 14.1-18.7 ms after. So about 45 ms in a cold JVM and about 15 ms in a warm one.
+- **How many lookups a query makes.** One. With the store's debug log on, `show` of
+  `events/jdk.ThreadPark[duration>1ms] | count()` and of `events/jdk.ExecutionSample | count()` each
+  logged one lookup.
+- **The control query again**, `events/jdk.ThreadPark[duration>1ms] | count()`, whole `jfr-shell show`
+  processes, index off (`-Djafar.index=false`) against a valid index, 8 alternating rounds: median
+  3.55 s off (3.23-4.61), 3.69 s with the index (3.51-4.45); the indexed run was faster in 21 of the
+  64 pairs, load average about 3.7. A difference of about 0.14 s that this sample cannot separate
+  from noise, of the size a cold-JVM lookup and the index classes' loading would explain.
+
+So a per-process cache of the decoded index (open decision 1 of #363) would not help a one-shot
+query, which looks the index up once, and would save at most about 15 ms per query in a long-lived
+process (the MCP server, the interactive shell). It was not built; reading the index lazily
+(decoding only the types a query names) would be the remedy if the cold-JVM cost ever matters.
+
