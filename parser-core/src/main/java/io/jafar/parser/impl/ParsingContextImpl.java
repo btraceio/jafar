@@ -50,17 +50,30 @@ public final class ParsingContextImpl implements ParsingContext {
   /** Requested chunk parsing threads; 0 selects the default. */
   private final int parallelism;
 
-  // DeserializerFactory is classpath-static: discovered once and reused across all contexts.
-  private static final DeserializerFactory DESERIALIZER_FACTORY = discoverDeserializerFactory();
+  /**
+   * System property that, when {@code false}, disables runtime bytecode generation for both typed
+   * and untyped parsers.
+   */
+  public static final String CODEGEN_PROPERTY = CodegenPolicy.CODEGEN_PROPERTY;
+
+  // Lazy Initialization-on-Demand Holders: ServiceLoader runs only when runtime codegen is enabled
+  // and actually requested, so parser-codegen classes are never loaded when disabled (for example
+  // inside a GraalVM native-image JVM or with -Djafar.codegen=false). Separate holders also keep
+  // an untyped-only parse from loading the typed generator and vice versa. Because discovery is
+  // lazy, ServiceLoader uses the thread context class loader of the first enabled parse and caches
+  // the result for the JVM lifetime.
+  private static final class DeserializerFactoryHolder {
+    static final DeserializerFactory INSTANCE = discoverDeserializerFactory();
+  }
+
+  private static final class UntypedStreamFactoryHolder {
+    static final UntypedEventStreamFactory INSTANCE = discoverUntypedStreamFactory();
+  }
 
   private static DeserializerFactory discoverDeserializerFactory() {
     Iterator<DeserializerFactory> it = ServiceLoader.load(DeserializerFactory.class).iterator();
     return it.hasNext() ? it.next() : null;
   }
-
-  // Like DeserializerFactory: classpath-static. Absent when parser-codegen is not on the classpath.
-  private static final UntypedEventStreamFactory UNTYPED_STREAM_FACTORY =
-      discoverUntypedStreamFactory();
 
   private static UntypedEventStreamFactory discoverUntypedStreamFactory() {
     try {
@@ -81,19 +94,34 @@ public final class ParsingContextImpl implements ParsingContext {
    * The context of parsers opened without one ({@code UntypedJafarParser.open(path)}). It lives as
    * long as the JVM, so it keeps no untyped deserializers: each of its parses has its own cache.
    *
-   * <p>Declared after {@link #DESERIALIZER_FACTORY} on purpose: static initializers run in textual
-   * order, and declared above it this context's typed factory was built with {@code null} and a
-   * typed parse through it handed every handler a {@code null} event.
+   * <p>Its typed factory resolves {@link #discoveredDeserializerFactory()} lazily at parse start,
+   * so initializing {@code EMPTY} during {@code <clinit>} does not trigger {@link ServiceLoader} or
+   * freeze the runtime-codegen policy before properties are set.
    */
   public static final ParsingContext EMPTY = new ParsingContextImpl(null);
 
   /**
-   * The generated untyped reader's factory.
+   * The runtime typed deserializer factory discovered via {@link ServiceLoader}. Callers must check
+   * {@link CodegenPolicy#disabledReason()} first so {@code parser-codegen} is not loaded when
+   * runtime codegen is disabled.
    *
    * @return the factory, or {@code null} when {@code parser-codegen} is not on the classpath
    */
+  static DeserializerFactory discoveredDeserializerFactory() {
+    return DeserializerFactoryHolder.INSTANCE;
+  }
+
+  /**
+   * The generated untyped reader's factory.
+   *
+   * @return the factory, or {@code null} when untyped codegen is disabled or {@code parser-codegen}
+   *     is not on the classpath
+   */
   static UntypedEventStreamFactory untypedStreamFactory() {
-    return UNTYPED_STREAM_FACTORY;
+    if (CodegenPolicy.untypedDisabledReason() != null) {
+      return null;
+    }
+    return UntypedStreamFactoryHolder.INSTANCE;
   }
 
   /** Constructs a new ParsingContextImpl. */
@@ -103,7 +131,7 @@ public final class ParsingContextImpl implements ParsingContext {
 
   private ParsingContextImpl(UntypedDeserializerCache untypedDeserializers) {
     this.untypedDeserializers = untypedDeserializers;
-    this.typedFactory = new TypedParserContextFactory(DESERIALIZER_FACTORY);
+    this.typedFactory = TypedParserContextFactory.lazy();
     this.startTs = System.nanoTime();
     this.parallelism = 0;
   }

@@ -984,13 +984,15 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
   /**
    * Whether {@link #run()} will read events with the bytecode-generated, strategy-aware reader
    * ({@code parser-codegen}) rather than the generic one. It does when {@code parser-codegen} is on
-   * the classpath, unless the system property {@value #GENERATED_PROPERTY} is {@code false}.
+   * the classpath, unless runtime codegen is disabled by {@value
+   * ParsingContextImpl#CODEGEN_PROPERTY}, {@value #GENERATED_PROPERTY}, or GraalVM {@code
+   * native-image} detection. Evaluated dynamically per parse.
    *
-   * @return {@code true} if the strategy chosen at construction selects generated deserializers
+   * @return {@code true} if the next {@link #run()} will use generated deserializers
    */
   public boolean usesGeneratedReader() {
-    return ParsingContextImpl.untypedStreamFactory() != null
-        && !"false".equalsIgnoreCase(System.getProperty(GENERATED_PROPERTY));
+    return CodegenPolicy.untypedDisabledReason() == null
+        && ParsingContextImpl.untypedStreamFactory() != null;
   }
 
   @Override
@@ -1061,16 +1063,17 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
           }
         };
     ChunkParserListener delegate = delegateListener();
-    if (usesGeneratedReader()) {
-      return ParsingContextImpl.untypedStreamFactory().create(delegate, sink);
+    String disabledReason = CodegenPolicy.untypedDisabledReason();
+    UntypedEventStreamFactory factory =
+        disabledReason == null ? ParsingContextImpl.untypedStreamFactory() : null;
+    if (factory != null) {
+      return factory.create(delegate, sink);
     }
     if (LOG.isDebugEnabled()) {
       LOG.debug(
           "Untyped parser strategy {} reads with the generic reader: {}",
           strategy,
-          ParsingContextImpl.untypedStreamFactory() == null
-              ? "parser-codegen is not on the classpath"
-              : "disabled by -D" + GENERATED_PROPERTY + "=false");
+          disabledReason != null ? disabledReason : "parser-codegen is not on the classpath");
     }
     return new EventStream(delegate) {
       @Override

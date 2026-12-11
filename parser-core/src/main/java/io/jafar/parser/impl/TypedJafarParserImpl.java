@@ -462,6 +462,21 @@ public final class TypedJafarParserImpl implements TypedJafarParser {
               if (handlers.length > 0) {
                 RecordingStream stream = context.get(RecordingStream.class);
                 MetadataClass clz = context.getMetadataLookup().getClass(typeId);
+                if (clz.getFactory() == null && clz.getDeserializer() == null) {
+                  String disabled = typedContext.getCodegenDisabledReason();
+                  if (disabled != null) {
+                    throw new IllegalStateException(
+                        "Cannot decode typed event "
+                            + clz.getName()
+                            + " ("
+                            + typeClz.getName()
+                            + "): no build-time HandlerFactory is registered and runtime bytecode"
+                            + " generation is "
+                            + disabled
+                            + ". Register a build-time HandlerFactory (jafar-processor) or use"
+                            + " UntypedJafarParser.");
+                  }
+                }
 
                 // MetadataClass.read() handles both factory and deserializer paths
                 Object deserialized = clz.read(stream);

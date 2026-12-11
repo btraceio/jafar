@@ -116,7 +116,7 @@ In this repository the recurring multiplicities are:
 | JfrPath execution | via `JfrSelector` when supplied; via `JfrPathEvaluator` directly when not |
 | LLM backends | `llm-anthropic`, and `llm-openai`'s `openai` + `ollama` profiles |
 | Untyped parsers | Java (`parser-core`) and Go (`go-parser`) — see the [parity rule](../../AGENTS.md#rules) |
-| Java untyped value paths | generic `EventStream` (what `UntypedJafarParser` uses when `parser-codegen` is not on the classpath, or with `-Djafar.untyped.generated=false`) and generated `EventStreamGenerated` (`parser-codegen`; what `UntypedJafarParser` uses otherwise, `UntypedJafarParserImpl.usesGeneratedReader`) — held equal by `GeneratedUntypedParityTest` |
+| Java untyped value paths | generic `EventStream` (what `UntypedJafarParser` uses when `parser-codegen` is not on the classpath, with `-Djafar.codegen=false` / `-Djafar.untyped.generated=false`, or inside a GraalVM `native-image` JVM) and generated `EventStreamGenerated` (`parser-codegen`; what `UntypedJafarParser` uses otherwise, `UntypedJafarParserImpl.usesGeneratedReader`) — held equal by `GeneratedUntypedParityTest` |
 | Typed decode paths | build-time `HandlerFactory` (`jafar-processor`) and run-time generated handlers (`parser-codegen`). With both on the classpath a chunk the factory is not attached to is decoded by a run-time handler: right values, wrong path, no error. `:jafar-processor:test` runs without `parser-codegen`; `:jafar-processor:codegenTest` runs with it and asserts which implementation decoded each value |
 | Query evaluators | JFR, Hdump, pprof, OTLP |
 | Chunks | one parsing task per chunk on a pool of `availableProcessors` threads (`StreamingChunkParser`) — a one-chunk fixture exercises one of them |
