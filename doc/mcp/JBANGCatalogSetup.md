@@ -14,18 +14,20 @@ jar's own `Main-Class`, or a launcher script in the repository, whose `//MAIN` n
 | Alias | `script-ref` | Runs |
 |---|---|---|
 | `jafar-shell` | `io.btrace:jafar-shell:<version>` | the jar's `Main-Class`, `io.jafar.shell.unified.Main` (the unified shell) |
-| `jafar-shell-latest` | `jafar-shell-latest.java` | `//DEPS io.btrace:jafar-shell:<version>-SNAPSHOT`, `//MAIN io.jafar.shell.unified.Main` |
+| `jafar-shell-latest` | `jafar-shell-latest.java` | `//DEPS io.btrace:jafar-shell:<next patch>-SNAPSHOT`, `//MAIN io.jafar.shell.unified.Main` |
 | `jfr-shell` | `jafar-shell.java` | `//DEPS io.btrace:jafar-shell:<version>`, `//MAIN io.jafar.shell.Main` (jfr-shell, JFR only) |
 | `jafar-mcp` | `io.btrace:jafar-mcp:<version>` | the jar's `Main-Class`, `io.jafar.mcp.Main` |
-| `jafar-mcp-latest` | `jafar-mcp-latest.java` | `//DEPS io.btrace:jafar-mcp:<version>-SNAPSHOT`, `//MAIN io.jafar.mcp.JafarMcpServer` |
+| `jafar-mcp-latest` | `jafar-mcp-latest.java` | `//DEPS io.btrace:jafar-mcp:<next patch>-SNAPSHOT`, `//MAIN io.jafar.mcp.JafarMcpServer` |
 | `jfr-mcp`, `jfr-mcp-latest` | the same `script-ref` as `jafar-mcp`, `jafar-mcp-latest` | the server's former name, kept so that commands and client configurations written for it keep working |
-| `jafar-tools-latest` | `jafar-tools-latest.java` | `//DEPS io.btrace:jafar-tools:<version>-SNAPSHOT`, `//MAIN io.jafar.tools.Main` |
+| `jafar-tools-latest` | `jafar-tools-latest.java` | `//DEPS io.btrace:jafar-tools:<next patch>-SNAPSHOT`, `//MAIN io.jafar.tools.Main` |
 | `btrace`, `btrace-latest` | `btrace.java`, `btrace-latest.java` | BTrace; not moved by jafar |
 
 The `-latest` launchers resolve snapshots from
 `https://central.sonatype.com/repository/maven-snapshots/` (their `//REPOS` line). Their
-`<version>-SNAPSHOT` is the plane's newest release plus `-SNAPSHOT`, the version main builds
-(`gradle/version-from-tag.gradle`).
+`<next patch>-SNAPSHOT` is the patch after the plane's newest release, the version main builds
+(`gradle/version-from-tag.gradle`): `0.30.1-SNAPSHOT` once `0.30.0` is released. Up to `0.30.0`
+main built `<version>-SNAPSHOT`, which Maven orders before the release; a wrapper still naming such
+a snapshot reads as behind (`scripts/jbang-catalog.sh status`), and the scheduled sync moves it.
 
 There is no `-dev` alias: the development snapshot's alias is `jafar-mcp-latest` (the catalog renamed
 `jfr-mcp-dev` to `jfr-mcp-latest` long before the server itself was renamed). The installer
@@ -52,9 +54,9 @@ then moves only that plane's files with `scripts/jbang-catalog.sh update` and pu
 
 | Plane | Files |
 |---|---|
-| shell | the `jafar-shell` alias (`io.btrace:jafar-shell:<version>`), `jafar-shell.java` (`<version>`), `jafar-shell-latest.java` (`<version>-SNAPSHOT`) |
-| mcp | the `jafar-mcp` alias and the `jfr-mcp` alias (both `io.btrace:jafar-mcp:<version>`), `jafar-mcp-latest.java` (`io.btrace:jafar-mcp:<version>-SNAPSHOT`) |
-| core | `jafar-tools-latest.java` (`<version>-SNAPSHOT`) |
+| shell | the `jafar-shell` alias (`io.btrace:jafar-shell:<version>`), `jafar-shell.java` (`<version>`), `jafar-shell-latest.java` (`<next patch>-SNAPSHOT`) |
+| mcp | the `jafar-mcp` alias and the `jfr-mcp` alias (both `io.btrace:jafar-mcp:<version>`), `jafar-mcp-latest.java` (`io.btrace:jafar-mcp:<next patch>-SNAPSHOT`) |
+| core | `jafar-tools-latest.java` (`<next patch>-SNAPSHOT`) |
 
 No entry moves down: a release older than what the catalog has (an older line's patch) leaves it
 as it is. When Central lags past the wait, the sync workflow below retries.

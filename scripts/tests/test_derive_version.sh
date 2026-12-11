@@ -2,7 +2,9 @@
 # test_derive_version.sh — hermetic tests for scripts/derive-version.sh (R5 on the gate).
 #
 # Pins the version gates the release workflow trusts: exactly-on-tag -> release
-# version, elsewhere -> <newest>-SNAPSHOT, plane isolation, the fallback for a
+# version, elsewhere -> <next patch after the newest>-SNAPSHOT (Maven orders
+# X.Y.Z-SNAPSHOT before X.Y.Z, so a build past release X.Y.Z must not be named
+# X.Y.Z-SNAPSHOT), plane isolation, the fallback for a
 # plane with no tags of its own, no tags at all -> 0.0.0-SNAPSHOT, and the
 # "newest anywhere, not just reachable" rule (plane tags may sit on release
 # branches main does not contain). Also pins the API-baseline modes
@@ -47,9 +49,13 @@ tag()     { git -C "$R" tag "$@"; }
 mkrepo; tag v1.2.3
 expect "on bare v tag: release version" "1.2.3" "$(cd "$R" && "$script")"
 
-# 2. Past the tag -> snapshot of the newest tag.
+# 2. Past the tag -> snapshot of the patch after the newest tag: it has to sort
+#    after release 1.2.3, which 1.2.3-SNAPSHOT does not.
 commit after
-expect "past the tag: snapshot" "1.2.3-SNAPSHOT" "$(cd "$R" && "$script")"
+expect "past the tag: snapshot of the next patch" "1.2.4-SNAPSHOT" "$(cd "$R" && "$script")"
+mkrepo; tag v0.30.9; commit after
+expect "next patch is numeric (0.30.9 -> 0.30.10)" "0.30.10-SNAPSHOT" "$(cd "$R" && "$script")"
+mkrepo; tag v1.2.3; commit after
 
 # 3. No tags at all -> 0.0.0-SNAPSHOT.
 mkrepo
@@ -58,11 +64,11 @@ expect "no tags: 0.0.0-SNAPSHOT" "0.0.0-SNAPSHOT" "$(cd "$R" && "$script")"
 # 4. Plane isolation: a core tag does not feed the shell plane, and vice versa.
 mkrepo; tag v1.2.3; commit after; tag core/v0.5.1
 expect "core plane: its own tag at HEAD is a release" "0.5.1" "$(cd "$R" && "$script" --plane core)"
-expect "shell plane: unaffected by core tag" "1.2.3-SNAPSHOT" "$(cd "$R" && "$script" --plane shell)"
+expect "shell plane: unaffected by core tag" "1.2.4-SNAPSHOT" "$(cd "$R" && "$script" --plane shell)"
 
 # 5. Fallback: a plane with no tags of its own rides the newest bare vX.Y.Z.
 mkrepo; tag v1.2.3; commit after
-expect "untagged plane rides the shell line" "1.2.3-SNAPSHOT" "$(cd "$R" && "$script" --plane mcp)"
+expect "untagged plane rides the shell line" "1.2.4-SNAPSHOT" "$(cd "$R" && "$script" --plane mcp)"
 
 # 6. Newest tag anywhere in the repo, not just reachable from HEAD.
 mkrepo; tag v1.2.3; commit after
@@ -70,7 +76,7 @@ git -C "$R" checkout -q -b side
 commit side-change
 tag v1.2.4
 git -C "$R" checkout -q main
-expect "unreachable newer tag still counts" "1.2.4-SNAPSHOT" "$(cd "$R" && "$script")"
+expect "unreachable newer tag still counts" "1.2.5-SNAPSHOT" "$(cd "$R" && "$script")"
 expect "--newest sees the newest anywhere" "1.2.4" "$(cd "$R" && "$script" --newest)"
 
 # 7. Non-release tags (untagged-* etc.) are never mistaken for versions.

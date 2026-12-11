@@ -220,7 +220,7 @@ dependencies {
 ```
 
 For the repository's current code (`@GenerateJfrType` below needs it), publish the parser from the
-same checkout and depend on the repository's version (e.g. `0.29.0-SNAPSHOT`, as in the jar's
+same checkout and depend on the repository's version (e.g. `0.30.1-SNAPSHOT`, as in the jar's
 name) with `mavenLocal()`, as the
 [Typed API tutorial](doc/parser/TypedAPITutorial.md#generating-the-interface-from-your-event-class)
 shows:
@@ -933,7 +933,8 @@ you which parser it got. Backend and LLM plugins resolve the shell's interfaces 
 they release independently unless the SPI breaks - then every SPI-consuming plane tags the same
 day, each with its own number.
 
-Development builds report `<newest tag of the plane>-SNAPSHOT`; the full process, including the
+Development builds report the patch after the plane's newest tag, `-SNAPSHOT` (`0.30.1-SNAPSHOT`
+after `v0.30.0`, so that they sort after that release); the full process, including the
 bootstrap of the plane tags and emergency releases, is in [RELEASING.md](RELEASING.md).
 
 ## Contributing
