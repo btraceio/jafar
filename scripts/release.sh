@@ -91,7 +91,7 @@ echo "Branch OK: $CURRENT_BRANCH"
 # scripts/derive-version.sh): the project version comes from git tags, never
 # from a number baked into a build script. The newest vX.Y.Z tag in the repo is
 # the base for the next release, and after tagging, main and release branches
-# automatically report <base's next patch>-SNAPSHOT. No version numbers are edited anywhere
+# automatically report <base's next minor>-SNAPSHOT. No version numbers are edited anywhere
 # in this script.
 
 echo "--- Detecting current version (plane $PLANE) ---"
@@ -207,7 +207,7 @@ echo "--- GitHub release: created by the release workflow from CHANGELOG.md ---"
 # ── 8. Post-release ────────────────────────────────────────────────────────
 
 # No post-release version bump: main and release branches derive their
-# development version (<latest tag's next patch>-SNAPSHOT) from git automatically via
+# development version (<latest tag's next minor>-SNAPSHOT) from git automatically via
 # gradle/version-from-tag.gradle, and the release workflow commits the
 # jfr-shell-plugins.json catalog update to main (see RELEASING.md).
 

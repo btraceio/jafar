@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Development builds are versioned after the newest release, not before it.** A build that is
   not on a release tag was `<newest tag>-SNAPSHOT`, so main kept publishing `0.30.0-SNAPSHOT`
   after `0.30.0` was released, and Maven orders `X.Y.Z-SNAPSHOT` before `X.Y.Z`. It is now the
-  patch after the plane's newest tag: `0.30.1-SNAPSHOT` after `v0.30.0`
+  minor after the plane's newest tag: `0.31.0-SNAPSHOT` after `v0.30.0`
   (`gradle/version-from-tag.gradle`, `scripts/derive-version.sh`). The JBang `-latest` wrappers
   follow (`scripts/jbang-catalog.sh`), and a wrapper still naming the former form reads as behind,
   so the scheduled catalog sync moves it

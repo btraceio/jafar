@@ -5,7 +5,7 @@ plugins {
 }
 
 // Version is derived from git release tags (gradle/version-from-tag.gradle):
-// exactly on vX.Y.Z -> X.Y.Z, otherwise X.Y.(Z+1)-SNAPSHOT (the patch after the
+// exactly on vX.Y.Z -> X.Y.Z, otherwise X.(Y+1).0-SNAPSHOT (the minor after the
 // newest tag, so a development build sorts after that release). Releasing is done by
 // tagging; no version numbers are edited (see RELEASING.md).
 apply from: rootProject.file('gradle/version-from-tag.gradle')

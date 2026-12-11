@@ -7,16 +7,18 @@ set -euo pipefail
 # Prints the version derived from git release tags, per version plane:
 #
 #   exactly on the plane's tag     -> X.Y.Z            (release build)
-#   elsewhere, tags exist          -> X.Y.(Z+1)-SNAPSHOT (development build): the
-#                                     patch after the plane's newest tag X.Y.Z
+#   elsewhere, tags exist          -> X.(Y+1).0-SNAPSHOT (development build): the
+#                                     minor after the plane's newest tag X.Y.Z
 #   no tags for the plane          -> falls back to the newest bare vX.Y.Z tag
-#                                     (its next patch, -SNAPSHOT), or 0.0.0-SNAPSHOT
+#                                     (its next minor, -SNAPSHOT), or 0.0.0-SNAPSHOT
 #
-# Why the next patch and not the newest tag itself: Maven orders X.Y.Z-SNAPSHOT
+# Why the next minor and not the newest tag itself: Maven orders X.Y.Z-SNAPSHOT
 # BEFORE X.Y.Z, so a development build named after the release it follows reads
 # as older than that release to every resolver and version comparison. The next
-# patch is the lowest number that is newer than the newest release and not newer
-# than whatever is released next (patch, minor or major).
+# minor, because that is what main releases next: patches are not regularly
+# released, and when one is (X.Y.(Z+1), from a release/X.Y._ branch) main's
+# development version X.(Y+1).0-SNAPSHOT is unchanged by it and still sorts
+# after it.
 #
 # Modes besides the default (all take --plane P):
 #   --newest        -> the newest plane version, X.Y.Z (0.0.0 when none)
@@ -114,12 +116,12 @@ newest_plane_tag() {
     fi
 }
 
-# next_patch X.Y.Z -> X.Y.(Z+1): the base of the development version that follows
+# next_minor X.Y.Z -> X.(Y+1).0: the base of the development version that follows
 # release X.Y.Z. 10# keeps a part with a leading zero decimal.
-next_patch() {
+next_minor() {
     local major minor patch
     IFS=. read -r major minor patch <<<"$1"
-    printf '%s.%s.%s\n' "$major" "$minor" "$((10#$patch + 1))"
+    printf '%s.%s.0\n' "$major" "$((10#$minor + 1))"
 }
 
 # newest_qualifying_tag <re> <glob> <excluded>: print the newest tag (sort
@@ -201,12 +203,12 @@ if EXACT=$(git describe --tags --exact-match --match "$MATCH_GLOB" 2>/dev/null);
     fi
 fi
 
-# 2. The patch after the newest well-formed tag of this plane anywhere in the
+# 2. The minor after the newest well-formed tag of this plane anywhere in the
 #    repo -> dev version. No release tag at all stays 0.0.0-SNAPSHOT: there is
 #    no release for it to sort after.
 NEWEST=$(newest_plane_tag)
 if [[ "$NEWEST" == "0.0.0" ]]; then
     printf '0.0.0-SNAPSHOT\n'
 else
-    printf '%s-SNAPSHOT\n' "$(next_patch "$NEWEST")"
+    printf '%s-SNAPSHOT\n' "$(next_minor "$NEWEST")"
 fi

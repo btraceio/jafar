@@ -220,7 +220,7 @@ build both from this repository:
 ```
 
 Then, in your project's `build.gradle` (`<version>` is the repository's version, e.g.
-`0.30.1-SNAPSHOT`, as in the jar's file name):
+`0.31.0-SNAPSHOT`, as in the jar's file name):
 
 ```gradle
 plugins { id 'application' }

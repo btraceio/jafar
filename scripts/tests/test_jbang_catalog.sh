@@ -11,8 +11,8 @@
 # and the one -latest wrapper still pin io.btrace:jfr-mcp. The first mcp update has to rewrite the
 # artifactId under both names, and status has to read that catalog as current at its version.
 #
-# The -latest wrappers name the plane's development version, the patch after the release
-# (0.30.0 -> 0.30.1-SNAPSHOT), as main derives it. The fixture's wrappers are in the form main
+# The -latest wrappers name the plane's development version, the minor after the release
+# (0.30.0 -> 0.31.0-SNAPSHOT), as main derives it. The fixture's wrappers are in the form main
 # built up to 0.30.0, <release>-SNAPSHOT, which Maven orders before the release and which main no
 # longer publishes: a wrapper left in that form has to read as behind, and be moved.
 set -euo pipefail
@@ -85,7 +85,7 @@ expect "status: a plane with no catalog files is current" "current" "$("$script"
 catalog
 "$script" update "$work/c" shell 0.30.0
 expect "shell moves only the shell's files" \
-    "io.btrace:jafar-shell:0.30.0 io.btrace:jfr-mcp:0.29.0 io.btrace:jfr-mcp:0.29.0 //DEPS io.btrace:jafar-shell:0.30.0 //DEPS io.btrace:jafar-shell:0.30.1-SNAPSHOT //DEPS io.btrace:jfr-mcp:0.29.0-SNAPSHOT //DEPS io.btrace:jafar-tools:0.29.0-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
+    "io.btrace:jafar-shell:0.30.0 io.btrace:jfr-mcp:0.29.0 io.btrace:jfr-mcp:0.29.0 //DEPS io.btrace:jafar-shell:0.30.0 //DEPS io.btrace:jafar-shell:0.31.0-SNAPSHOT //DEPS io.btrace:jfr-mcp:0.29.0-SNAPSHOT //DEPS io.btrace:jafar-tools:0.29.0-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
     "$(state)"
 expect "status: shell current after update" "current" "$("$script" status "$work/c" shell 0.30.0)"
 expect "shell update keeps //MAIN and the other //DEPS lines" \
@@ -95,7 +95,7 @@ expect "shell update keeps //MAIN and the other //DEPS lines" \
 catalog
 "$script" update "$work/c" mcp 0.30.0
 expect "mcp moves only the mcp's files" \
-    "io.btrace:jafar-shell:0.29.0 io.btrace:jafar-mcp:0.30.0 io.btrace:jafar-mcp:0.30.0 //DEPS io.btrace:jafar-shell:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0-SNAPSHOT //DEPS io.btrace:jafar-mcp:0.30.1-SNAPSHOT //DEPS io.btrace:jafar-tools:0.29.0-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
+    "io.btrace:jafar-shell:0.29.0 io.btrace:jafar-mcp:0.30.0 io.btrace:jafar-mcp:0.30.0 //DEPS io.btrace:jafar-shell:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0-SNAPSHOT //DEPS io.btrace:jafar-mcp:0.31.0-SNAPSHOT //DEPS io.btrace:jafar-tools:0.29.0-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
     "$(state)"
 expect "mcp update keeps the other aliases' fields" \
     "$(jq -S 'del(.aliases["jafar-mcp"], .aliases["jfr-mcp"])' "$work/before/jbang-catalog.json")" \
@@ -109,13 +109,13 @@ first="$(state)"
 expect "mcp update is idempotent once the artifactId is jafar-mcp" "$first" "$(state)"
 "$script" update "$work/c" mcp 0.31.0
 expect "a later mcp update moves the jafar-mcp coordinates" \
-    "io.btrace:jafar-mcp:0.31.0 io.btrace:jafar-mcp:0.31.0 //DEPS io.btrace:jafar-mcp:0.31.1-SNAPSHOT" \
+    "io.btrace:jafar-mcp:0.31.0 io.btrace:jafar-mcp:0.31.0 //DEPS io.btrace:jafar-mcp:0.32.0-SNAPSHOT" \
     "$(state | cut -d' ' -f2,3,8,9)"
 
 # A catalog whose aliases and wrapper still name io.btrace:jfr-mcp, the artifactId up to 0.30.0:
 # status compares versions only, so with the wrapper at the development version it is current
 catalog
-printf '//JAVA 26+\n//DEPS io.btrace:jfr-mcp:0.29.1-SNAPSHOT\n//MAIN io.jafar.mcp.JafarMcpServer\n' > "$work/c/jafar-mcp-latest.java"
+printf '//JAVA 26+\n//DEPS io.btrace:jfr-mcp:0.30.0-SNAPSHOT\n//MAIN io.jafar.mcp.JafarMcpServer\n' > "$work/c/jafar-mcp-latest.java"
 expect "status: io.btrace:jfr-mcp under both names at the release is current" "current" \
     "$("$script" status "$work/c" mcp 0.29.0)"
 
@@ -129,11 +129,14 @@ for p in shell mcp core; do
     "$script" update "$work/c" "$p" 0.29.0
     expect "  and current after the update" "current" "$("$script" status "$work/c" "$p" 0.29.0)"
 done
-expect "  which moved the three wrappers to the next patch and nothing else" \
-    "io.btrace:jafar-shell:0.29.0 io.btrace:jafar-mcp:0.29.0 io.btrace:jafar-mcp:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0 //DEPS io.btrace:jafar-shell:0.29.1-SNAPSHOT //DEPS io.btrace:jafar-mcp:0.29.1-SNAPSHOT //DEPS io.btrace:jafar-tools:0.29.1-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
+expect "  which moved the three wrappers to the next minor and nothing else" \
+    "io.btrace:jafar-shell:0.29.0 io.btrace:jafar-mcp:0.29.0 io.btrace:jafar-mcp:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0 //DEPS io.btrace:jafar-shell:0.30.0-SNAPSHOT //DEPS io.btrace:jafar-mcp:0.30.0-SNAPSHOT //DEPS io.btrace:jafar-tools:0.30.0-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
     "$(state)"
-expect "the next patch is numeric (0.30.9 -> 0.30.10-SNAPSHOT)" "1" \
-    "$("$script" update "$work/c" core 0.30.9 && grep -c '^//DEPS io.btrace:jafar-tools:0.30.10-SNAPSHOT$' "$work/c/jafar-tools-latest.java")"
+expect "a patch release leaves the wrapper at the same development version" "current" \
+    "$("$script" status "$work/c" core 0.29.1)"
+catalog
+expect "the next minor is numeric (0.9.7 -> 0.10.0-SNAPSHOT)" "1" \
+    "$(printf '//DEPS io.btrace:jafar-tools:0.8.0-SNAPSHOT\n' > "$work/c/jafar-tools-latest.java"; "$script" update "$work/c" core 0.9.7 && grep -c '^//DEPS io.btrace:jafar-tools:0.10.0-SNAPSHOT$' "$work/c/jafar-tools-latest.java")"
 
 # A wrapper moved past the development version by hand stays where it is
 catalog
@@ -155,7 +158,7 @@ expect "  and the update brings it along" "io.btrace:jafar-mcp:0.30.0" \
 catalog
 "$script" update "$work/c" core 0.30.0
 expect "core moves only jafar-tools-latest" \
-    "io.btrace:jafar-shell:0.29.0 io.btrace:jfr-mcp:0.29.0 io.btrace:jfr-mcp:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0-SNAPSHOT //DEPS io.btrace:jfr-mcp:0.29.0-SNAPSHOT //DEPS io.btrace:jafar-tools:0.30.1-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
+    "io.btrace:jafar-shell:0.29.0 io.btrace:jfr-mcp:0.29.0 io.btrace:jfr-mcp:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0 //DEPS io.btrace:jafar-shell:0.29.0-SNAPSHOT //DEPS io.btrace:jfr-mcp:0.29.0-SNAPSHOT //DEPS io.btrace:jafar-tools:0.31.0-SNAPSHOT //DEPS io.btrace:btrace-client:2.2.6" \
     "$(state)"
 expect "status: core current after update" "current" "$("$script" status "$work/c" core 0.30.0)"
 
@@ -193,7 +196,7 @@ catalog
 cp -r "$work/c" "$work/ahead"
 expect "status: shell ahead of an older release" "ahead 0.30.0" "$("$script" status "$work/c" shell 0.29.0)"
 expect "status: mcp ahead of an older release" "ahead 0.30.0" "$("$script" status "$work/c" mcp 0.29.1)"
-expect "status: core ahead of an older release" "ahead jafar-tools-latest.java at 0.30.1-SNAPSHOT" "$("$script" status "$work/c" core 0.29.0)"
+expect "status: core ahead of an older release" "ahead jafar-tools-latest.java at 0.31.0-SNAPSHOT" "$("$script" status "$work/c" core 0.29.0)"
 expect "status compares numerically (0.30.0 is ahead of 0.9.0)" "ahead 0.30.0" "$("$script" status "$work/c" shell 0.9.0)"
 for p in shell mcp core; do "$script" update "$work/c" "$p" 0.29.0 >/dev/null; done
 expect "update never moves a plane down" "" "$(diff -r "$work/ahead" "$work/c")"
@@ -219,10 +222,10 @@ done
 
 # CRLF wrappers: current reads as current, and an update keeps the CR
 catalog
-printf '//JAVA 26+\r\n//DEPS io.btrace:jafar-tools:0.30.1-SNAPSHOT\r\n//MAIN io.jafar.tools.Main\r\n' > "$work/c/jafar-tools-latest.java"
+printf '//JAVA 26+\r\n//DEPS io.btrace:jafar-tools:0.31.0-SNAPSHOT\r\n//MAIN io.jafar.tools.Main\r\n' > "$work/c/jafar-tools-latest.java"
 expect "a CRLF wrapper at the development version is current" "current" "$("$script" status "$work/c" core 0.30.0)"
 "$script" update "$work/c" core 0.31.0
-expect "an update keeps the CR of a CRLF wrapper" "1" "$(grep -c $'^//DEPS io.btrace:jafar-tools:0.31.1-SNAPSHOT\r$' "$work/c/jafar-tools-latest.java")"
+expect "an update keeps the CR of a CRLF wrapper" "1" "$(grep -c $'^//DEPS io.btrace:jafar-tools:0.32.0-SNAPSHOT\r$' "$work/c/jafar-tools-latest.java")"
 
 # Both workflows make their catalog edits through this script, the sync for every plane
 sync="$repo/.github/workflows/sync-jbang-catalog.yml"

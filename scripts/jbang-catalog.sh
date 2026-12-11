@@ -20,7 +20,7 @@
 #          and jfr-mcp-latest aliases both run
 #   core   jafar-tools-latest.java (<dev>); the plane has no pinned alias
 # <dev> is the plane's development version as main derives it (gradle/version-from-tag.gradle):
-# the patch after the release, -SNAPSHOT (0.30.0 -> 0.30.1-SNAPSHOT). Up to 0.30.0 main built
+# the minor after the release, -SNAPSHOT (0.30.0 -> 0.31.0-SNAPSHOT). Up to 0.30.0 main built
 # <v>-SNAPSHOT, and the wrappers named that; main no longer publishes it, so a wrapper still naming
 # a snapshot lower than <dev> makes the plane "behind" and the next update moves it. Any other
 # plane has no catalog files: its status is "current" and update changes nothing. Used by
@@ -73,14 +73,14 @@ compare() {
     if [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; then echo lt; else echo gt; fi
 }
 
-# X.Y.Z -> X.Y.(Z+1): the base of the development version that follows release X.Y.Z
-# (scripts/derive-version.sh, next_patch)
-next_patch() {
+# X.Y.Z -> X.(Y+1).0: the base of the development version that follows release X.Y.Z
+# (scripts/derive-version.sh, next_minor)
+next_minor() {
     local major minor patch
     IFS=. read -r major minor patch <<<"$1"
-    printf '%s.%s.%s\n' "$major" "$minor" "$((10#$patch + 1))"
+    printf '%s.%s.0\n' "$major" "$((10#$minor + 1))"
 }
-dev_base=$(next_patch "$version")
+dev_base=$(next_minor "$version")
 
 # The plane's -latest wrapper and the artifactIds its //DEPS line may carry
 latest_file() {
