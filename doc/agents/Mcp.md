@@ -105,6 +105,21 @@ filtering, and takes a value at or after that start as an epoch timestamp alread
 unconverted, and the tests only checked that `timeWindow` echoed them, not that anything was
 selected.
 
+**`jfr_open` takes `index: true`, and the recording index serves every tool that counts.**
+With it, `jfr_open` keeps a valid index of the recording in the user cache or builds one in one
+header pass (`IndexCommands.build`, shared with `jfr-shell index`) and adds an `index` object to
+its result: `status` `valid`, `built` or `failed`, `file`, `chunks`, `eventTypes`, `events`,
+`builder`, `buildMillis` and `detail` (why it failed, or what the cache held before). The session
+opens whatever happens to the index; without the argument the response is unchanged. The server
+reads recordings through `JfrPathEvaluator`'s default source, so every count answered from a valid
+index elsewhere is answered from it here too: `count()` without a filter or with `startTime` bounds
+only, `jfr_list_types` with `scan`, `jfr_summary` and the detectors behind the analyses; counting
+passes build it as a by-product. The server takes `-Djafar.index`, `-Djafar.index.dir` and
+`-Djafar.index.sidecar` like the shells ([Usage](../cli/Usage.md#the-recording-index)); the stdio
+test harness gives it an index directory under its own root. A schema change here is a contract
+change: regenerate `src/test/resources/mcp-contract.json` with `./gradlew :jfr-mcp:exportMcpContract`
+and copy `build/mcp-contract/mcp-contract.json` over it (`ToolCatalogSnapshotTest` compares them).
+
 See [jfr-mcp/README.md](../../jfr-mcp/README.md) and [doc/mcp/Tutorial.md](../../doc/mcp/Tutorial.md) for full documentation.
 
 ## Claude Code Plugin (`btraceio/agent-plugins`, a separate repository)

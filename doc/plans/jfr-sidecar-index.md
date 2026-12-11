@@ -1,14 +1,19 @@
 # JFR sidecar index: persisted per-chunk statistics for a recording
 
 Status: design accepted 2026-11-26; every decision in section 14 was taken as recommended. Phases
-0, 1 and 2 (section 13, tasks 0.1 to 2.3) are implemented: `RecordingIndex`, `ChunkStats`,
-`buildIndex()` and `withIndex()` in parser-core, `io.jafar.shell.index` in shell-core. Phase 3
-(the `index` commands, the `jfr_open` argument, the documentation pass) is not. Where the
-implementation went beyond or against this text: an index is also built on a counting pass of
-named types (`count()`), not only of all types, since section 7.1 counts `countEvents` among the
-passes that make it close to free; a sidecar is read only through an explicit call, no setting
-turns it on yet; and `StartTimeBounds` had to widen its bounds by one double step (see the
-CHANGELOG), which the differential test of section 9 found. Step 4 of "JFR as a query engine"; steps 1
+0 to 3 (section 13, tasks 0.1 to 3) are implemented: `RecordingIndex`, `ChunkStats`,
+`buildIndex()` and `withIndex()` in parser-core; `io.jafar.shell.index` in shell-core; the `index`
+and `index status` commands (jfr-shell's command line, both interactive shells, the TUI) and
+`jfr_open`'s `index` argument; the ranged `count()` of section 8; the documentation pass
+([JFRPath.md](../cli/JFRPath.md#the-recording-index), [Usage.md](../cli/Usage.md#the-recording-index)).
+Phase 4 is not. Where the implementation went beyond or against this text: an index is also built
+on a counting pass of named types (`count()`), not only of all types, since section 7.1 counts
+`countEvents` among the passes that make it close to free; `StartTimeBounds` had to widen its
+bounds by one double step (see the CHANGELOG), which the differential test of section 9 found, and
+the ranged count narrows by the same step; a sidecar is read with `-Djafar.index.sidecar=true`
+under the trust rule recorded in section 14 (the 2026-12-11 amendment); and a
+chunk counted from the index is not decoded, so an event whose payload would fail to decode is
+counted where the scan fails the query, as `count()` without a filter already did (section 9). Step 4 of "JFR as a query engine"; steps 1
 and 2 (type filter, time-range chunk pruning) are implemented
 ([jfrpath-predicate-pushdown.md](jfrpath-predicate-pushdown.md), sections 10 and 11). The numbers
 in section 3.3 come from throwaway code that was not committed; every other number is cited.
@@ -338,7 +343,7 @@ the wins section 3.2 shows.
 | 2.1 | shell-core | `io.jafar.shell.index`: location, identity checks, atomic write, trust rules | 4 |
 | 2.2 | shell-core | `handleTypes`/`forEachMatching` pass the index; `count()`, `countAllEventTypes`, `TypeDiscovery`, TUI summary answer from it | 2 on both readers; 5 |
 | 2.3 | jfr-shell | `EventCountCache` moves onto the store and is deleted | its test, retargeted |
-| 3 | jfr-shell, jfr-mcp, docs | `index`, `index status`; `jfr_open` argument; `doc/cli/JFRPath.md`, changelog | R1: the queries of section 8 typed into the fat jars and timed on the 4.16 GB file against `MultiGbQueries.md` section 2 |
+| 3 (done) | jfr-shell, jfr-mcp, docs | `index`, `index status`; `jfr_open` argument; `doc/cli/JFRPath.md`, changelog; the ranged `count()` of section 8; the sidecar setting | R1: the queries of section 8 typed into the fat jars and timed on the 4.16 GB file against `MultiGbQueries.md` section 2 (done: its section 7.2) |
 | 4 | later | incremental extension for grown files; constant-pool sets (4.2) | |
 
 ## 14. Decisions
@@ -348,6 +353,16 @@ the wins section 3.2 shows.
 **Amended 2026-12-06 with the maintainer (O1):** the index is also built on a counting pass for named
 types (`count()` of one or more types), not only on full header passes. Phase 2 needed it: without it
 a plain `count()` never creates an index before phase 3's explicit `index` command.
+
+**Amended 2026-12-11 with the maintainer (phase 3; open decisions 2 and 3 of #363, as recommended):**
+a `count()` whose filter tests only `startTime` counts the chunks wholly inside its range from the
+index (section 8), deciding on each type's own minimum and maximum start time in the chunk and
+narrowing the range by the double step the filter cannot resolve; and a setting,
+`jafar.index.sidecar`, off by default, reads a sidecar when the cache has no valid index. Trust
+rule, chosen while implementing phase 3 and not yet reviewed by the maintainer: the sidecar must pass every check a cached index passes, be a regular file, and let nobody
+write it who cannot already write the recording (owned by the user or the recording's owner;
+group- or world-writable only where the recording is, for the group the same group). The result
+names the index that answered (`index status`, the debug log).
 
 | # | Question | Recommendation |
 |---|---|---|

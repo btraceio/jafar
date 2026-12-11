@@ -24,7 +24,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer from a valid index and build it when there is none; every JfrPath query on named types
   skips chunks by it. Results are the same as without an index (differential tests on every JFR
   fixture in the repository, both untyped readers). `-Djafar.index=false` turns it off. The
-  `index` commands and a `jfr_open` argument (phase 3) are not part of this change
+  `index` commands and the `jfr_open` argument are phase 3, below
+- **Recording index, phase 3.** `jfr-shell index [--sidecar] <recording>` builds a recording's
+  index (or keeps a valid one) in the user cache and says what it did; `jfr-shell index status
+  <recording>` shows which index a query would use, why the cache or the sidecar does not answer,
+  and the builder and contents of the one that does. Both are interactive commands too, in
+  jfr-shell, jafar-shell and the TUI (`index`, `index status`). jafar-mcp's `jfr_open` takes
+  `index: true` to build it on open and reports the outcome in an `index` object. A `count()`
+  whose filter tests only `startTime` now counts the chunks in which every event of the type
+  starts inside the range from the index, without reading them, skips those in which none can,
+  and reads only the chunks the range cuts through; whether a chunk is inside is decided on the
+  type's own start times in it, one double step inside the bound, so the result is the scan's
+  (differential tests at every chunk boundary and per-type minimum and maximum, including
+  `tck-test.jfr`'s `datadog.HeapLiveObject`, whose events start up to 36 minutes before their
+  chunk). On a 4.16 GB recording a count whose range holds every chunk took 1.18-1.38 s against
+  6.50-7.28 s without the index; a range that cuts through every chunk is not faster
+  ([MultiGbQueries.md](doc/performance/MultiGbQueries.md) section 7.2). `-Djafar.index.sidecar=true`
+  (off by default) reads `<recording>.jfri` beside the recording when the cache has no valid
+  index, if it passes the same identity checks and nobody can write it who cannot write the
+  recording; `index --sidecar` writes one. The debug log and `index status` name the index file
+  that answered (`cache <file>` or `sidecar <file>`)
 
 ### Changed
 - **`EventCountCache` is gone.** `ask`'s per-type event counts persist across sessions through the
