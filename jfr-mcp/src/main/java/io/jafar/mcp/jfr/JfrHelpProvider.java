@@ -433,7 +433,9 @@ public final class JfrHelpProvider {
 
         Start every JFR workflow with `jfr_open`: give it the recording path (and, when useful, an
         alias), then pass the returned session id or alias to the tools below. Use `jfr_close` when
-        the investigation is finished.
+        the investigation is finished. For a large recording you will count in more than once, pass
+        `index: true`: one pass over the event headers builds the recording's index, and later
+        counts (no filter, or startTime bounds only) are answered from it.
 
         ## CPU Profiling Tools
 

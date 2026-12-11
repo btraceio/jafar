@@ -39,6 +39,54 @@ class McpEndToEndTest {
     }
   }
 
+  /**
+   * {@code jfr_open} with {@code index: true} through the real transport: the first open builds and
+   * stores the recording's index in the server's index directory, the next finds it valid, and a
+   * ranged count gives the same answer as with the index file removed.
+   */
+  @Test
+  @Timeout(120)
+  void openWithIndexBuildsThenFindsTheIndex() throws Exception {
+    try (McpStdioProcessHarness mcp = new McpStdioProcessHarness("open-index")) {
+      Path recording = mcp.root().resolve("indexed.jfr");
+      Files.copy(findTestJfr(), recording);
+      JsonNode first =
+          mcp.contentJson(
+              mcp.call("jfr_open", Map.of("path", recording.toString(), "index", true)));
+      org.junit.jupiter.api.Assertions.assertEquals(
+          "built", first.at("/index/status").asString(), first::toString);
+      Path file = Path.of(first.at("/index/file").asString());
+      org.junit.jupiter.api.Assertions.assertTrue(
+          file.startsWith(mcp.indexDir()) && Files.isRegularFile(file), first::toString);
+      org.junit.jupiter.api.Assertions.assertTrue(
+          first.at("/index/chunks").asInt() > 0, first::toString);
+
+      JsonNode second =
+          mcp.contentJson(
+              mcp.call(
+                  "jfr_open",
+                  Map.of("path", recording.toString(), "alias", "again", "index", true)));
+      org.junit.jupiter.api.Assertions.assertEquals(
+          "valid", second.at("/index/status").asString(), second::toString);
+
+      JsonNode plain = mcp.contentJson(mcp.call("jfr_open", Map.of("path", recording.toString())));
+      org.junit.jupiter.api.Assertions.assertTrue(
+          plain.path("index").isMissingNode(), "no index work unless asked: " + plain);
+
+      String query = "events/jdk.ExecutionSample[startTime > 0] | count()";
+      long indexed =
+          mcp.contentJson(mcp.call("jfr_query", Map.of("query", query, "sessionId", "again")))
+              .at("/results/0/count")
+              .asLong();
+      Files.delete(file);
+      long scanned =
+          mcp.contentJson(mcp.call("jfr_query", Map.of("query", query, "sessionId", "again")))
+              .at("/results/0/count")
+              .asLong();
+      org.junit.jupiter.api.Assertions.assertEquals(scanned, indexed);
+    }
+  }
+
   @Test
   @Timeout(120)
   void serverSurvivesUseMethodAfterOpen() throws Exception {
