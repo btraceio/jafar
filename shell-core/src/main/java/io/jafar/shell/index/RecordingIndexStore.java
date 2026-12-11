@@ -285,6 +285,19 @@ public final class RecordingIndexStore {
     return result;
   }
 
+  /**
+   * Looks up {@code recording}'s index in the cache directory only, never in a sidecar: what the
+   * {@code index} command keeps or replaces.
+   *
+   * @param recording a recording path
+   * @return the outcome, never {@code null}
+   */
+  public Lookup lookupCache(Path recording) {
+    Lookup result = doLookup(recording);
+    log(recording, result);
+    return result;
+  }
+
   private static void log(Path recording, Lookup result) {
     if (LOG.isDebugEnabled()) {
       LOG.debug(

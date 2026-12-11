@@ -27,6 +27,7 @@ public final class CommandCompleter implements ContextCompleter {
     "chunks",
     "chunk",
     "cp",
+    "index",
     "set",
     "let",
     "vars",

@@ -319,6 +319,7 @@ public final class ShellCompleter implements Completer {
     candidates.add(new Candidate("chunks"));
     candidates.add(new Candidate("chunk"));
     candidates.add(new Candidate("cp"));
+    candidates.add(new Candidate("index"));
     candidates.add(new Candidate("ask"));
     candidates.add(new Candidate("as-query"));
     candidates.add(new Candidate("explain"));
