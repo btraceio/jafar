@@ -22,7 +22,8 @@ Line numbers refer to `6e7e8c6a` (main, 2026-11-26).
 - **Every sample weighs 1.** `samples.increment()` and `merge(frame, 1L, …)`
   (`JfrCompare.java:201,214,217`). Shares are count shares (`share()`, `:534-536`). A
   `datadog.ExecutionSample` has a `weight` field (it shows as a column in
-  `jfr-shell show … datadog.ExecutionSample`), but the compare ignores it today.
+  `jfr-shell show … datadog.ExecutionSample`), but the compare ignores it today. (Changed by D6 on
+  2026-12-11; section 10.)
 - **Duration** is the time from the first sample's start to the last sample's start
   (`:229-235`), not the length of the recording.
 - **Truncation** is the JFR `stackTrace.truncated` flag, counted only when inclusive frames are
@@ -314,7 +315,9 @@ The tests:
    Today's warn-only path for two JFR event types of the same kind stays as it is.
 6. **D6. Datadog `weight`.** Options: (a) keep counting events; (b) weight shares by `weight`.
    *Recommend (a) in v1:* it keeps `jfr_compare` unchanged. Revisit it together with the
-   weighted-significance work.
+   weighted-significance work. *Decided 2026-12-11: (b)*, with each event still one observation,
+   and widened to `jdk.ObjectAllocationSample` and async-profiler's `profiler.WallClockSample`
+   ([sample-weights.md](sample-weights.md), section 10).
 7. **D7. OTLP scope in v1.** Options: (a) pprof only, OTLP in a follow-up; (b) both. *Recommend
    (a).* The OTLP shell has open questions (section 8: index base, empty `values`, multiple values)
    that should be settled against a real exporter's output first, and there is no OTLP fixture
@@ -457,12 +460,22 @@ Open (not changed; each needs a decision):
 - **async-profiler's wall profile is named `cpu/count`** by `jfrconv --wall`. The reader cannot tell
   it from a CPU profile, so CPU against wall is not refused. Options: (a) document it (done in
   `Usage.md`); (b) guess wall from the stacks. Recommended: (a), and an upstream report.
-- **async-profiler's JFR wall events** (`profiler.WallClockSample`) are not a JFR sample type, so
-  `ap-wall.jfr` lists none; each event carries a `samples` count (300 events, 945 samples in the
-  pprof conversion), so counting one per event would be wrong. Needs the weighting decision (D6).
+
+Decided 2026-12-11 with the maintainer (D6, [sample-weights.md](sample-weights.md)), and done:
+
+- **async-profiler's JFR wall events** (`profiler.WallClockSample`) are a `WALL` sampler, weighed
+  and counted by their `samples` field, and picked when a recording has no other sample type
+  (A2). `ap-wall.jfr` (296 events) gives 945 samples and the same frame counts as its pprof
+  conversion; that conversion's column is named `cpu`, so the pair needs
+  `--allow-mixed-samplers`.
+- **`jdk.ObjectAllocationSample` and `datadog.ExecutionSample`** are weighed by their `weight`
+  field, one observation per event (B2); the allocation sample is an `ALLOC_BYTES` sampler.
 - **An allocation profile's leaf is the allocated class** in async-profiler's pprof (`byte[]`,
-  `java.lang.String`); a JFR allocation event's leaf is the allocating method. Self-time rows of a
-  JFR-against-pprof allocation compare do not line up.
+  `java.lang.String`) and agent OTLP (`byte[]_[i]`); a JFR allocation event's leaf is the
+  allocating method. The readers now drop that frame when every stack of an `allocations` or
+  `object_sampler` profile ends in a class-shaped name at line 0 that is never a caller (C2).
+  `ap-alloc.jfr` and its pprof conversion agree frame for frame; `jfrconv -o otlp` writes no such
+  frame, and nothing is dropped from it.
 
 ## 11. OTLP, checked against async-profiler (2026-11-27)
 

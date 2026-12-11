@@ -41,6 +41,7 @@ $AP/bin/jfrconv -o otlp ap-cpu.jfr conv-cpu.otlp             # ... and converted
 $AP/bin/jfrconv --cpu -o pprof ap-cpu.jfr conv-cpu.pprof      # ... and to pprof
 $AP/bin/jfrconv -o otlp ap-multi.jfr conv-multi-cpu.otlp      # the default is --cpu
 $AP/bin/jfrconv --wall -o otlp ap-multi.jfr conv-multi-wall.otlp
+$AP/bin/jfrconv --alloc -o otlp ../out/ap-alloc.jfr conv-alloc.otlp  # 2026-12-11: pprof-shell's ap-alloc.jfr
 ```
 
 ## async-profiler 4.1 (opentelemetry-proto v1.7.0 layout)
@@ -71,6 +72,7 @@ script independent of this repository's parser.
 | `conv-cpu.pprof` | 13,502 | `2b8b47f179f4af94a2031adbe0bd72e5ddd44e30be04a8379605239143f2ec2b` | pprof `cpu/count` | | | |
 | `conv-multi-cpu.otlp` | 21,656 | `f4748b3ac7d73ed800c6e4db362ac9ca0092a36df79e4891e1da56755902c442` | `cpu/count` | `cpu/nanoseconds` 10,000,000 | 85 records, 513 timestamps, 1,161 samples | **one per timestamp**, up to 127 per record |
 | `conv-multi-wall.otlp` | 12,657 | `aebc8906644158448684a8867300fafd4da5f8646419c077b1416b96aaf798b8` | `cpu/count` (a wall profile, named `cpu`) | `cpu/nanoseconds` 50,000,000 | 47 records, 297 timestamps, 945 samples | one per timestamp |
+| `conv-alloc.otlp` | 14,753 | `d85793f6e91fba98d7cfdce2e9e2932e70b6ce879661010be2ae12b305165835` | `allocations/count` of pprof-shell's `ap-alloc.jfr` (4.1 agent), converted by 4.6 on 2026-12-11 | `allocations/bytes` 524,287 | 9 records, 1,430 timestamps | **none**: timestamps only |
 | `ap41-cpu.otlp` | 7,574 | `07d56870872c51a21293e8817eff50a423f3791f5204c79d9d4997b1ead61b29` | v1.7.0: two sample types, `count` and `ns` | none | | two per record |
 
 What they show:
@@ -99,7 +101,9 @@ What they show:
   kernel frames are bare symbols; overloads repeat a frame (`ArrayList.grow`, `ArrayList.grow`).
   The agent writes no line numbers; `jfrconv` writes `Line.line`. The agent marks frame types with
   collapsed-format suffixes (`java.lang.String_[i]` for the allocated class, `..._[k]` for kernel
-  frames); `jfrconv` does not. Sample type names are async-profiler's engine names for the agent
+  frames); `jfrconv` does not. The agent's allocation stacks end with that class frame, above the
+  allocating method; `jfrconv -o otlp` writes none (`conv-alloc.otlp`), though its pprof output
+  does. The reader drops the frame only where every stack has one (D6 W3). Sample type names are async-profiler's engine names for the agent
   (`perf_events`, `wall`, `object_sampler`; trial runs not kept here showed `itimer`, `ctimer`,
   `lock_tracer` and `malloc_tracer` for those events), and `cpu`/`allocations` for `jfrconv`,
   which names a wall profile `cpu` as it does in pprof.

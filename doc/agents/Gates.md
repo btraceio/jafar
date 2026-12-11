@@ -50,10 +50,10 @@ executed (R4); the wall-time column records what those runs measured.
 | Allocation budgets | Every public parse entry point (untyped JFR unfiltered and type-filtered, typed JFR, hdump, pprof, otlp) allocates, per fixed fixture, at most the bytes recorded in `gradle/allocation-budgets.properties` on its own JDK cell — chunk-pool decode threads included | `./gradlew :parser-core:allocationTest :parser-codegen:allocationTest :hdump-parser:test :pprof-parser:test :otlp-parser:test :parser-core:allocationTest8 :parser-codegen:allocationTest8` | edit `gradle/allocation-budgets.properties` (re-measure per the recipe in its comments); lowering a value is free, a raise needs the statement | `Alloc-Budget: <non-empty reason>` in the PR body | `tests` (both matrix cells) + `alloc-budget` (statement, pull_request only) | the four allocation tasks ~4 s each warm (measured; ~17 s combined); hdump/pprof/otlp add no task — their budget tests run inside the modules' existing `test` suites |
 | Work budgets | Every untyped and typed JFR parse entry point (generic and generated untyped reader, unfiltered, type-filtered, `countEvents`, header start times, a start-time range that skips a chunk, `buildIndex`, a type filter with a recording index that skips a chunk; typed) does, per fixed fixture, exactly the work recorded in `gradle/work-budgets.properties`: chunks started and read, events read and decoded, varints read, values skipped, constant-pool entries indexed and decoded — counted by a test-only agent, not timed. Above fails; below fails "re-tighten" | `./gradlew :parser-core:workTest --rerun :parser-codegen:workTest --rerun :shell-core:workTest --rerun` | `./gradlew :parser-core:workTest :parser-codegen:workTest :shell-core:workTest -Pjafar.work.update --rerun` rewrites the lines in place; lowering a value is free, a raise needs the statement | `Work-Budget: <non-empty reason>` in the PR body | `tests` (JDK 21 cell, inside `./gradlew build`) + `work-budget` (statement, pull_request only) | 3.8 s warm for both tasks with `--rerun`, run in parallel (measured); `scripts/work-budget-check.sh` <1 s |
 | Golden value dumps | Every corpus fixture — JFR: the committed two-chunk `tck-test.jfr` plus the two generated recordings; hdump, pprof, otlp: their deterministic builders' fixtures — is rendered to a sorted, value-complete canonical dump and compared against a committed digest plus per-type counts; the JFR digests cover events, constants and metadata | `./gradlew :parser-core:test --tests '*JfrGoldenDumpTest' --rerun`; `./gradlew :hdump-parser:cleanTest :pprof-parser:cleanTest :hdump-parser:test --tests '*Golden*' :pprof-parser:test --tests '*Golden*' --no-build-cache`; `./gradlew :otlp-parser:cleanTest :otlp-parser:test --tests '*Golden*' --no-build-cache` (the `cleanTest` + `--no-build-cache` pairs work around the same `--rerun` cache lie the allocation gate records) | `-Pjafar.golden.update --rerun` per fixture: `./gradlew :parser-core:test --tests '*JfrGoldenDumpTest' -Pjafar.golden.update --rerun`, `./gradlew :hdump-parser:test --tests '*HdumpGoldenDumpTest' -Pjafar.golden.update --rerun`, `./gradlew :pprof-parser:test --tests '*PprofGoldenDumpTest' -Pjafar.golden.update --rerun`, `./gradlew :otlp-parser:test --tests '*OtlpGoldenDumpTest' -Pjafar.golden.update --rerun` | none — an intended value change regenerates the golden and the diff *is* the review; a real recording that replaced a generated fixture is refused, never compared (the D1 skip below) | `tests` (JDK 21 cell, inside `./gradlew build`) | JFR suite 3.7–4.1 s warm (measured); hdump+pprof ~1.8 s combined, otlp ~1.8 s (measured) |
-| Jazzer regression corpus | The committed inputs under `parser-core/src/test/resources/io/jafar/parser/fuzz/UntypedParserFuzzTestInputs/parseUntyped/` (the untyped parser) and `.../RecordingIndexFuzzTestInputs/readIndex/` (the recording index reader) replay through their `@FuzzTest` targets inside ordinary `:parser-core:test`; the cause-chain oracle fails on any `Error` anywhere in the chain and on any root cause that is neither `io.jafar.*` nor `IOException`, and bounds each input's runtime (the hang oracle) | `./gradlew :parser-core:test --tests 'io.jafar.parser.fuzz.*' --rerun` | none — the corpus is the committed seeds; a new input is a hand-minimized crash file from a fuzz session, committed like any other change | the known-escapes allowlist below — a pinned escape, never a PR-body statement | `tests` (JDK 21 cell, inside `:parser-core:test`) | ~6 s warm (measured) |
+| Jazzer regression corpus | The committed inputs under `parser-core/src/test/resources/io/jafar/parser/fuzz/UntypedParserFuzzTestInputs/parseUntyped/` (the untyped parser) and `.../RecordingIndexFuzzTestInputs/readIndex/` and `.../readIndexBody/` (the recording index reader, as a whole file and with the CRC-32 trailer appended by the target) replay through their `@FuzzTest` targets inside ordinary `:parser-core:test`; the cause-chain oracle fails on any `Error` anywhere in the chain and on any root cause that is neither `io.jafar.*` nor `IOException`, and bounds each input's runtime (the hang oracle) | `./gradlew :parser-core:test --tests 'io.jafar.parser.fuzz.*' --rerun` | none — the corpus is the committed seeds; a new input is a hand-minimized crash file from a fuzz session, committed like any other change | the known-escapes allowlist below — a pinned escape, never a PR-body statement | `tests` (JDK 21 cell, inside `:parser-core:test`) | ~6 s warm (measured) |
 | Adversarial recordings | The six `adv-*` seeds regenerate byte-identically from the committed enum — drift fails naming the seed and the regen command — and each seed's parse delivers one pinned specific outcome: a named exception class plus message fragment, or an exact delivered-event count ("did not crash" is not an outcome) | `./gradlew :test-recordings:generateAdversarialRecordings :test-recordings:test` | `./gradlew :test-recordings:generateAdversarialRecordings` | none — drift is fixed, or the case is deliberately rebuilt and re-pinned in the diff | `tests` (JDK 21 cell: drift in `:test-recordings:test`, pinned outcomes in `:parser-core:test`) | ~2 s warm (measured) |
 | Known-escapes allowlist | An input listed in `parser-core/src/test/resources/io/jafar/parser/fuzz/known-escapes.txt` may escape the oracle only with exactly its pinned delivered throwable; an entry whose input no longer escapes FAILS "stale known-escape <sha>: remove the entry" — the list is shrink-only | `./gradlew :parser-core:test --tests 'io.jafar.parser.fuzz.*' --rerun` (the oracle enforces it; `EscapeOracleTest` proves each rule permanently) | none — no test or tool ever writes the list; growth is a visible hand edit in the diff, always with a `# reason:` line | the list itself — there is deliberately no third PR-body statement (I1, D3) | `tests` (JDK 21 cell, inside `:parser-core:test`) | included in the corpus row's ~6 s |
-| Processor-count matrix (concurrency) | The three shell determinism nets, the pool-mirror abort tests, the JFR golden dumps, the shared-`ParsingContext` stress test, the typed type-filter race test and the recording index tests all hold at both pool extremes — `-XX:ActiveProcessorCount=1` and `=16`, i.e. `StreamingChunkParser` pool sizes 1 and 14 — and every covered class's JUnit XML carries the `availableProcessors=<n> …` audit line proving the flag reached that JVM (R9) | `./gradlew -Pjafar.activeProcessorCount=1 :shell-core:test --tests '*JFRSessionDeterminismTest' --rerun :jfr-shell:test --tests '*MultiChunkDeterminismTest' --tests '*ConstantPoolChunkLocalityTest' --rerun :parser-core:test --tests '*EventDecodeFailureTest' --tests '*JfrGoldenDumpTest' --tests '*RecordingIndexTest' --tests '*IndexSkippingTest' --rerun :parser-codegen:test --tests '*GeneratedEventDecodeFailureTest' --tests '*SharedParsingContextStressTest' --tests '*TypedTypeFilterChunkRaceTest' --rerun` — then the same command with `=16` | none — the nets are the oracle | none — a race must be fixed | `concurrency-matrix` (both cells) | measured as separate invocations in the step-5 reports: nets 10 s at =1 / 6 s at =16; abort + goldens ~4 s / ~3 s; stress ~8 s / ~7.3 s warm; the single combined invocation lands with the first CI run (see the subsection's R8 note) |
+| Processor-count matrix (concurrency) | The three shell determinism nets, the pool-mirror abort tests, the JFR golden dumps, the shared-`ParsingContext` stress test, the typed type-filter race test and the recording index tests (both untyped readers) all hold at both pool extremes — `-XX:ActiveProcessorCount=1` and `=16`, i.e. `StreamingChunkParser` pool sizes 1 and 14 — and every covered class's JUnit XML carries the `availableProcessors=<n> …` audit line proving the flag reached that JVM (R9) | `./gradlew -Pjafar.activeProcessorCount=1 :shell-core:test --tests '*JFRSessionDeterminismTest' --rerun :jfr-shell:test --tests '*MultiChunkDeterminismTest' --tests '*ConstantPoolChunkLocalityTest' --rerun :parser-core:test --tests '*EventDecodeFailureTest' --tests '*JfrGoldenDumpTest' --tests '*RecordingIndexTest' --tests '*IndexSkippingTest' --rerun :parser-codegen:test --tests '*GeneratedEventDecodeFailureTest' --tests '*SharedParsingContextStressTest' --tests '*TypedTypeFilterChunkRaceTest' --tests '*GeneratedRecordingIndexTest' --tests '*GeneratedIndexSkippingTest' --tests '*GeneratedIndexDifferentialTest' --rerun` — then the same command with `=16` | none — the nets are the oracle | none — a race must be fixed | `concurrency-matrix` (both cells) | measured as separate invocations in the step-5 reports: nets 10 s at =1 / 6 s at =16; abort + goldens ~4 s / ~3 s; stress ~8 s / ~7.3 s warm; the single combined invocation lands with the first CI run (see the subsection's R8 note) |
 | Java/Go differential oracle | The Java and the Go untyped parser dump every corpus fixture plus the shared `go-parser/jfr/testdata` node-pool recordings under the one canonical line format (`JfrCanonicalDump` on the Java side, `go-parser/internal/differential` on the Go side), and the dumps must be identical modulo the root-caused allowlist: headers validated first (fixture sha256, event count vs line count, one-sided errors), then event totals and per-type histograms exact, then a line merge whose first mismatch names the event type, the field path and both lines | `./gradlew :parser-core:differentialTest --rerun` (needs `go` on PATH — a missing `go` fails the test naming PATH and the exact attempted command, never skips) | none — the allowlist `parser-core/src/test/resources/differential/allowlist.txt` is hand-edited and shrink-only; fixing a divergence is forced to shrink it | none — each allowlist entry documents a root-caused divergence with its proof in its `# reason:` line; a new divergence is fixed or root-caused, never waved through | `differential` (runs when `parser-core/`, `parser-codegen/` or `go-parser/` changes, and on every non-PR trigger) | ~9 s warm locally over the 6 fixtures (measured); the task deliberately sits outside `check` because it needs the Go toolchain |
 
 ## API evolution
@@ -449,11 +449,16 @@ computes in ~2 s at `-Xmx1g`.
 
 ### The Jazzer regression corpus
 
-The `@FuzzTest` targets `UntypedParserFuzzTest#parseUntyped` and
+The `@FuzzTest` targets `UntypedParserFuzzTest#parseUntyped`,
 `RecordingIndexFuzzTest#readIndex` (the reader of the recording index, which
 parses files anyone with write access to an index location can make up; its
 seeds are indexes of two corpus recordings and damaged copies of them, and an
-input it accepts must write back to the same bytes) live in
+input it accepts must write back to the same bytes) and
+`RecordingIndexFuzzTest#readIndexBody` (the same, with the target appending
+the CRC-32 trailer: a whole-file mutation almost always fails the checksum,
+the reader's first check, so `readIndex` alone stays at the seeds' coverage —
+213 edges after 759,106 executions — while `readIndexBody` reaches the
+decoder) live in
 parser-core's JDK-21 `test` source set (Jazzer `jazzer-junit` 0.30.0,
 Apache-2.0). In regression mode — ordinary
 `./gradlew :parser-core:test --tests 'io.jafar.parser.fuzz.*' --rerun`,
@@ -700,7 +705,11 @@ and the trailing space in the needle pins `=1` against `=16`.
 golden dumps — their digests are identical at `=1` and `=16` — the
 shared-`ParsingContext` stress test, `TypedTypeFilterChunkRaceTest`, and the
 recording index's tests (`RecordingIndexTest`, `IndexSkippingTest`: the index
-builder accumulates on every chunk thread).
+builder accumulates on every chunk thread), on both untyped readers: parser-core
+runs them with the generic reader, and parser-codegen's
+`GeneratedRecordingIndexTest` and `GeneratedIndexSkippingTest` inherit them and
+run them with the generated one, next to `GeneratedIndexDifferentialTest` (index
+answers against a full generic-reader scan of every repository recording).
 
 **The stress test.** `SharedParsingContextStressTest` (parser-codegen) runs,
 through one shared `ParsingContext`, N=8 concurrent parses of `tck-test.jfr`
@@ -941,8 +950,9 @@ workflow above.
 
 **What runs.** One coverage-guided Jazzer session (`JAZZER_FUZZ=1`) per
 step-4 fuzz target — currently
-`io.jafar.parser.fuzz.UntypedParserFuzzTest.parseUntyped` and
-`io.jafar.parser.fuzz.RecordingIndexFuzzTest.readIndex` — because Jazzer
+`io.jafar.parser.fuzz.UntypedParserFuzzTest.parseUntyped`,
+`io.jafar.parser.fuzz.RecordingIndexFuzzTest.readIndex` and
+`io.jafar.parser.fuzz.RecordingIndexFuzzTest.readIndexBody` — because Jazzer
 fuzzes exactly one `@FuzzTest` per run (its `AgentConfigurator` refuses a
 second fuzz test in the same JVM), so the targets are looped outside
 Gradle:
@@ -962,17 +972,32 @@ and the artifact uploads run either way (`if: always()`).
 
 **The session bound.** `@FuzzTest(maxDuration)` defaults to `"5m"` in
 jazzer-junit 0.30.0 and is only a fallback: Jazzer resolves the bound from
-the `jazzer.max.duration` system property (or `JAZZER_MAX_DURATION` env)
+the `jazzer.max_duration` system property (or `JAZZER_MAX_DURATION` env)
 first, and applies the annotation value only when that option is still at
 its default. `parser-core/build.gradle` therefore wires
 `-Pjafar.fuzz.maxDuration` (default `5m`) to that system property, and the
 annotation stays bare. `UntypedParserFuzzTest.sessionBoundIsWiredToTheTestJvm`
-is the wiring's permanent fire proof: it fails if the build stops setting
-the property, and also refuses the two values that would silently *unbound*
-a session — an empty string (Jazzer: unlimited) and a zero duration
-(libFuzzer's `-max_total_time=0` means no limit). Verified against the
-0.30.0 jars: the override flows through `Opt.maxDuration` to libFuzzer's
+is the wiring's permanent fire proof: it reads the value back through
+Jazzer's own option parser (`Opt.maxDuration`, from a private class loader,
+so the read does not freeze the option for the session) and fails unless
+Jazzer sees what the build set; it also refuses the two values that would
+silently *unbound* a session — an empty string (Jazzer: unlimited) and a
+zero duration (libFuzzer's `-max_total_time=0` means no limit). The
+override flows through `Opt.maxDuration` to libFuzzer's
 `-max_total_time=<seconds>`.
+
+> **Case file — a knob nobody turned.** Until December 2026 the build set
+> `jazzer.max.duration`. Jazzer's property for its `max_duration` option is
+> `"jazzer." + "max_duration"`, underscore kept, so the dotted name was never
+> read: every session ran the annotation's five minutes, whatever
+> `-Pjafar.fuzz.maxDuration` or the workflow's `max_duration` input said. The
+> 301 s sessions above were that default, and the "90 s" keep-going session
+> that took 333 s was bounded by the same five minutes, not by 90 s (the
+> 30 s run found its escape in 19 runs, before any bound mattered). The fire
+> proof only checked that the build had set
+> the property it named. Found by asking for 25 minutes and getting
+> `Done 759106 runs in 301 second(s)`. Ask the consumer what it read, not the
+> producer what it wrote (R9).
 
 **Artifacts, and why nothing is committed (AC-7.1, Q11).** Crash inputs
 land where Jazzer's `artifact_prefix` points — the **committed corpus

@@ -8,6 +8,8 @@ import io.jafar.mcp.result.ResultLimiter;
 import io.jafar.mcp.session.MappedFileRelease;
 import io.jafar.mcp.session.SessionRegistry;
 import io.jafar.mcp.validation.FileValidator;
+import io.jafar.shell.index.IndexCommands;
+import io.jafar.shell.index.RecordingIndexStore;
 import io.jafar.shell.jfrpath.JfrPath;
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.server.McpServerFeatures;
@@ -88,6 +90,10 @@ public final class JfrSessionTools {
             "alias": {
               "type": "string",
               "description": "Optional alias for the session"
+            },
+            "index": {
+              "type": "boolean",
+              "description": "true builds the recording's index now, one pass over the event headers, unless the user cache already holds a valid one, so that later counts (count() without a filter or with startTime bounds only, scan=true type listings, summaries) are answered without reading the recording. The result's index object says what happened: status valid, built or failed, the index file, and why it failed. Default false: nothing is built here (counting passes still build one on the way)."
             }
           },
           "required": ["path"]
@@ -107,9 +113,13 @@ public final class JfrSessionTools {
   public CallToolResult handleJfrOpen(Map<String, Object> args) {
     String path = (String) args.get("path");
     String alias = (String) args.get("alias");
+    Object indexArg = args.get("index");
 
     if (path == null || path.isBlank()) {
       return errorResult("Path is required");
+    }
+    if (indexArg != null && !(indexArg instanceof Boolean)) {
+      return errorResult("index must be true or false");
     }
 
     try {
@@ -125,6 +135,13 @@ public final class JfrSessionTools {
 
       Map<String, Object> result = session.toMap();
       result.put("message", "Recording opened successfully");
+      if (Boolean.TRUE.equals(indexArg)) {
+        // The recording is open whatever happens to its index: a failure is reported, not raised
+        IndexCommands.BuildOutcome outcome =
+            IndexCommands.build(recordingPath, false, RecordingIndexStore.defaultStore());
+        LOG.info("Index of {}: {}", path, outcome.toMap());
+        result.put("index", outcome.toMap());
+      }
       return successResult(result);
 
     } catch (Exception e) {

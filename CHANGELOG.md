@@ -24,9 +24,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer from a valid index and build it when there is none; every JfrPath query on named types
   skips chunks by it. Results are the same as without an index (differential tests on every JFR
   fixture in the repository, both untyped readers). `-Djafar.index=false` turns it off. The
-  `index` commands and a `jfr_open` argument (phase 3) are not part of this change
+  `index` commands and the `jfr_open` argument are phase 3, below. The index
+  reader accepts only what the writer produces: a type with one start time known and the other
+  not is refused by the reader itself, and so is a type name or builder string in a non-canonical
+  modified UTF-8 form (a raw zero byte or an overlong encoding), which it used to accept and then
+  write back as different bytes; both found by fuzzing the decoder past the index's checksum
+- **Recording index, phase 3.** `jfr-shell index [--sidecar] <recording>` builds a recording's
+  index (or keeps a valid one) in the user cache and says what it did; `jfr-shell index status
+  <recording>` shows which index a query would use, why the cache or the sidecar does not answer,
+  and the builder and contents of the one that does. Both are interactive commands too, in
+  jfr-shell, jafar-shell and the TUI (`index`, `index status`). jafar-mcp's `jfr_open` takes
+  `index: true` to build it on open and reports the outcome in an `index` object. A `count()`
+  whose filter tests only `startTime` now counts the chunks in which every event of the type
+  starts inside the range from the index, without reading them, skips those in which none can,
+  and reads only the chunks the range cuts through; whether a chunk is inside is decided on the
+  type's own start times in it, one double step inside the bound, so the result is the scan's
+  (differential tests at every chunk boundary and per-type minimum and maximum, including
+  `tck-test.jfr`'s `datadog.HeapLiveObject`, whose events start up to 36 minutes before their
+  chunk). On a 4.16 GB recording a count whose range holds every chunk took 1.18-1.38 s against
+  6.50-7.28 s without the index; a range that cuts through every chunk is not faster
+  ([MultiGbQueries.md](doc/performance/MultiGbQueries.md) section 7.2). `-Djafar.index.sidecar=true`
+  (off by default) reads `<recording>.jfri` beside the recording when the cache has no valid
+  index, if it passes the same identity checks and nobody can write it who cannot write the
+  recording (on a file system without POSIX permissions, such as NTFS, no sidecar is read);
+  `index --sidecar` writes one. The debug log and `index status` name the index file
+  that answered (`cache <file>` or `sidecar <file>`)
 
 ### Changed
+- **Compare weighs JFR samples by their weight fields (decision D6,
+  [sample weights](doc/plans/sample-weights.md)).** `jfr-shell compare`, `jafar-shell compare`,
+  `jfr_compare` and `profile_compare`:
+  - read async-profiler's `profiler.WallClockSample` as a wall-clock sampler, with its `samples`
+    field (the samples folded into one event) as weight and count, and pick it when a recording has
+    no other execution sample type. `ap-wall.jfr` (296 events) gives 945 samples, the count and
+    frame counts of its `jfrconv` pprof conversion;
+  - take `jdk.ObjectAllocationSample`'s `weight` (bytes) and `datadog.ExecutionSample`'s `weight`
+    as the weight, each event one observation. `jdk.ObjectAllocationSample` is now an
+    `ALLOC_BYTES` sampler; in a recording of two threads, one with 62.0% of the bytes allocated,
+    its share moved from 80.7% (events) to 61.9%. In the Datadog recording checked every weight
+    is 1, so its shares do not change;
+  - drop the allocated-class frame (`byte[]`, `java.lang.String`) async-profiler puts at the leaf
+    of its pprof and agent-OTLP allocation stacks, so the allocating method is the leaf, as in its
+    JFR. A JFR allocation recording and its pprof conversion now agree frame for frame.
+
+  A JFR side weighed by a field names it in the text output
 - **`EventCountCache` is gone.** `ask`'s per-type event counts persist across sessions through the
   recording index instead of `$XDG_CACHE_HOME/jafar/event-counts`, which was written in place
 

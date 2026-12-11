@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,8 +28,9 @@ import java.util.concurrent.atomic.LongAdder;
  * could not compare two recordings headless. Here it returns data; {@code jfr_compare} wraps that
  * data in its protocol, and {@code jfr-shell compare} prints it.
  *
- * <p>Every execution sample weighs 1: a {@code datadog.ExecutionSample}'s {@code weight} field is
- * not read, so shares are shares of samples.
+ * <p>An event weighs 1 and counts as one observation, except for the types {@link JfrSampleWeight}
+ * names: there the weight comes from a field of the event, and the side's {@link
+ * RecordingProfile#sampleTypeReason()} says which.
  */
 public final class JfrCompare implements ProfileReader {
 
@@ -135,11 +137,22 @@ public final class JfrCompare implements ProfileReader {
         requestedEventType != null && !requestedEventType.isBlank()
             ? requestedEventType
             : analyses.detectExecutionEventType(target);
+    if (eventType == null && eventCounts.getOrDefault(WALL_CLOCK_SAMPLE, 0L) > 0) {
+      // async-profiler's wall-clock output has no other sample type; compare reads it (D6, W1),
+      // though the shared detection, which other analyses count one per event, does not.
+      eventType = WALL_CLOCK_SAMPLE;
+    }
+    JfrSampleWeight weighting = JfrSampleWeight.forJfrEventType(eventType);
 
     // The source calls back from one thread per chunk, concurrently.
     Map<String, Long> leafFrames = new ConcurrentHashMap<>();
     Map<String, Long> inclusiveFrames = new ConcurrentHashMap<>();
+    Map<String, Long> leafWeights = weighting == null ? leafFrames : new ConcurrentHashMap<>();
+    Map<String, Long> inclusiveWeights =
+        weighting == null ? inclusiveFrames : new ConcurrentHashMap<>();
     LongAdder samples = new LongAdder();
+    LongAdder totalWeight = new LongAdder();
+    LongAdder unweighed = new LongAdder();
     LongAdder truncated = new LongAdder();
     AtomicLong minStart = new AtomicLong(Long.MAX_VALUE);
     AtomicLong maxStart = new AtomicLong(Long.MIN_VALUE);
@@ -150,7 +163,19 @@ public final class JfrCompare implements ProfileReader {
           target.session(),
           parsed,
           event -> {
-            samples.increment();
+            long weight = 1;
+            if (weighting != null) {
+              weight = JfrSampleWeight.weightOf(event.get(weighting.field()));
+              if (weight < 0) {
+                unweighed.increment();
+                weight = 1;
+              }
+            }
+            long count = weighting != null && weighting.counts() ? weight : 1;
+            samples.add(count);
+            if (weighting != null) {
+              totalWeight.add(weight);
+            }
             if (event.get("startTime") instanceof Number startTime) {
               long value = startTime.longValue();
               minStart.accumulateAndGet(value, Math::min);
@@ -159,20 +184,29 @@ public final class JfrCompare implements ProfileReader {
             if (inclusive) {
               if (event.get("stackTrace") instanceof Map<?, ?> stackTrace
                   && Boolean.TRUE.equals(stackTrace.get("truncated"))) {
-                truncated.increment();
+                truncated.add(count);
               }
               List<String> frames = frameKeys(event, null);
               if (!frames.isEmpty()) {
-                leafFrames.merge(frames.get(0), 1L, Long::sum);
+                leafFrames.merge(frames.get(0), count, Long::sum);
+                if (weighting != null) {
+                  leafWeights.merge(frames.get(0), weight, Long::sum);
+                }
                 // Once per sample: a recursive method is on the stack, not on it twice as often.
                 for (String frame : new HashSet<>(frames)) {
-                  inclusiveFrames.merge(frame, 1L, Long::sum);
+                  inclusiveFrames.merge(frame, count, Long::sum);
+                  if (weighting != null) {
+                    inclusiveWeights.merge(frame, weight, Long::sum);
+                  }
                 }
               }
             } else {
               List<String> frames = frameKeys(event, 1);
               if (!frames.isEmpty()) {
-                leafFrames.merge(frames.get(0), 1L, Long::sum);
+                leafFrames.merge(frames.get(0), count, Long::sum);
+                if (weighting != null) {
+                  leafWeights.merge(frames.get(0), weight, Long::sum);
+                }
               }
             }
           });
@@ -186,6 +220,28 @@ public final class JfrCompare implements ProfileReader {
       durationSeconds = (maxStart.get() - minStart.get()) / 1_000_000_000.0;
     }
 
+    if (weighting == null) {
+      return new RecordingProfile(
+          target.recordingPath(),
+          eventType,
+          samples.sum(),
+          durationSeconds,
+          leafFrames,
+          inclusiveFrames,
+          inclusive,
+          truncated.sum(),
+          eventCounts,
+          totalEvents);
+    }
+    String reason = weighting.describe();
+    if (unweighed.sum() > 0) {
+      reason +=
+          String.format(
+              Locale.ROOT,
+              "; %,d events had no usable %s field and weigh 1",
+              unweighed.sum(),
+              weighting.field());
+    }
     return new RecordingProfile(
         target.recordingPath(),
         eventType,
@@ -196,8 +252,20 @@ public final class JfrCompare implements ProfileReader {
         inclusive,
         truncated.sum(),
         eventCounts,
-        totalEvents);
+        totalEvents,
+        RecordingProfile.JFR,
+        weighting.unit(),
+        SamplerKind.forJfrEventType(eventType),
+        totalWeight.sum(),
+        leafWeights,
+        inclusiveWeights,
+        true,
+        true,
+        reason);
   }
+
+  /** async-profiler's wall-clock event type. */
+  static final String WALL_CLOCK_SAMPLE = "profiler.WallClockSample";
 
   /**
    * JFR frame types whose "class" is not a Java class. async-profiler gives a C++ frame its library

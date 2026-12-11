@@ -3,6 +3,7 @@ package io.jafar.otlp.shell;
 import io.jafar.otlp.api.OtlpParser;
 import io.jafar.otlp.api.OtlpProfile;
 import io.jafar.otlp.shell.otlppath.OtlpPathEvaluator;
+import io.jafar.shell.core.compare.AllocatedClassLeaf;
 import io.jafar.shell.core.compare.FrameNames;
 import io.jafar.shell.core.compare.ProfileReader;
 import io.jafar.shell.core.compare.ProfileSelection;
@@ -124,6 +125,7 @@ public final class OtlpProfileReader implements ProfileReader {
     OtlpProfile.Dictionary dict = data.dictionary();
     boolean jvm = looksJvm(dict, profiles);
     Map<Integer, String> functionKeys = new HashMap<>();
+    Map<Integer, String> functionNames = new HashMap<>();
     List<OtlpProfile.Function> functions = dict.functionTable();
     for (int i = 1; i < functions.size(); i++) {
       OtlpProfile.Function function = functions.get(i);
@@ -131,6 +133,17 @@ public final class OtlpProfileReader implements ProfileReader {
       String key = FrameNames.symbolKey(name, jvm);
       if (key != null) {
         functionKeys.put(i, key);
+        functionNames.put(i, name);
+      }
+    }
+    // async-profiler's agent ends its allocation stacks with the allocated class, which a JFR
+    // allocation event's stack does not have (D6 W3)
+    boolean dropLeaf = false;
+    if (AllocatedClassLeaf.appliesTo(selected.type())) {
+      AllocatedClassLeaf leaves = allocatedClassLeaves(dict, profiles, functionNames);
+      dropLeaf = leaves.strip();
+      if (dropLeaf) {
+        reason += "; " + leaves.note();
       }
     }
 
@@ -161,7 +174,7 @@ public final class OtlpProfileReader implements ProfileReader {
         }
         totalWeight += weight;
         profileCount += count;
-        List<String> frames = frames(sample, dict, functionKeys, inclusive);
+        List<String> frames = frames(sample, dict, functionKeys, inclusive, dropLeaf);
         if (frames.isEmpty()) {
           continue; // still a sample: it counts towards the total, under no frame
         }
@@ -434,17 +447,22 @@ public final class OtlpProfileReader implements ProfileReader {
             + " is not a count, its samples have no timestamps, and no period to divide by");
   }
 
-  /** The sample's frame keys, leaf first; only the leaf unless {@code all}. */
+  /**
+   * The sample's frame keys, leaf first; only the leaf unless {@code all}. With {@code dropLeaf},
+   * the first frame is left out and the next one is the leaf ({@link AllocatedClassLeaf}).
+   */
   private static List<String> frames(
       OtlpProfile.Sample sample,
       OtlpProfile.Dictionary dict,
       Map<Integer, String> functionKeys,
-      boolean all) {
+      boolean all,
+      boolean dropLeaf) {
     List<String> frames = new ArrayList<>();
     OtlpProfile.Stack stack = at(dict.stackTable(), sample.stackIndex());
     if (stack == null) {
       return frames;
     }
+    boolean skip = dropLeaf;
     for (int locationIndex : stack.locationIndices()) {
       OtlpProfile.Location location = at(dict.locationTable(), locationIndex);
       if (location == null) {
@@ -455,6 +473,10 @@ public final class OtlpProfileReader implements ProfileReader {
         if (key == null) {
           continue;
         }
+        if (skip) {
+          skip = false;
+          continue;
+        }
         frames.add(key);
         if (!all) {
           return frames;
@@ -462,6 +484,50 @@ public final class OtlpProfileReader implements ProfileReader {
       }
     }
     return frames;
+  }
+
+  /**
+   * Every sample's frames, as {@link #frames} walks them, fed to an {@link AllocatedClassLeaf}: the
+   * leaf's name as stored and its line, and the names of the frames below it.
+   */
+  private static AllocatedClassLeaf allocatedClassLeaves(
+      OtlpProfile.Dictionary dict,
+      List<OtlpProfile.Profile> profiles,
+      Map<Integer, String> functionNames) {
+    AllocatedClassLeaf leaves = new AllocatedClassLeaf();
+    for (OtlpProfile.Profile profile : profiles) {
+      for (OtlpProfile.Sample sample : profile.samples()) {
+        OtlpProfile.Stack stack = at(dict.stackTable(), sample.stackIndex());
+        if (stack == null) {
+          continue;
+        }
+        String leaf = null;
+        long leafLine = 0;
+        List<String> callers = new ArrayList<>();
+        for (int locationIndex : stack.locationIndices()) {
+          OtlpProfile.Location location = at(dict.locationTable(), locationIndex);
+          if (location == null) {
+            continue;
+          }
+          for (OtlpProfile.Line line : location.lines()) {
+            String name = functionNames.get(line.functionIndex());
+            if (name == null) {
+              continue;
+            }
+            if (leaf == null) {
+              leaf = name;
+              leafLine = line.line();
+            } else {
+              callers.add(name);
+            }
+          }
+        }
+        if (leaf != null) {
+          leaves.sample(leaf, leafLine, callers);
+        }
+      }
+    }
+    return leaves;
   }
 
   /** Entry {@code index} of a dictionary table; {@code null} for the zero value or out of range. */

@@ -334,6 +334,8 @@ class LiveCommandsDispatcherTest {
       "chunks",
       "cp",
       "backend",
+      "index",
+      "index status",
       "events/jdk.FileRead | count()",
       "metadata/jdk.types.ThreadState",
       "constants/jdk.types.Symbol"

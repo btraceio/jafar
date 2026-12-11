@@ -339,7 +339,118 @@ class JfrCompareTest {
     assertEquals(List.of(), result.inclusiveFrames(), "the same accessor, renumbered by javac");
   }
 
+  @Test
+  void aWallClockEventWeighsAndCountsItsFoldedSamples() throws Exception {
+    // async-profiler folds a thread's wall-clock samples into one profiler.WallClockSample with an
+    // unsigned samples field (D6 W1): it is both the weight and the observation count.
+    List<Map<String, Object>> events = new ArrayList<>();
+    events.addAll(withField(samples(Map.of(List.of("app.Sleep.park", "app.Main.run"), 1L)), 9));
+    events.addAll(withField(samples(Map.of(List.of("app.Busy.spin", "app.Main.run"), 3L)), 1));
+    RecordingProfile profile =
+        new JfrCompare(scripted(events, "profiler.WallClockSample"))
+            .profile(target("wall.jfr"), null, true);
+
+    assertEquals("profiler.WallClockSample", profile.eventType(), "detected though not asked");
+    assertEquals(SamplerKind.WALL, profile.samplerKind());
+    assertEquals(12, profile.sampleCount(), "9 + 3 folded samples, not 4 events");
+    assertEquals(12, profile.totalWeight());
+    assertEquals(9L, profile.leafFrameCounts().get("app.Sleep.park"));
+    assertEquals(9L, profile.leafFrameWeights().get("app.Sleep.park"));
+    assertEquals(3L, profile.leafFrameCounts().get("app.Busy.spin"));
+    assertEquals(12L, profile.inclusiveFrameWeights().get("app.Main.run"));
+    assertEquals(75.0, profile.selfPct("app.Sleep.park"), 1e-9);
+    assertTrue(
+        profile.sampleTypeReason().contains("the samples field"), profile.sampleTypeReason());
+  }
+
+  @Test
+  void aWallClockSamplesFieldIsReadUnsigned() throws Exception {
+    // The field is an unsigned int; a parser handing it over as a negative Integer means > 2^31.
+    RecordingProfile profile =
+        new JfrCompare(
+                scripted(
+                    withField(samples(Map.of(List.of("app.Sleep.park"), 1L)), -1),
+                    "profiler.WallClockSample"))
+            .profile(target("wall.jfr"), "profiler.WallClockSample", false);
+    assertEquals(4_294_967_295L, profile.sampleCount());
+  }
+
+  /**
+   * A real JDK recording of {@code jdk.ObjectAllocationSample} from a program whose two threads
+   * allocated known byte totals; see {@code src/test/resources/compare/README.md}.
+   */
+  private static final Path JDK_ALLOC_SAMPLE =
+      Path.of("src", "test", "resources", "compare", "jdk-alloc-sample.jfr").toAbsolutePath();
+
+  @Test
+  void anObjectAllocationSampleWeighsItsBytesAndCountsOnce() throws Exception {
+    // D6 W2: jdk.ObjectAllocationSample's weight (@DataAmount BYTES) is the bytes the thread
+    // allocated since its previous sample. big() allocated 62.03% of the bytes (the program
+    // printed them); by events it had 80.67%.
+    RecordingProfile profile =
+        new JfrCompare()
+            .read(JDK_ALLOC_SAMPLE, new ProfileSelection("jdk.ObjectAllocationSample", true));
+    assertEquals(SamplerKind.ALLOC_BYTES, profile.samplerKind());
+    assertEquals("bytes", profile.sampleUnit());
+    assertEquals(300, profile.sampleCount(), "one observation per event");
+    assertEquals(15_871_093_560L, profile.totalWeight());
+    assertEquals(242L, profile.leafFrameCounts().get("AllocThreads.big"));
+    assertEquals(9_821_000_640L, profile.leafFrameWeights().get("AllocThreads.big"));
+    assertEquals(62.03, profile.selfPct("AllocThreads.big"), 0.5);
+    assertEquals(37.97, profile.selfPct("AllocThreads.small"), 0.5);
+    assertEquals(
+        "weights: the weight field (bytes); counts: one per event", profile.sampleTypeReason());
+  }
+
+  @Test
+  void aDatadogExecutionSampleWeighsItsWeightField() throws Exception {
+    // D6 W2: datadog.ExecutionSample's weight is the weight; each event is one observation, so
+    // significance still counts events.
+    List<Map<String, Object>> events = new ArrayList<>();
+    events.addAll(
+        withField(samples(Map.of(List.of("app.Light.run", "app.Main.main"), 30L)), "weight", 1L));
+    events.addAll(
+        withField(samples(Map.of(List.of("app.Heavy.run", "app.Main.main"), 30L)), "weight", 3L));
+    RecordingProfile profile =
+        new JfrCompare(scripted(events, "datadog.ExecutionSample"))
+            .profile(target("dd.jfr"), "datadog.ExecutionSample", true);
+    assertEquals(SamplerKind.CPU, profile.samplerKind());
+    assertEquals(60, profile.sampleCount());
+    assertEquals(120, profile.totalWeight());
+    assertEquals(30L, profile.leafFrameCounts().get("app.Heavy.run"));
+    assertEquals(75.0, profile.selfPct("app.Heavy.run"), 1e-9);
+    assertEquals(100.0, profile.totalPct("app.Main.main"), 1e-9);
+    assertEquals("weights: the weight field; counts: one per event", profile.sampleTypeReason());
+  }
+
+  @Test
+  void theCheckedInDatadogRecordingWeighsEverySampleOne() throws Exception {
+    // The only Datadog recording at hand (ddprof 1.34.0): all 14,202 weights are 1, so reading
+    // the field changes no share there.
+    RecordingProfile profile =
+        new JfrCompare().read(TCK_RECORDING, new ProfileSelection("datadog.ExecutionSample", true));
+    assertEquals(14_202, profile.sampleCount());
+    assertEquals(14_202, profile.totalWeight());
+    assertEquals(profile.leafFrameCounts(), profile.leafFrameWeights());
+    assertEquals("weights: the weight field; counts: one per event", profile.sampleTypeReason());
+  }
+
   // ---------------------------------------------------------------------------------------------
+
+  /** Each event with its weighing field ({@code samples}) set to {@code value}. */
+  private static List<Map<String, Object>> withField(
+      List<Map<String, Object>> events, Object value) {
+    return withField(events, "samples", value);
+  }
+
+  /** Each event with {@code field} set to {@code value}. */
+  private static List<Map<String, Object>> withField(
+      List<Map<String, Object>> events, String field, Object value) {
+    for (Map<String, Object> event : events) {
+      event.put(field, value);
+    }
+    return events;
+  }
 
   private static CompareResult compare(
       List<Map<String, Object>> baseline,
@@ -363,6 +474,11 @@ class JfrCompareTest {
   }
 
   private static JfrQuerySource scripted(List<Map<String, Object>> events) {
+    return scripted(events, "jdk.ExecutionSample");
+  }
+
+  /** {@link #scripted(List)}, with the events counted as {@code eventType}. */
+  private static JfrQuerySource scripted(List<Map<String, Object>> events, String eventType) {
     return new JfrQuerySource() {
       @Override
       public List<Map<String, Object>> evaluate(JFRSession session, JfrPath.Query query) {
@@ -377,7 +493,7 @@ class JfrCompareTest {
 
       @Override
       public Map<String, Long> countAllEventTypes(JFRSession session) {
-        return Map.of("jdk.ExecutionSample", (long) events.size());
+        return Map.of(eventType, (long) events.size());
       }
     };
   }

@@ -181,11 +181,67 @@ Index files: 2,375,876 bytes for the 4.16 GB file (690 chunks, 0.057%), 587,076 
   index on 4.16 GB, once.
 - **The control query** cannot use the index (its predicate needs decoded values, and
   `jdk.ThreadPark` is in every chunk), and it was 0.1 to 0.4 s slower with a valid index in every
-  round on both files: the lookup reads and checks the whole index before the parse. Not broken
-  down further; caching the decoded index per process, or reading it lazily, would remove it.
+  round on both files: the lookup reads and checks the whole index before the parse. Broken down
+  on 2026-12-11 (below): a per-process cache would not remove it.
 - The 43.4 s run is the first read of the 1.03 GB file after the 4.16 GB runs had evicted it from
   the page cache; it is not an index effect, and it is excluded from the range.
 
 Not verified for this section: cold runs (no `drop_caches`), the TUI summary and `ask` paths (they
 share `IndexedCounts` with `count()`), `jafar-shell` (the second shell; it uses the same
 `JfrPathEvaluator`), and machines other than this 4-processor one.
+
+### 7.1 The lookup's cost, measured (2026-12-11)
+
+On `main` at `b534f29e`, with the 4.16 GB recording's index (2,375,876 bytes) in a scratch cache:
+
+- **What one lookup costs.** A harness calling the store directly, six rounds in one JVM: reading
+  and decoding the index took 28.3 ms the first time and 11.6-22.9 ms after; the chunk-header walk
+  (the fingerprint) 14.1 ms the first time and 1.1-2.5 ms after; the whole `lookup` 26.0 ms the
+  first time and 14.1-18.7 ms after. So about 45 ms in a cold JVM and about 15 ms in a warm one.
+- **How many lookups a query makes.** One. With the store's debug log on, `show` of
+  `events/jdk.ThreadPark[duration>1ms] | count()` and of `events/jdk.ExecutionSample | count()` each
+  logged one lookup.
+- **The control query again**, `events/jdk.ThreadPark[duration>1ms] | count()`, whole `jfr-shell show`
+  processes, index off (`-Djafar.index=false`) against a valid index, 8 alternating rounds: median
+  3.55 s off (3.23-4.61), 3.69 s with the index (3.51-4.45); the indexed run was faster in 21 of the
+  64 pairs, load average about 3.7. A difference of about 0.14 s that this sample cannot separate
+  from noise, of the size a cold-JVM lookup and the index classes' loading would explain.
+
+So a per-process cache of the decoded index (open decision 1 of #363) would not help a one-shot
+query, which looks the index up once, and would save at most about 15 ms per query in a long-lived
+process (the MCP server, the interactive shell). It was not built; reading the index lazily
+(decoding only the types a query names) would be the remedy if the cold-JVM cost ever matters.
+
+
+### 7.2 Ranged counts with the index (2026-12-11)
+
+Phase 3 of [jfr-sidecar-index.md](../plans/jfr-sidecar-index.md): a `count()` whose filter tests
+only `startTime` counts the chunks in which every event of the type starts inside the range from
+the index, and reads only the chunks the range cuts through. Whole `jfr-shell show` processes from
+the `index-phase3` branch's jars (commit `deb6b566` plus documentation), JDK 25, empty plugin
+directory, a scratch index directory holding a valid index of each file; **off** is
+`-Djafar.index=false`. One warm-up round, then 3 rounds, each query run off and with the index
+alternately (the order alternating between queries and rounds). 1-minute load average 2.47-4.32
+before the runs. Seconds, 3 runs each; every result was the same in both configurations:
+
+| File | Query (`events/T[...] \| count()`) | Off | With the index | Chunks counted / read / skipped (debug log) |
+|---|---|---|---|---|
+| 4.16 GB, 690 chunks | `jdk.ExecutionSample`, a range holding every chunk (`startTime >= S-60s and startTime <= E+60s`) | 6.50-7.28 | 1.18-1.38 | 690 / 0 / 0 |
+| | `jdk.ExecutionSample[startTime >= S+47.9s]` (the second half of every chunk) | 6.06-6.46 | 5.68-6.65 | 0 / 690 / 0 |
+| | `jdk.ExecutionSample[startTime <= S+10s]` (a bound inside every chunk) | 6.46-6.87 | 5.99-7.09 | 0 / 690 / 0 |
+| 1.03 GB, 170 chunks | the range holding every chunk | 2.51-3.01 | 0.79-0.88 | 170 / 0 / 0 |
+| | the second half of every chunk | 2.43-2.52 | 2.36-2.55 | 0 / 170 / 0 |
+| | a bound inside every chunk | 2.23-2.70 | 2.39-2.61 | 0 / 170 / 0 |
+| 125 MB, 32 chunks (`p32.jfr`) | `bench.Common`, a range over the middle half of the recording | 1.49-1.87 | 0.47-0.56 | 16 / 0 / 16 |
+| | `bench.Common[startTime <= <middle of chunk 17>]` | 1.26-1.84 | 0.56-0.77 | 16 / 1 / 15 |
+
+(`S` and `E` are the chunks' common start and end.) **The two realistic files cannot show a range
+over half the recording:** they are one 6 MB recording repeated (section 1), so every chunk has the
+same start, duration and per-type start times, and any time range holds every chunk, misses every
+chunk, or cuts through every chunk. "Half of the recording" in time is therefore the second half
+of every chunk, which the index cannot count, and those rows are within noise of the scan (the
+lookup's cost, section 7.1, is in them). The half-recording and bound-inside-one-chunk cases were
+run on `p32.jfr`, a generated 32-chunk recording of three event types with distinct chunk times:
+the chunks inside the range are counted, those outside are skipped, and the one chunk the bound
+cuts through is read. Not measured: cold runs, other machines, and a real long recording whose
+chunks differ.

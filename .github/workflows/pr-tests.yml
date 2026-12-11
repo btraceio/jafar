@@ -282,7 +282,7 @@ jobs:
             :shell-core:test --tests '*JFRSessionDeterminismTest' --rerun \
             :jfr-shell:test --tests '*MultiChunkDeterminismTest' --tests '*ConstantPoolChunkLocalityTest' --rerun \
             :parser-core:test --tests '*EventDecodeFailureTest' --tests '*JfrGoldenDumpTest' --tests '*RecordingIndexTest' --tests '*IndexSkippingTest' --rerun \
-            :parser-codegen:test --tests '*GeneratedEventDecodeFailureTest' --tests '*SharedParsingContextStressTest' --tests '*TypedTypeFilterChunkRaceTest' --rerun
+            :parser-codegen:test --tests '*GeneratedEventDecodeFailureTest' --tests '*SharedParsingContextStressTest' --tests '*TypedTypeFilterChunkRaceTest' --tests '*GeneratedRecordingIndexTest' --tests '*GeneratedIndexSkippingTest' --tests '*GeneratedIndexDifferentialTest' --rerun
 
       # R9: a green task proves nothing about which JVM produced it. Every
       # covered class calls test-support's ProcessorCount.assertExpected() in
@@ -308,6 +308,9 @@ jobs:
             GeneratedEventDecodeFailureTest
             SharedParsingContextStressTest
             TypedTypeFilterChunkRaceTest
+            GeneratedRecordingIndexTest
+            GeneratedIndexSkippingTest
+            GeneratedIndexDifferentialTest
           )
           needle="availableProcessors=${{ matrix.apc }} "
           status=0

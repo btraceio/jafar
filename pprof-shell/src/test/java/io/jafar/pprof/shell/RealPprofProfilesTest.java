@@ -215,8 +215,22 @@ class RealPprofProfilesTest {
     assertTrue(count.countsKnown(), count.sampleTypeReason());
     assertEquals(1_430, count.sampleCount());
     assertEquals(1_430, count.totalWeight());
-    // The leaf of an allocation stack is the allocated class, not a method.
-    assertTrue(count.leafFrameCounts().containsKey("byte[]"), count.leafFrameCounts().toString());
+    // jfrconv puts the allocated class (byte[], java.lang.String, java.lang.Object[], dotted, at
+    // line 0) above the allocating method on every stack; the JFR event has no such frame, so the
+    // reader drops it (D6 W3) and the allocating method is the leaf, as in JFR.
+    assertEquals(
+        Map.of(
+            "jdk.internal.misc.Unsafe.allocateUninitializedArray", 431L,
+            "jdk.internal.misc.Unsafe.allocateUninitializedArray0", 2L,
+            "java.lang.String.repeat", 362L,
+            "java.lang.StringConcatHelper.newString", 4L,
+            "java.lang.StringLatin1.toUpperCase", 575L,
+            "java.util.Arrays.copyOf", 56L),
+        count.leafFrameCounts());
+    assertFalse(count.inclusiveFrameCounts().containsKey("byte[]"));
+    assertTrue(
+        count.sampleTypeReason().contains("leaf frame dropped from every stack (9 sample records)"),
+        count.sampleTypeReason());
 
     RecordingProfile bytes =
         reader().read(REAL.resolve("ap-alloc-total.pb.gz"), new ProfileSelection(null, false));
@@ -224,6 +238,9 @@ class RealPprofProfilesTest {
     assertSame(SamplerKind.ALLOC_BYTES, bytes.samplerKind());
     // --total writes bytes only, with no allocations/count column beside it: counts unknown.
     assertFalse(bytes.countsKnown(), bytes.sampleTypeReason());
+    assertFalse(
+        bytes.leafFrameWeights().containsKey("byte[]"), bytes.leafFrameWeights().toString());
+    assertTrue(bytes.leafFrameWeights().containsKey("java.lang.String.repeat"));
   }
 
   // ---------------------------------------------------------------------------------------------

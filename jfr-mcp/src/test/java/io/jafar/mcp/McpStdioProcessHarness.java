@@ -66,6 +66,9 @@ final class McpStdioProcessHarness implements AutoCloseable {
                 // it. Belt and braces: an explicit state dir for daemon files (port marker, auth
                 // token, persisted sessions) next to the redirected home that is its default.
                 "-Djafar.state.dir=" + stateDir,
+                // Recording indexes too: XDG_CACHE_HOME, when set, would otherwise win over the
+                // redirected home
+                "-Djafar.index.dir=" + indexDir(),
                 "-jar",
                 findShadowJar().toString(),
                 "--stdio")
@@ -84,6 +87,11 @@ final class McpStdioProcessHarness implements AutoCloseable {
 
   Path root() {
     return root;
+  }
+
+  /** Where the server keeps recording indexes. */
+  Path indexDir() {
+    return root.resolve("jfr-index");
   }
 
   Path sessionsFile() {

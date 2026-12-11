@@ -56,6 +56,24 @@ class JafarMcpServerCoreToolsTest extends BaseJfrTest {
   }
 
   @Test
+  void openWithIndexReportsTheIndex() throws Exception {
+    Method handleJfrOpen = getMethod("handleJfrOpen", Map.class);
+    Map<String, Object> args = new HashMap<>();
+    args.put("path", getComprehensiveJfr());
+    args.put("index", true);
+    CallToolResult result = (CallToolResult) handleJfrOpen.invoke(server, args);
+    assertFalse(result.isError(), extractTextContent(result));
+    JsonNode index = MAPPER.readTree(extractTextContent(result)).path("index");
+    String status = index.path("status").asString();
+    assertTrue("built".equals(status) || "valid".equals(status), index.toString());
+    assertTrue(index.path("chunks").asInt() > 0, index.toString());
+    args.put("index", "yes");
+    CallToolResult bad = (CallToolResult) handleJfrOpen.invoke(server, args);
+    assertTrue(bad.isError());
+    assertTrue(extractTextContent(bad).contains("index must be true or false"));
+  }
+
+  @Test
   void openWithAliasCreatesNamedSession() throws Exception {
     Method handleJfrOpen = getMethod("handleJfrOpen", Map.class);
 

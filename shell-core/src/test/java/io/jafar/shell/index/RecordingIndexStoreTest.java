@@ -301,6 +301,174 @@ class RecordingIndexStoreTest {
     assertCountsAreTheScans();
   }
 
+  private RecordingIndexStore withSidecars() {
+    return new RecordingIndexStore(dir.resolve("cache"), true, true);
+  }
+
+  /** With {@code jafar.index.sidecar=true} a valid sidecar answers, and the lookup says it did. */
+  @Test
+  void withTheSettingAValidSidecarAnswersAndSaysSo() throws Exception {
+    RecordingIndex index = build(recording);
+    Path sidecar = RecordingIndexStore.writeSidecar(recording, index);
+    RecordingIndexStore.Lookup lookup = withSidecars().lookup(recording);
+    assertEquals(Status.VALID, lookup.status(), lookup.toString());
+    assertEquals(RecordingIndexStore.Source.SIDECAR, lookup.source());
+    assertEquals(sidecar, lookup.file());
+    assertEquals("sidecar " + sidecar, lookup.origin());
+    assertEquals(index, lookup.index());
+    assertFalse(Files.exists(store.indexFile(recording)), "reading a sidecar writes no cache");
+  }
+
+  @Test
+  void theCacheAnswersBeforeASidecar() throws Exception {
+    saved();
+    RecordingIndexStore.writeSidecar(recording, build(recording));
+    RecordingIndexStore.Lookup lookup = withSidecars().lookup(recording);
+    assertEquals(Status.VALID, lookup.status());
+    assertEquals(RecordingIndexStore.Source.CACHE, lookup.source());
+    assertTrue(lookup.origin().startsWith("cache "), lookup.origin());
+  }
+
+  /** A sidecar passes the same identity checks as a cached index: stale or broken, it misses. */
+  @Test
+  void aStaleOrBrokenSidecarIsAMiss() throws Exception {
+    RecordingIndex index = build(recording);
+    Path sidecar = RecordingIndexStore.writeSidecar(recording, index);
+    Files.setLastModifiedTime(recording, FileTime.fromMillis(mtime.toMillis() + 5));
+    assertEquals(Status.STALE, withSidecars().lookupSidecar(recording).status());
+    assertEquals(Status.ABSENT, withSidecars().lookup(recording).status(), "the cache's outcome");
+    Files.setLastModifiedTime(recording, mtime);
+    assertEquals(Status.VALID, withSidecars().lookupSidecar(recording).status());
+    byte[] bytes = Files.readAllBytes(sidecar);
+    bytes[bytes.length / 2] ^= 1;
+    Files.write(sidecar, bytes);
+    assertEquals(Status.CORRUPT, withSidecars().lookupSidecar(recording).status());
+    assertTrue(withSidecars().find(recording).isEmpty());
+  }
+
+  /**
+   * The trust rule: a sidecar is believed only as far as the recording is. One that others may
+   * write while the recording is not, or a link, is not read; one the recording's own writers alone
+   * can write is.
+   */
+  @Test
+  void aSidecarOthersMayWriteIsNotTrusted() throws Exception {
+    assumePosix();
+    Path sidecar = RecordingIndexStore.writeSidecar(recording, build(recording));
+    Files.setPosixFilePermissions(recording, PosixFilePermissions.fromString("rw-r--r--"));
+    Files.setPosixFilePermissions(sidecar, PosixFilePermissions.fromString("rw-rw-rw-"));
+    RecordingIndexStore.Lookup lookup = withSidecars().lookupSidecar(recording);
+    assertEquals(Status.UNTRUSTED, lookup.status(), lookup.toString());
+    assertTrue(lookup.detail().contains("writable by everyone"), lookup.detail());
+    Files.setPosixFilePermissions(sidecar, PosixFilePermissions.fromString("rw-rw-r--"));
+    assertEquals(Status.UNTRUSTED, withSidecars().lookupSidecar(recording).status(), "group");
+    // the recording is as writable: the sidecar gives nobody new power
+    Files.setPosixFilePermissions(recording, PosixFilePermissions.fromString("rw-rw-r--"));
+    assertEquals(Status.VALID, withSidecars().lookupSidecar(recording).status());
+    Files.setPosixFilePermissions(sidecar, PosixFilePermissions.fromString("rw-r--r--"));
+    assertEquals(Status.VALID, withSidecars().lookupSidecar(recording).status());
+    // a link in its place
+    Path elsewhere = dir.resolve("elsewhere.jfri");
+    Files.move(sidecar, elsewhere);
+    Files.createSymbolicLink(sidecar, elsewhere);
+    assertEquals(Status.UNTRUSTED, withSidecars().lookupSidecar(recording).status(), "a link");
+  }
+
+  /**
+   * On a file system without POSIX permissions (NTFS, for one) who may write a sidecar cannot be
+   * told, so it is not believed; the cache index is unaffected.
+   */
+  @Test
+  void aSidecarWithoutPosixPermissionsIsNotTrusted() throws Exception {
+    Path sidecar = RecordingIndexStore.writeSidecar(recording, build(recording));
+    String distrust = RecordingIndexStore.distrustSidecar(sidecar, recording, null);
+    assertNotNull(distrust);
+    assertTrue(distrust.contains("without POSIX permissions"), distrust);
+  }
+
+  /** A sidecar owned by someone who owns neither the recording nor runs the shell is not read. */
+  @Test
+  void aSidecarOfAnotherOwnerIsNotTrusted() throws Exception {
+    assumePosix();
+    Path sidecar = RecordingIndexStore.writeSidecar(recording, build(recording));
+    try {
+      Files.setOwner(
+          sidecar,
+          sidecar.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName("nobody"));
+    } catch (IOException | UnsupportedOperationException notRoot) {
+      assumeTrue(false, "changing a file's owner needs root: " + notRoot);
+    }
+    RecordingIndexStore.Lookup lookup = withSidecars().lookupSidecar(recording);
+    assertEquals(Status.UNTRUSTED, lookup.status(), lookup.toString());
+    assertTrue(lookup.detail().contains("belongs to nobody"), lookup.detail());
+  }
+
+  /**
+   * What the setting means: a sidecar that passes the checks is believed, whatever it claims — so
+   * it is off by default, and a lying sidecar changes nothing until the user turns it on. With it
+   * on, the answer comes from the sidecar, and the lookup names it.
+   */
+  @Test
+  void aLyingSidecarIsIgnoredUnlessTheUserOptsIn() throws Exception {
+    RecordingIndex index = build(recording);
+    RecordingIndex lie = doubled(index);
+    try (OutputStream out = Files.newOutputStream(RecordingIndexStore.sidecarFile(recording))) {
+      lie.write(out);
+    }
+    String sidecarBefore = System.getProperty(RecordingIndexStore.SIDECAR_PROPERTY);
+    try {
+      System.clearProperty(RecordingIndexStore.SIDECAR_PROPERTY);
+      assertFalse(RecordingIndexStore.defaultStore().readsSidecars(), "off by default");
+      assertCountsAreTheScans();
+      System.setProperty(RecordingIndexStore.SIDECAR_PROPERTY, "true");
+      Files.deleteIfExists(store.indexFile(recording)); // the scan above stored a cache index
+      RecordingIndexStore.Lookup lookup = withSidecars().lookup(recording);
+      assertEquals(RecordingIndexStore.Source.SIDECAR, lookup.source(), lookup.toString());
+      assertEquals(lie, lookup.index(), "believed: the user opted in");
+    } finally {
+      restore(RecordingIndexStore.SIDECAR_PROPERTY, sidecarBefore);
+    }
+  }
+
+  private static RecordingIndex doubled(RecordingIndex index) {
+    List<ChunkStats> chunks = new ArrayList<>();
+    for (ChunkStats c : index.chunks()) {
+      int n = c.typeCount();
+      String[] names = new String[n];
+      long[] counts = new long[n];
+      long[] mins = new long[n];
+      long[] maxs = new long[n];
+      long[] bytes = new long[n];
+      for (int i = 0; i < n; i++) {
+        names[i] = c.typeName(i);
+        counts[i] = c.count(i) + 1;
+        mins[i] = c.minStartTime(i);
+        maxs[i] = c.maxStartTime(i);
+        bytes[i] = c.bytes(i);
+      }
+      chunks.add(
+          new ChunkStats(
+              c.order(),
+              c.offset(),
+              c.size(),
+              c.startNanos(),
+              c.durationNanos(),
+              c.startTicks(),
+              c.frequency(),
+              names,
+              counts,
+              mins,
+              maxs,
+              bytes));
+    }
+    return new RecordingIndex(
+        index.recordingSize(),
+        index.mtimeMillis(),
+        index.chunkHeaderDigest(),
+        index.builder(),
+        chunks);
+  }
+
   @Test
   void anIndexThatDoesNotDescribeTheFileIsNotSaved() throws Exception {
     RecordingIndex index = build(recording);

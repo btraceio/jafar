@@ -391,6 +391,29 @@ class ShellArtifactTest {
   }
 
   /**
+   * {@code index} and {@code index status} at the jafar-shell prompt run jfr-shell's command on the
+   * current recording, with the store in a scratch directory.
+   */
+  @Test
+  void indexCommandsOnJfrSession(@TempDir Path dir) throws Exception {
+    Path recording = dir.resolve("indexed.jfr");
+    Files.copy(Path.of("../jfr-shell-tck/src/main/resources/tck-test.jfr"), recording);
+    Path cache = dir.resolve("cache");
+    Result result =
+        run(
+            dir,
+            String.join(
+                "\n", "open " + recording, "index status", "index", "index status", "exit", ""),
+            List.of("-Djafar.index.dir=" + cache, "-jar", System.getProperty("jafar.shell.jar")));
+    String output = result.output();
+    assertEquals(0, result.status(), output);
+    assertFalse(output.contains("Unknown command"), output);
+    assertTrue(output.contains("Status:     ABSENT"), output);
+    assertTrue(output.contains("stored in cache " + cache), output);
+    assertTrue(output.contains("Answers:    cache " + cache), output);
+  }
+
+  /**
    * The JFR commands at the jafar-shell prompt. {@code metadata --summary} used to be parsed as a
    * JfrPath query ({@code metadata} is a root) and fail with "Trailing characters at position 9".
    */

@@ -85,9 +85,26 @@ class IndexedQueryWorkBudgetTest {
               "shell-core.filtered-indexed.tck-test.jfr",
               () ->
                   assertEquals(
-                      1892, count(session, "events/jdk.GCHeapSummary[startTime > 0] | count()")));
+                      1892, count(session, "events/jdk.GCHeapSummary[gcId >= 0] | count()")));
       assertEquals(
           1L, counted.get(WorkProbes.CHUNKS_STARTED) - counted.get(WorkProbes.CHUNKS_READ));
+    }
+  }
+
+  /**
+   * A count filtered on startTime alone: every jdk.GCHeapSummary event of the one chunk that holds
+   * any starts inside the range, so the index counts that chunk and no chunk is started.
+   */
+  @Test
+  void aRangedCountOfChunksWhollyInsideReadsNoChunk() throws Exception {
+    try (JFRSession session = new JFRSession(TCK, ParsingContext.create())) {
+      Map<String, Long> counted =
+          WorkBudgets.measureAndCheck(
+              "shell-core.ranged-indexed.tck-test.jfr",
+              () ->
+                  assertEquals(
+                      1892, count(session, "events/jdk.GCHeapSummary[startTime > 0] | count()")));
+      assertEquals(0L, counted.get(WorkProbes.CHUNKS_STARTED));
     }
   }
 }

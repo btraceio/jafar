@@ -46,8 +46,11 @@ public final class IndexedCounts {
       Path recording, Collection<String> types, ParsingContext context) throws Exception {
     RecordingIndexStore store = RecordingIndexStore.defaultStore();
     if (store.enabled()) {
-      Optional<RecordingIndex> index = store.find(recording);
-      if (index.isEmpty()) {
+      RecordingIndexStore.Lookup lookup = store.lookup(recording);
+      Optional<RecordingIndex> index = lookup.valid();
+      if (index.isPresent()) {
+        LOG.debug("Event counts of {} answered by the index in {}", recording, lookup.origin());
+      } else {
         index = buildAndStore(recording, context, store);
       }
       if (index.isPresent()) {
@@ -66,7 +69,33 @@ public final class IndexedCounts {
    * @return the index, or {@code null}
    */
   public static RecordingIndex forQuery(Path recording) {
-    return RecordingIndexStore.defaultStore().find(recording).orElse(null);
+    return lookupForQuery(recording).valid().orElse(null);
+  }
+
+  /**
+   * {@link #forQuery}, with where the index came from (the cache or a sidecar) and why there is
+   * none, for a caller that says which index answered.
+   *
+   * @param recording the recording
+   * @return the default store's lookup; never builds an index
+   */
+  public static RecordingIndexStore.Lookup lookupForQuery(Path recording) {
+    return RecordingIndexStore.defaultStore().lookup(recording);
+  }
+
+  /**
+   * Builds {@code recording}'s index in one header pass, without looking for a stored one or
+   * storing it: for the {@code index} command, which decides where it goes.
+   *
+   * @param recording the recording
+   * @param context the parsing context
+   * @return the index
+   * @throws Exception if the recording cannot be read
+   */
+  public static RecordingIndex build(Path recording, ParsingContext context) throws Exception {
+    try (UntypedJafarParser parser = context.newUntypedParser(recording)) {
+      return parser.buildIndex();
+    }
   }
 
   /**
@@ -85,9 +114,9 @@ public final class IndexedCounts {
     }
     boolean stored = store.save(recording, index);
     LOG.debug(
-        "Recording index for {} built{}",
+        "Event counts of {} counted from the event headers; recording index built{}",
         recording,
-        stored ? ", stored at " + store.indexFile(recording) : ", not stored");
+        stored ? ", stored in cache " + store.indexFile(recording) : ", not stored");
     return Optional.of(index);
   }
 
