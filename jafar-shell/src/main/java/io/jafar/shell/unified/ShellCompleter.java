@@ -61,6 +61,7 @@ public final class ShellCompleter implements Completer {
     "constants",
     "cp",
     "backend",
+    "index",
     "help",
     "exit",
     "quit"

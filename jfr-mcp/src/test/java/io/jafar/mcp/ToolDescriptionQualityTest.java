@@ -37,7 +37,7 @@ class ToolDescriptionQualityTest {
   /** Tools whose input-schema parameter surface is pinned, with the expected property names. */
   private static final Map<String, Set<String>> EXPECTED_PROPERTIES =
       Map.of(
-          "jfr_open", Set.of("path", "alias"),
+          "jfr_open", Set.of("path", "alias", "index"),
           "hdump_open", Set.of("path", "alias"),
           "pprof_open", Set.of("path", "alias"),
           "otlp_open", Set.of("path", "alias"),

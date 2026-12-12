@@ -173,7 +173,7 @@ final class RecordingIndexCodec {
     }
     byte[] digest = new byte[RecordingIndex.Fingerprint.DIGEST_LENGTH];
     in.readFully(digest);
-    String builder = in.readUTF();
+    String builder = readCanonicalUTF(in, left, "builder");
     if (builder.isEmpty()) {
       throw new IOException("index names no builder");
     }
@@ -188,7 +188,7 @@ final class RecordingIndexCodec {
     String[] strings = new String[stringCount];
     boolean[] used = new boolean[stringCount];
     for (int i = 0; i < stringCount; i++) {
-      strings[i] = in.readUTF();
+      strings[i] = readCanonicalUTF(in, left, "type name " + i);
       if (i > 0 && strings[i - 1].compareTo(strings[i]) >= 0) {
         throw new IOException("type names out of order at " + strings[i]);
       }
@@ -244,6 +244,25 @@ final class RecordingIndexCodec {
         mins[t] = in.readLong();
         maxs[t] = in.readLong();
         byteTotals[t] = in.readLong();
+        // Both start times unknown, or both known and in order: what ChunkStats accepts, checked
+        // here so that a refusal is this reader's own and never ChunkStats' exception
+        boolean unknown =
+            mins[t] == ChunkStats.NO_START_TIME && maxs[t] == ChunkStats.NO_START_TIME;
+        if (!unknown
+            && (mins[t] == ChunkStats.NO_START_TIME
+                || maxs[t] == ChunkStats.NO_START_TIME
+                || mins[t] > maxs[t])) {
+          throw new IOException(
+              "chunk "
+                  + order
+                  + ": "
+                  + names[t]
+                  + " has start times ["
+                  + mins[t]
+                  + ", "
+                  + maxs[t]
+                  + "]");
+        }
         // A count or a byte total the chunk cannot hold is a lie, whatever else is consistent
         if (counts[t] < 1
             || byteTotals[t] < 0
@@ -292,6 +311,29 @@ final class RecordingIndexCodec {
       throw new IOException("the index does not cover the whole recording");
     }
     return index;
+  }
+
+  /**
+   * {@link DataInputStream#readUTF}, refusing a string not in the form {@link
+   * DataOutputStream#writeUTF} writes: {@code readUTF} also accepts a raw zero byte and overlong
+   * encodings, which {@code writeUTF} never produces. Each character's canonical encoding is never
+   * longer than any encoding {@code readUTF} accepts for it, so the string is canonical exactly
+   * when re-encoding it takes as many bytes as were read.
+   */
+  private static String readCanonicalUTF(DataInputStream in, ByteArrayInputStream left, String what)
+      throws IOException {
+    int before = left.available();
+    String value = in.readUTF();
+    long read = before - left.available() - 2L;
+    long canonical = 0;
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      canonical += c >= 0x0001 && c <= 0x007F ? 1 : c <= 0x07FF ? 2 : 3;
+    }
+    if (canonical != read) {
+      throw new IOException(what + " is not in canonical modified UTF-8");
+    }
+    return value;
   }
 
   /** Reads {@code in} to its end, refusing more than {@link #MAX_BYTES}. */

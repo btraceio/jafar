@@ -199,16 +199,18 @@ tasks.named('test') {
     systemProperty 'org.slf4j.simpleLogger.log.io.jafar', 'error'
     // Jazzer session bound (step 7, AC-7.1): the duration a coverage-guided session (JAZZER_FUZZ=1)
     // of the fuzz test below may run before libFuzzer stops. jazzer-junit 0.30.0 resolves that
-    // bound from the jazzer.max.duration system property (the JAZZER_MAX_DURATION env var works
-    // too) BEFORE falling back to @FuzzTest(maxDuration), whose default is "5m" — so the
+    // bound from the jazzer.max_duration system property (the JAZZER_MAX_DURATION env var works
+    // too; note the underscore: Jazzer joins the option name max_duration to "jazzer." as is, and
+    // a jazzer.max.duration property is silently ignored) BEFORE falling back to @FuzzTest(maxDuration), whose default is "5m" — so the
     // annotation stays at its default and this property is the single knob, fed by
     // -Pjafar.fuzz.maxDuration=<duration> (default 5m; e.g. 30s for a short local run). In
     // regression mode (JAZZER_FUZZ unset) nothing consults the bound, so the property is inert.
     // Verified against jazzer-junit 0.30.0: AgentConfigurator.forFuzzing applies the annotation
     // value only via Opt.maxDuration.setIfDefault, and FuzzTestExecutor passes Opt.maxDuration
-    // to libFuzzer as -max_total_time=<seconds>.
+    // to libFuzzer as -max_total_time=<seconds>. UntypedParserFuzzTest.sessionBoundIsWiredToTheTestJvm
+    // reads the value back through Jazzer's own Opt.maxDuration.
     def fuzzMaxDuration = providers.gradleProperty('jafar.fuzz.maxDuration').orElse('5m').get()
-    systemProperty 'jazzer.max.duration', fuzzMaxDuration
+    systemProperty 'jazzer.max_duration', fuzzMaxDuration
     // A changed bound must re-run the task, not leave it UP-TO-DATE with the old session length.
     inputs.property('jazzerMaxDuration', fuzzMaxDuration)
     // Ensure JUnit 5 and fixed report locations for CI collection

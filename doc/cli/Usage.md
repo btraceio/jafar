@@ -72,8 +72,10 @@ tail status line. See [Live event streaming](#live-event-streaming) for a walkth
 - `constants [<type>] [--summary] [--range N-M] [--limit N]`: Browse constant pool entries.
 - `constants/<type> | crossref()`: Crosscheck CP entries against event references.
 - `events/<type>[filter] [--limit N]`: Query events (shorthand for `show events`, both forms work).
+- `index [--sidecar]`: Build the current recording's index, or keep a valid one, in the user cache;
+  `index status`: show which index a query would use. See [The recording index](#the-recording-index).
 
-`metadata`, `metadata class`, `chunks`, `chunk`, `constants`/`cp` and `backend` work in `jafar-shell`
+`metadata`, `metadata class`, `chunks`, `chunk`, `constants`/`cp`, `backend` and `index` work in `jafar-shell`
 too while the current session is a JFR recording; in a heap dump, pprof or OTLP session they say so
 and do nothing.
 
@@ -177,6 +179,11 @@ jfr-shell constants <jfr-file> [options]
   --summary                 Show summary only
   --format, -f <format>     Output format: table (default), json
 
+# Index command - Build a recording's index (or keep a valid one) in the user cache
+jfr-shell index [--sidecar] <jfr-file>
+  --sidecar                 Also write <jfr-file>.jfri beside the recording
+jfr-shell index status <jfr-file>   # Which index a query would use, and why
+
 # Compare command - Compare a candidate recording, pprof or OTLP profile against a baseline
 jfr-shell compare <baseline> <candidate> [options]
   --json                    Print the full result as JSON
@@ -215,6 +222,57 @@ jfr-shell constants recording.jfr --type jdk.types.Symbol
 jfr-shell show recording.jfr "constants/jdk.types.StackTrace | crossref()"
 ```
 
+#### The recording index
+
+A recording index is per-chunk statistics of a recording — each chunk's event counts per type and
+the types' real smallest and largest `startTime` — that answers counts without reading the
+recording and lets a query skip chunks; what it does to each kind of query is in
+[JFRPath: the recording index](JFRPath.md#the-recording-index). The shells and jafar-mcp keep one
+file per recording in the user cache directory, and use it only while it still describes the
+recording (same size, modification time and chunk headers, built by the running Jafar version) and
+only from a directory and file the user owns and nobody else can write. Any other case reads the
+recording, with the same result.
+
+```bash
+jfr-shell index recording.jfr
+# Index of recording.jfr: built in 5950 ms, stored in cache ~/.cache/jafar/jfr-index/<digest>.jfri (before: ABSENT, ...)
+#   690 chunks, 94 event types, 169302540 events
+jfr-shell index recording.jfr          # again: "up to date in cache ..."
+jfr-shell index status recording.jfr
+# Recording:  recording.jfr
+# Status:     VALID (built by jafar-parser <version>)
+# Answers:    cache ~/.cache/jafar/jfr-index/<digest>.jfri
+# Cache:      ...: VALID (...)
+# Sidecar:    recording.jfr.jfri: ABSENT (no sidecar) [not read: -Djafar.index.sidecar is off]
+# Builder:    jafar-parser <version>
+# Contents:   690 chunks, 94 event types, 169302540 events
+```
+
+`index` exits 1 when the index cannot be stored (indexes turned off, an untrusted or unwritable
+cache directory) and says why; both forms exit 2 on a usage error and take no `-b` (they read the
+recording with the Jafar parser). Counting passes that read every event header anyway (`count()`
+without a filter, the summaries, `ask`'s inventory) build and store the index on the way, so
+`index` is only needed to build it ahead of time, or to write a sidecar.
+
+Settings (Java system properties: `java -D<name>=<value> -jar ...`, or `JAVA_TOOL_OPTIONS` for an
+installed launcher):
+
+| Property | Default | Meaning |
+|---|---|---|
+| `jafar.index` | `true` | `false` turns indexes off: none is read, built or written. |
+| `jafar.index.dir` | `$XDG_CACHE_HOME/jafar/jfr-index`, else `~/.cache/jafar/jfr-index` | Where index files are kept, one per recording path. Created owner-only; refused when another user owns it or others can write it. |
+| `jafar.index.sidecar` | `false` | `true` reads `<recording>.jfri` beside the recording when the cache has no valid index. |
+
+**Sidecars.** `index --sidecar` writes `<recording>.jfri` beside the recording, to ship the index
+with it. Nothing reads one unless `jafar.index.sidecar=true`, because recordings sit in shared and
+untrusted directories and an index is a set of claims anyone who can write the file can make up.
+With the setting on, a sidecar is read only when the cache has no valid index, and only if it
+passes the same checks as a cached index (format, checksum, the recording's size, modification
+time and chunk headers, the Jafar version) and lets nobody write it who cannot already write the
+recording: it must be a regular file (not a link), belong to you or to the recording's owner, and
+be group- or world-writable only if the recording is too. `index status`, and the debug log of
+`io.jafar.shell.index`, say which index answered — `cache <file>` or `sidecar <file>`.
+
 #### Comparing two recordings
 
 `jfr-shell compare` runs the comparison behind the MCP tool `jfr_compare`, with no server. Event
@@ -234,6 +292,20 @@ assigns per compilation: the number in a synthetic accessor (`access$300`, for c
 Java 8) and in a lambda body (`lambda$main$0`). Two recordings come from two JVMs, often running
 two builds, so with those parts the same frame would have a different name on each side. Frames
 that differ only in them are counted as one.
+
+Most event types count one sample per event. Three are weighed by a field, and the side's first
+line names it (`profiler.WallClockSample (weights and counts: the samples field ...)`):
+
+- async-profiler's `profiler.WallClockSample` folds several wall-clock samples of a thread into one
+  event; its `samples` field is both each event's weight and its number of samples. It is a
+  wall-clock sampler, and compare picks it when a recording has no `jdk.ExecutionSample`,
+  `datadog.ExecutionSample` or `jdk.NativeMethodSample`.
+- `jdk.ObjectAllocationSample`'s `weight` is the bytes its thread allocated since the previous
+  sample, so shares are shares of bytes (an `ALLOC_BYTES` sampler). The JDK throttles the event by
+  rate, so counting events would overweight threads that allocate large objects.
+- `datadog.ExecutionSample`'s `weight` gives the shares.
+
+For the last two, each event is still one sample for the significance test.
 
 JFR cuts every stack at its stack depth, 64 frames unless the recorded JVM ran with
 `-XX:FlightRecorderOptions:stackdepth=<n>`. On JDK 21 that option was measured to cap at 2048 frames.
@@ -296,13 +368,20 @@ module that recognises it. The comparison is the same, with these differences:
   async-profiler's `allocations` and `malloc`; lock types `contentions`, `delay`, `lock` and
   async-profiler's `locks`. A sample type whose kind is not recognised is compared with a note. The
   kind comes from the name alone: async-profiler's `jfrconv --wall` names its column `cpu`, so a
-  wall-clock profile it converted reads as CPU. Two recordings are never refused: they get the event-type note, as with
+  wall-clock profile it converted reads as CPU, and comparing it against the recording it came
+  from (`profiler.WallClockSample`, wall clock) needs `--allow-mixed-samplers`. Two recordings are never refused: they get the event-type note, as with
   `jfr_compare`.
 - **Frame names follow the profile.** A slashed Java name (`java/lang/String.indexOf`) is dotted
   only when the profile looks JVM-originated: some function is `<init>`, `<clinit>` or a
   `$$Lambda`, or comes from a `.java`, `.kt` or `.scala` file. A Go profile keeps
   `encoding/json.Marshal` as stored. A trailing `:<line>` is dropped, so a recording still matches
   its conversion with `includeLineNumbers: true`.
+- **async-profiler's allocated-class frame is dropped.** In an async-profiler allocation profile
+  (`allocations`, or its agent's `object_sampler`), every stack ends with the allocated class
+  (`byte[]`, `java.lang.String`) above the allocating method; a JFR allocation event's stack ends
+  with the method. When every stack of the profile ends in such a frame (a class name at line 0
+  that never appears as a caller), it is dropped, so the allocating method is the leaf on both
+  sides, and `sampleTypeChosen` says so. `jfrconv -o otlp` writes no such frame.
 - **No event rates** unless both sides are recordings, and **no truncation count** for a pprof side:
   pprof does not record when a stack was cut, so a note says inclusive shares may be understated.
   Inclusive moves are still judged.

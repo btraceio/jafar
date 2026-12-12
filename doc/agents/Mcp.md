@@ -46,9 +46,12 @@ findings in this shape rather than inventing another one.
 **`jfr_compare` and `profile_compare` are adapters; the comparison is in `shell-core`.**
 `io.jafar.shell.core.compare.ProfileCompare` holds the statistics (the noise floor, the sample
 minimums, the z threshold), the sampler policy and the notes, and builds the rows and findings for
-any two `RecordingProfile`s. `JfrCompare` reads a JFR recording into one (every sample weighs 1;
-the Datadog `weight` field is not read) and delegates; `PprofProfileReader` (`pprof-shell`) reads a
-pprof profile and `OtlpProfileReader` (`otlp-shell`) an OTLP file, and `ShellModule.profileReader()`
+any two `RecordingProfile`s. `JfrCompare` reads a JFR recording into one (an event weighs 1, except the types
+`JfrSampleWeight` names: `profiler.WallClockSample` by `samples`, `jdk.ObjectAllocationSample`
+and `datadog.ExecutionSample` by `weight`; decision D6, `doc/plans/sample-weights.md`) and
+delegates; `PprofProfileReader` (`pprof-shell`) reads a
+pprof profile and `OtlpProfileReader` (`otlp-shell`) an OTLP file (both drop async-profiler's
+allocated-class leaf through `AllocatedClassLeaf`), and `ShellModule.profileReader()`
 is how `jfr-shell compare` finds them.
 `JfrCompareTools` resolves session ids and adds `sessionId`/`alias` to each side;
 `ProfileCompareTools` takes a `{format, sessionId}` object per side, because each format's
@@ -104,6 +107,21 @@ filtering, and takes a value at or after that start as an epoch timestamp alread
 `endTimeEpochNanos`. Until this was written the arguments were compared with event start times
 unconverted, and the tests only checked that `timeWindow` echoed them, not that anything was
 selected.
+
+**`jfr_open` takes `index: true`, and the recording index serves every tool that counts.**
+With it, `jfr_open` keeps a valid index of the recording in the user cache or builds one in one
+header pass (`IndexCommands.build`, shared with `jfr-shell index`) and adds an `index` object to
+its result: `status` `valid`, `built` or `failed`, `file`, `chunks`, `eventTypes`, `events`,
+`builder`, `buildMillis` and `detail` (why it failed, or what the cache held before). The session
+opens whatever happens to the index; without the argument the response is unchanged. The server
+reads recordings through `JfrPathEvaluator`'s default source, so every count answered from a valid
+index elsewhere is answered from it here too: `count()` without a filter or with `startTime` bounds
+only, `jfr_list_types` with `scan`, `jfr_summary` and the detectors behind the analyses; counting
+passes build it as a by-product. The server takes `-Djafar.index`, `-Djafar.index.dir` and
+`-Djafar.index.sidecar` like the shells ([Usage](../cli/Usage.md#the-recording-index)); the stdio
+test harness gives it an index directory under its own root. A schema change here is a contract
+change: regenerate `src/test/resources/mcp-contract.json` with `./gradlew :jfr-mcp:exportMcpContract`
+and copy `build/mcp-contract/mcp-contract.json` over it (`ToolCatalogSnapshotTest` compares them).
 
 See [jfr-mcp/README.md](../../jfr-mcp/README.md) and [doc/mcp/Tutorial.md](../../doc/mcp/Tutorial.md) for full documentation.
 

@@ -19,6 +19,8 @@ import io.jafar.shell.core.compare.RecordingProfile;
 import io.jafar.shell.core.compare.SampleTypeInfo;
 import io.jafar.shell.core.discovery.ProviderDiscovery;
 import io.jafar.shell.core.scripting.ScriptRunner;
+import io.jafar.shell.index.IndexCommands;
+import io.jafar.shell.index.RecordingIndexStore;
 import io.jafar.shell.live.TailRunner;
 import io.jafar.shell.plugin.NetworkPolicy;
 import io.jafar.shell.plugin.PluginManager;
@@ -49,7 +51,8 @@ import picocli.CommandLine;
       Main.CompareCommand.class,
       Main.ScriptCommand.class,
       Main.PsCommand.class,
-      Main.TailCommand.class
+      Main.TailCommand.class,
+      Main.IndexCommand.class
     })
 public final class Main implements Callable<Integer> {
   @CommandLine.Option(
@@ -837,6 +840,119 @@ public final class Main implements Callable<Integer> {
   }
 
   /** {@code ps} — list local JVMs with discoverable JFR event repositories (issue #92). */
+  /**
+   * {@code index [--sidecar] <recording>}: builds the recording's index, or keeps a valid one, in
+   * the user cache; {@code index status <recording>} shows which index a query would use. Reads the
+   * recording with the Jafar parser directly (the index is a parser feature), so it takes no {@code
+   * -b} and opens no session. See {@link IndexCommands}.
+   */
+  @CommandLine.Command(
+      name = "index",
+      mixinStandardHelpOptions = true,
+      description =
+          "Build a recording's index and store it in the user cache, so that counts are answered"
+              + " without reading the recording; 'index status <recording>' shows which index a"
+              + " query would use",
+      subcommands = {Main.IndexStatusCommand.class})
+  static class IndexCommand implements Callable<Integer> {
+    // Not required here: picocli would then demand it before 'status' too (checked in call())
+    @CommandLine.Parameters(
+        index = "0",
+        arity = "0..1",
+        paramLabel = "<recording>",
+        description = "Path to JFR recording file")
+    private String jfrFile;
+
+    @CommandLine.Option(
+        names = {"--sidecar"},
+        description =
+            "Also write <recording>.jfri beside the recording, to share it; read back only with -D"
+                + RecordingIndexStore.SIDECAR_PROPERTY
+                + "=true")
+    private boolean sidecar;
+
+    @CommandLine.ParentCommand private Main parent;
+
+    @CommandLine.Spec private CommandLine.Model.CommandSpec spec;
+
+    @Override
+    public Integer call() {
+      Path recording;
+      try {
+        refuseBackend(spec, parent);
+        recording = recordingArgument(spec, jfrFile);
+      } catch (CommandLine.ParameterException e) {
+        return usageError(e);
+      }
+      if (recording == null) {
+        return 1;
+      }
+      IndexCommands.BuildOutcome outcome =
+          IndexCommands.build(recording, sidecar, RecordingIndexStore.defaultStore());
+      for (String line : outcome.lines(recording)) {
+        (outcome.ok() ? System.out : System.err).println(line);
+      }
+      return outcome.ok() ? 0 : 1;
+    }
+  }
+
+  @CommandLine.Command(
+      name = "status",
+      mixinStandardHelpOptions = true,
+      description =
+          "Show which index a query on the recording would use: the cache file, the sidecar, why"
+              + " either does not answer, and the builder and contents of the one that does")
+  static class IndexStatusCommand implements Callable<Integer> {
+    @CommandLine.Parameters(
+        index = "0",
+        paramLabel = "<recording>",
+        description = "Path to JFR recording file")
+    private String jfrFile;
+
+    @CommandLine.ParentCommand private IndexCommand parent;
+
+    @CommandLine.Spec private CommandLine.Model.CommandSpec spec;
+
+    @Override
+    public Integer call() {
+      Path recording;
+      try {
+        refuseBackend(spec, parent.parent);
+        if (parent.jfrFile != null || parent.sidecar) {
+          throw new CommandLine.ParameterException(
+              spec.commandLine(), "give the recording after 'status': index status <recording>");
+        }
+        recording = recordingArgument(spec, jfrFile);
+      } catch (CommandLine.ParameterException e) {
+        return usageError(e);
+      }
+      if (recording == null) {
+        return 1;
+      }
+      IndexCommands.status(recording, RecordingIndexStore.defaultStore())
+          .forEach(System.out::println);
+      return 0;
+    }
+  }
+
+  /**
+   * The recording a command names, or {@code null} after saying it does not exist.
+   *
+   * @throws CommandLine.ParameterException when none is given
+   */
+  private static Path recordingArgument(CommandLine.Model.CommandSpec spec, String file) {
+    if (file == null) {
+      throw new CommandLine.ParameterException(
+          spec.commandLine(), "Missing required parameter: '<recording>'");
+    }
+    Path path = Paths.get(file);
+    if (!Files.isRegularFile(path)) {
+      System.err.println("Error: JFR file not found: " + file);
+      return null;
+    }
+    return path;
+  }
+
   @CommandLine.Command(
       name = "ps",
       mixinStandardHelpOptions = true,

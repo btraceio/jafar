@@ -105,7 +105,12 @@ final class CompareOutput {
             "%s %s: %s, %,d samples over %.1fs, %,d events%n",
             label,
             profile.recordingPath(),
-            profile.eventType() == null ? "no execution samples" : profile.eventType(),
+            profile.eventType() == null
+                ? "no execution samples"
+                // A type weighed by a field says which (JfrSampleWeight)
+                : profile.sampleTypeReason() == null
+                    ? profile.eventType()
+                    : profile.eventType() + " (" + profile.sampleTypeReason() + ")",
             profile.sampleCount(),
             profile.durationSeconds(),
             profile.totalEvents()));

@@ -5,13 +5,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.jafar.parser.TypeFilter;
 import io.jafar.parser.api.ParsingContext;
+import io.jafar.parser.api.RecordingIndex;
 import io.jafar.parser.api.TypedJafarParser;
 import io.jafar.parser.api.UntypedJafarParser;
 import io.jafar.parser.impl.UntypedJafarParserImpl;
 import io.jafar.parser.types.JFRGCHeapSummary;
 import io.jafar.testsupport.work.WorkBudgets;
+import io.jafar.testsupport.work.WorkProbes;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
@@ -61,6 +64,60 @@ class GeneratedWorkBudgetTest {
           }
           assertEquals(FILTERED_EVENTS, events.get(), FILTERED_TYPE + " count changed");
         });
+  }
+
+  /**
+   * {@code buildIndex()} read with the generated reader: parser-core's build-index cell (one header
+   * pass with start times over every event, nothing decoded) on the path parser-codegen serves.
+   */
+  @Test
+  void buildIndex() throws Exception {
+    WorkBudgets.measureAndCheck(
+        "parser-codegen.build-index.tck-test.jfr",
+        () -> {
+          RecordingIndex index;
+          try (UntypedJafarParser parser = parser()) {
+            index = parser.buildIndex();
+          }
+          long total = 0;
+          for (long count : index.counts().values()) {
+            total += count;
+          }
+          assertEquals(TCK_EVENTS, total, "tck-test.jfr event count changed");
+        });
+  }
+
+  /**
+   * The type-filtered parse with the recording's index ({@code withIndex}), read with the generated
+   * reader: jdk.GCHeapSummary events are only in tck-test.jfr's first chunk, so the second chunk is
+   * skipped from its header, before its metadata, and only the first chunk's events are read. The
+   * index is built before the measured parses.
+   */
+  @Test
+  void untypedIndexed() throws Exception {
+    RecordingIndex index;
+    try (UntypedJafarParser parser = parser()) {
+      index = parser.buildIndex();
+    }
+    assertEquals(0, index.chunk(2).count(FILTERED_TYPE), "the type is no longer only in chunk 1");
+    Map<String, Long> counted =
+        WorkBudgets.measureAndCheck(
+            "parser-codegen.untyped-indexed.tck-test.jfr",
+            () -> {
+              AtomicInteger events = new AtomicInteger();
+              try (UntypedJafarParser parser = parser()) {
+                parser.withIndex(index);
+                parser.handle(
+                    TypeFilter.named(FILTERED_TYPE),
+                    (type, value, ctl) -> events.incrementAndGet());
+                parser.run();
+              }
+              assertEquals(FILTERED_EVENTS, events.get(), FILTERED_TYPE + " count changed");
+            });
+    assertEquals(
+        1L,
+        counted.get(WorkProbes.CHUNKS_STARTED) - counted.get(WorkProbes.CHUNKS_READ),
+        "the index should skip exactly the second chunk");
   }
 
   /**

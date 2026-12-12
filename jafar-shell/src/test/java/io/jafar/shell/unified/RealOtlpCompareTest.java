@@ -58,6 +58,25 @@ class RealOtlpCompareTest {
   }
 
   @Test
+  void anAsyncProfilerAllocationRecordingAndItsOtlpConversionHaveTheSameFrames() throws Exception {
+    // jfrconv 4.6 -o otlp writes no allocated-class frame, so nothing is dropped, and the
+    // recording (pprof-shell's ap-alloc.jfr) and its conversion agree frame for frame.
+    RecordingProfile jfr =
+        new JfrCompare()
+            .read(
+                Path.of("..", "pprof-shell", "src", "test", "resources", "real", "ap-alloc.jfr")
+                    .toAbsolutePath()
+                    .normalize(),
+                new ProfileSelection("jdk.ObjectAllocationInNewTLAB", true));
+    RecordingProfile converted =
+        new OtlpProfileReader()
+            .read(REAL.resolve("conv-alloc.otlp"), new ProfileSelection(null, true));
+    assertEquals(1_430, converted.sampleCount());
+    assertEquals(converted.leafFrameCounts(), jfr.leafFrameCounts());
+    assertEquals(converted.inclusiveFrameCounts(), jfr.inclusiveFrameCounts());
+  }
+
+  @Test
   void oneRunAsJfrOtlpAndPprofHasTheSameFramesAndCounts() throws Exception {
     RecordingProfile jfr =
         new JfrCompare()

@@ -32,6 +32,8 @@ import io.jafar.shell.core.scripting.MapMerge;
 import io.jafar.shell.core.scripting.ScriptRunner;
 import io.jafar.shell.core.scripting.VariableScopes;
 import io.jafar.shell.core.scripting.VariableSubstitutor;
+import io.jafar.shell.index.IndexCommands;
+import io.jafar.shell.index.RecordingIndexStore;
 import io.jafar.shell.jfrpath.JfrPath;
 import io.jafar.shell.jfrpath.JfrPathEvaluator;
 import io.jafar.shell.jfrpath.JfrPathParser;
@@ -1139,6 +1141,11 @@ public class CommandDispatcher {
           if (currentJfrSession() == null) return false;
           cmdBackend(args);
           return true;
+        case "index":
+          if (liveSessionGuard("index")) return true;
+          if (currentJfrSession() == null) return false;
+          cmdIndex(args);
+          return true;
         default:
           // Last resort: try the module evaluator for shorthands not covered by root types
           // (e.g. checkLeaks(...)).  The evaluator's own evaluate() will reject incompatible
@@ -2210,6 +2217,37 @@ public class CommandDispatcher {
     }
   }
 
+  /**
+   * {@code index [--sidecar]} builds or keeps the current recording's index in the user cache (and
+   * writes a sidecar beside it with {@code --sidecar}); {@code index status} shows the lookup a
+   * query would make. See {@link IndexCommands}.
+   */
+  private void cmdIndex(List<String> args) {
+    boolean status = !args.isEmpty() && "status".equalsIgnoreCase(args.get(0));
+    boolean sidecar = false;
+    for (String a : status ? args.subList(1, args.size()) : args) {
+      if (!status && "--sidecar".equals(a)) {
+        sidecar = true;
+      } else {
+        io.error(IndexCommands.USAGE);
+        return;
+      }
+    }
+    Path recording = currentJfrSession().getRecordingPath();
+    RecordingIndexStore store = RecordingIndexStore.defaultStore();
+    if (status) {
+      IndexCommands.status(recording, store).forEach(io::println);
+      return;
+    }
+    IndexCommands.BuildOutcome outcome = IndexCommands.build(recording, sidecar, store);
+    List<String> lines = outcome.lines(recording);
+    if (outcome.ok()) {
+      lines.forEach(io::println);
+    } else {
+      lines.forEach(io::error);
+    }
+  }
+
   private void cmdHelp(List<String> args) {
     if (args.isEmpty()) {
       boolean isJfr = currentJfrSession() != null;
@@ -2222,6 +2260,7 @@ public class CommandDispatcher {
         io.println("  chunks    - List chunk information");
         io.println("  chunk     - Show specific chunk details");
         io.println("  cp        - Browse constant pool entries (deprecated, use 'constants')");
+        io.println("  index     - Build the recording's index, or show its status (index status)");
       } else if (moduleEvaluator != null) {
         io.println("  show      - Execute queries against the current session");
         io.println("");
@@ -2289,6 +2328,26 @@ public class CommandDispatcher {
         || "explain".equals(sub)
         || "llm".equals(sub)) {
       io.println(LlmCommands.helpText());
+      return;
+    }
+    if ("index".equals(sub)) {
+      io.println(IndexCommands.USAGE);
+      io.println("Build the current recording's index and store it in the user cache, so that");
+      io.println("count() without a filter or with startTime bounds only, the event summaries and");
+      io.println("the event-type counts are answered from it instead of reading the recording.");
+      io.println("An index already valid for the recording is kept. 'index status' shows what a");
+      io.println("query would use: the cache file, the sidecar, why either does not answer, and");
+      io.println("the builder and contents of the one that does.");
+      io.println("");
+      io.println("Options:");
+      io.println("  --sidecar   Also write <recording>.jfri beside the recording, to share it.");
+      io.println("              Read back only with -D" + RecordingIndexStore.SIDECAR_PROPERTY);
+      io.println("              =true, and only when nobody but the recording's own writers can");
+      io.println("              write it.");
+      io.println("");
+      io.println(
+          "Properties: -D" + RecordingIndexStore.ENABLED_PROPERTY + "=false turns indexes off,");
+      io.println("-D" + RecordingIndexStore.DIR_PROPERTY + "=DIR moves the cache.");
       return;
     }
     if ("connect".equals(sub)) {

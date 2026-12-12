@@ -349,16 +349,28 @@ final class Aggregations {
             .countEvents(session.getRecordingPath(), new HashSet<>(query.eventTypes))
             .values()
             .forEach(c::add);
-      } else if (query.isMultiType) {
-        // Multi-type query: use Set for O(1) lookup
-        Set<String> typeSet = new HashSet<>(query.eventTypes);
-        eval.forEachMatching(
-            session.getRecordingPath(), typeSet, query.predicates, map -> c.increment());
       } else {
-        // Single-type query: use direct comparison (faster)
-        String eventType = query.eventTypes.get(0);
-        eval.forEachMatching(
-            session.getRecordingPath(), List.of(eventType), query.predicates, map -> c.increment());
+        // A filter on startTime alone: the chunks the index proves wholly inside the range are
+        // counted from it, only the straddling ones are read (IndexedRangeCount)
+        java.util.OptionalLong byIndex =
+            eval.countByIndex(
+                session.getRecordingPath(), new HashSet<>(query.eventTypes), query.predicates);
+        if (byIndex.isPresent()) {
+          c.add(byIndex.getAsLong());
+        } else if (query.isMultiType) {
+          // Multi-type query: use Set for O(1) lookup
+          Set<String> typeSet = new HashSet<>(query.eventTypes);
+          eval.forEachMatching(
+              session.getRecordingPath(), typeSet, query.predicates, map -> c.increment());
+        } else {
+          // Single-type query: use direct comparison (faster)
+          String eventType = query.eventTypes.get(0);
+          eval.forEachMatching(
+              session.getRecordingPath(),
+              List.of(eventType),
+              query.predicates,
+              map -> c.increment());
+        }
       }
       count = c.sum();
     } else if (query.root == Root.METADATA) {

@@ -11,6 +11,7 @@ import io.jafar.shell.core.compare.JfrCompare;
 import io.jafar.shell.core.compare.ProfileCompare;
 import io.jafar.shell.core.compare.ProfileSelection;
 import io.jafar.shell.core.compare.RecordingProfile;
+import io.jafar.shell.core.compare.SamplerKind;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -124,6 +125,82 @@ class RealProfilesCompareTest {
     assertFalse(
         jfr.inclusiveFrameCounts().keySet().stream().anyMatch(k -> k.startsWith("libjvm.so.")),
         "a C++ frame keyed with its library");
+  }
+
+  @Test
+  void anAsyncProfilerWallRecordingWeighsItsFoldedSamplesAsItsPprofConversionDoes()
+      throws Exception {
+    // D6 W1: each profiler.WallClockSample folds `samples` wall-clock samples of one thread. Read
+    // one per event, the 296 events undercounted the 945 samples of jfrconv's conversion about 3x.
+    RecordingProfile jfr =
+        new JfrCompare().read(REAL.resolve("ap-wall.jfr"), new ProfileSelection(null, true));
+    assertEquals("profiler.WallClockSample", jfr.eventType(), "detected with no event type given");
+    assertEquals(SamplerKind.WALL, jfr.samplerKind());
+    assertEquals(296L, jfr.eventCounts().get("profiler.WallClockSample"));
+    assertEquals(945, jfr.sampleCount());
+    assertEquals(945, jfr.totalWeight());
+
+    RecordingProfile converted = pprof("ap-wall.pb.gz", null);
+    assertEquals(945, converted.sampleCount());
+    // Frame for frame, the recording and its conversion agree on counts and weights.
+    assertEquals(converted.leafFrameCounts(), jfr.leafFrameCounts());
+    assertEquals(converted.inclusiveFrameCounts(), jfr.inclusiveFrameCounts());
+    assertEquals(converted.leafFrameWeights(), jfr.leafFrameWeights());
+    assertEquals(converted.inclusiveFrameWeights(), jfr.inclusiveFrameWeights());
+
+    // jfrconv --wall names its column cpu, so the pair needs --allow-mixed-samplers; then nothing
+    // moves.
+    CompareResult result =
+        ProfileCompare.compare(
+            jfr,
+            converted,
+            new CompareOptions(null, 0.0, 100_000, true, CompareOptions.MixedSamplers.ALLOW));
+    assertNothingMoved(result);
+  }
+
+  @Test
+  void theCompareCommandListsAndReadsAnAsyncProfilerWallRecording() {
+    assertEquals(
+        0,
+        compare(
+            REAL.resolve("ap-wall.jfr").toString(),
+            REAL.resolve("ap-wall.pb.gz").toString(),
+            "--list-sample-types"),
+        this::streams);
+    String text = out.toString(StandardCharsets.UTF_8);
+    assertTrue(text.matches("(?s).*profiler\\.WallClockSample\\s+WALL.*"), text);
+    out.reset();
+
+    assertEquals(
+        0,
+        compare(
+            REAL.resolve("ap-wall.jfr").toString(),
+            REAL.resolve("ap-wall.pb.gz").toString(),
+            "--allow-mixed-samplers"),
+        this::streams);
+    text = out.toString(StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains(
+            "profiler.WallClockSample (weights and counts: the samples field (samples folded into"
+                + " one event)), 945 samples over"),
+        text);
+  }
+
+  @Test
+  void anAsyncProfilerAllocationRecordingAndItsPprofConversionHaveTheSameFrames() throws Exception {
+    // jfrconv adds the allocated class above the allocating method on every stack; the JFR events
+    // have no such frame. With it dropped (D6 W3), recording and conversion agree frame for frame.
+    RecordingProfile jfr =
+        new JfrCompare()
+            .read(
+                REAL.resolve("ap-alloc.jfr"),
+                new ProfileSelection("jdk.ObjectAllocationInNewTLAB", true));
+    RecordingProfile converted = pprof("ap-alloc.pb.gz", null);
+    assertEquals(1_430, jfr.sampleCount());
+    assertEquals(jfr.sampleCount(), converted.sampleCount());
+    assertEquals(converted.leafFrameCounts(), jfr.leafFrameCounts());
+    assertEquals(converted.inclusiveFrameCounts(), jfr.inclusiveFrameCounts());
+    assertNothingMoved(ProfileCompare.compare(jfr, converted, ALL));
   }
 
   @Test

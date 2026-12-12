@@ -26,6 +26,13 @@ class SamplerKindTest {
   }
 
   @Test
+  void asyncProfilersJfrWallClockEventsAreWall() {
+    // D6 W1: profiler.WallClockSample was UNKNOWN, so ap-wall.jfr listed no sample type.
+    assertSame(SamplerKind.WALL, SamplerKind.forJfrEventType("profiler.WallClockSample"));
+    assertSame(SamplerKind.WALL, SamplerKind.forJfrEventType("jdk.NativeMethodSample"));
+  }
+
+  @Test
   void allocationAndLockNamesKeepTheirKinds() {
     assertSame(SamplerKind.ALLOC_BYTES, kind("alloc_space", "bytes"));
     assertSame(SamplerKind.ALLOC_BYTES, kind("inuse_space", "bytes"));

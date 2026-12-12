@@ -11,6 +11,7 @@ import io.jafar.shell.JFRSession;
 import io.jafar.shell.backend.BackendRegistry;
 import io.jafar.shell.backend.JfrBackend;
 import io.jafar.shell.index.IndexedCounts;
+import io.jafar.shell.index.RecordingIndexStore;
 import io.jafar.shell.providers.ChunkProvider;
 import io.jafar.shell.providers.ConstantPoolProvider;
 import io.jafar.shell.providers.MetadataProvider;
@@ -31,6 +32,9 @@ import java.util.function.Consumer;
  * <p>v0 support: events/<type>[field/op/literal] ...
  */
 public final class JfrPathEvaluator {
+  private static final org.slf4j.Logger LOG =
+      org.slf4j.LoggerFactory.getLogger(JfrPathEvaluator.class);
+
   public interface EventSource {
     /**
      * Streams every event of the recording to {@code consumer}. The consumer may be called from
@@ -114,7 +118,14 @@ public final class JfrPathEvaluator {
    * (never with {@link #PUSHDOWN_PROPERTY} off, which is the reference that reads everything).
    */
   static RecordingIndex indexFor(Path recording) {
-    return pushdownEnabled() ? IndexedCounts.forQuery(recording) : null;
+    if (!pushdownEnabled()) {
+      return null;
+    }
+    RecordingIndexStore.Lookup lookup = IndexedCounts.lookupForQuery(recording);
+    if (lookup.status() == RecordingIndexStore.Status.VALID) {
+      LOG.debug("Query on {} skips chunks by the index in {}", recording, lookup.origin());
+    }
+    return lookup.valid().orElse(null);
   }
 
   /**
@@ -266,6 +277,54 @@ public final class JfrPathEvaluator {
             consumer.accept(map);
           }
         });
+  }
+
+  /**
+   * The number of events of {@code types} that match {@code predicates}, counted chunk by chunk
+   * from the recording's index where it proves every event of a chunk matches ({@link
+   * IndexedRangeCount}); empty when it cannot be: the source is not the default one, the predicates
+   * test anything but {@code startTime}, or there is no valid index. Equal to counting what {@link
+   * #forEachMatching} delivers.
+   */
+  java.util.OptionalLong countByIndex(
+      Path recording, Collection<String> types, List<JfrPath.Predicate> predicates)
+      throws Exception {
+    if (!(source instanceof DefaultEventSource) || !pushdownEnabled()) {
+      return java.util.OptionalLong.empty();
+    }
+    TimeRange inner = StartTimeBounds.inner(predicates);
+    if (inner == null) {
+      return java.util.OptionalLong.empty();
+    }
+    RecordingIndexStore.Lookup lookup = IndexedCounts.lookupForQuery(recording);
+    if (lookup.status() != RecordingIndexStore.Status.VALID) {
+      return java.util.OptionalLong.empty();
+    }
+    TimeRange outer = StartTimeBounds.of(predicates);
+    IndexedRangeCount.Plan plan = IndexedRangeCount.plan(lookup.index(), types, inner, outer);
+    java.util.concurrent.atomic.LongAdder read = new java.util.concurrent.atomic.LongAdder();
+    if (plan.reading() != null) {
+      new DefaultEventSource(types, outer, plan.reading())
+          .streamEvents(
+              recording,
+              ev -> {
+                if (MatchEngine.matchesAll(ev.value(), predicates, defaultListMatchMode)) {
+                  read.increment();
+                }
+              });
+    }
+    LOG.debug(
+        "count() of {} on {}: {} events in {} chunks counted by the index in {}, {} chunks read"
+            + " ({} matched), {} skipped",
+        types,
+        recording,
+        plan.counted(),
+        plan.chunksCounted(),
+        lookup.origin(),
+        plan.chunksRead(),
+        read.sum(),
+        plan.chunksSkipped());
+    return java.util.OptionalLong.of(plan.counted() + read.sum());
   }
 
   public List<Map<String, Object>> evaluate(JFRSession session, Query query) throws Exception {
@@ -912,13 +971,20 @@ public final class JfrPathEvaluator {
     /** The start times the caller wants; only meaningful with {@link #types}. */
     private final TimeRange startTime;
 
+    /**
+     * The index to skip chunks by, or {@code null} to look the recording's up: a ranged count
+     * passes one with the chunks it counted from the index removed ({@link #countByIndex}).
+     */
+    private final RecordingIndex reading;
+
     DefaultEventSource() {
-      this(null, TimeRange.all());
+      this(null, TimeRange.all(), null);
     }
 
-    private DefaultEventSource(Collection<String> types, TimeRange startTime) {
+    DefaultEventSource(Collection<String> types, TimeRange startTime, RecordingIndex reading) {
       this.types = types;
       this.startTime = startTime;
+      this.reading = reading;
     }
 
     @Override
@@ -931,7 +997,8 @@ public final class JfrPathEvaluator {
         if (types == null) {
           p.handle(handler);
         } else {
-          handleTypes(p, types, startTime, indexFor(recording), handler);
+          handleTypes(
+              p, types, startTime, reading != null ? reading : indexFor(recording), handler);
         }
         p.run();
       }
@@ -962,7 +1029,7 @@ public final class JfrPathEvaluator {
     public void streamEvents(
         Path recording, Collection<String> types, TimeRange startTime, Consumer<Event> consumer)
         throws Exception {
-      new DefaultEventSource(types, startTime).streamEvents(recording, consumer);
+      new DefaultEventSource(types, startTime, null).streamEvents(recording, consumer);
     }
   }
 

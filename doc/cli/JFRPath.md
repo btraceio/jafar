@@ -279,7 +279,9 @@ ended before it, without reading that chunk's constant pools or events. An upper
 (`before`, `startTime<=...`) skips nothing: an event is written when it ends, so a later chunk can
 hold events that started earlier. The result is the same either way. Only filters on `startTime`
 itself, inside the brackets and combined with `and`, are used; a filter inside `filter(...)` or
-under `or`/`not` with another field is not.
+under `or`/`not` with another field is not. With a [recording index](#the-recording-index) both
+bounds skip chunks, and a `count()` filtered on `startTime` alone counts whole chunks without
+reading them.
 
 ### List/Array Matching
 
@@ -343,6 +345,10 @@ events/jdk.FileRead | count()
 metadata/jdk.types.Method/name | count()
 constants/jdk.types.Symbol | count()
 ```
+
+`events/<type> | count()` counts event headers and decodes nothing. With a valid
+[recording index](#the-recording-index) it reads nothing at all, and neither does most of a count
+whose brackets test only `startTime`.
 
 ### Sum
 ```
@@ -1209,8 +1215,48 @@ events/jdk.ExecutionSample | decorateByTime(jdk.JavaMonitorWait, fields=monitorC
    at the cost of reading its header
 5. **Chunk Skipping**: a lower bound on `startTime` in a query's brackets skips the chunks that end
    before it
-6. **Minimal Syntax**: Path-based navigation, filters inline with brackets
-7. **Composability**: Filters, projection, and pipelines compose naturally
+6. **Recording index**: per-chunk counts and start times, kept between sessions, answer counts and
+   skip chunks by type and by both time bounds ([below](#the-recording-index))
+7. **Minimal Syntax**: Path-based navigation, filters inline with brackets
+8. **Composability**: Filters, projection, and pipelines compose naturally
+
+## The recording index
+
+A recording index holds, for each chunk of a recording, its position and timing and, per event type
+with events in it, the number of events, the smallest and largest `startTime` (the events' own,
+never the chunk's header bounds: an event can start long before its chunk) and the bytes they take.
+The shells and jafar-mcp keep one per recording in the user cache directory and use it while it
+still describes the file: same size, modification time and chunk headers, built by the running
+Jafar version. Commands and settings: [Usage](Usage.md#the-recording-index).
+
+What a valid index does to a query on `events/`:
+
+| Query | Without an index | With a valid index |
+|---|---|---|
+| `events/T \| count()` | reads every event header | the sum of the index's counts; no chunk is read |
+| `events/T[<startTime bounds only>] \| count()` | decodes `T` in every chunk not skipped by the lower bound | chunks whose `T` events all start inside the range add their count unread; chunks where none can match are skipped; only the chunks the range cuts through are read |
+| any other query on `T` | skips chunks ending before a lower bound | also skips the chunks without `T`, and those whose `T` start times all miss either bound |
+| `countAllEventTypes` (summaries, `jfr_list_types` with `scan`, `ask`'s inventory) | reads every event header | the index |
+| `groupBy`, `top`, stacks, filters on other fields | | unchanged: they need decoded values |
+
+"`startTime` bounds only" means a filter the index can read exactly: `startTime` compared with a
+number (`>`, `>=`, `<`, `<=`), `after`, `before`, `between` and `on`, combined with `and`. Anything
+else in the brackets (`or`, `not`, `=`, another field) and the count reads every chunk it cannot
+skip. Comparisons are decided as the filter decides them, on doubles, which near today's epoch
+nanoseconds are 256 ns apart: a chunk counts as inside only if every one of its events is certainly
+inside, one double step in from the bound.
+
+The answer is always the one the query gives without the index (`-Djafar.index=false`); tests
+compare the two on every recording in the repository. One difference is not in the answer but in a
+failure: an event in a chunk counted from the index is not decoded, so a payload that would fail
+to decode is counted where reading it would have failed the query, as `count()` without a filter
+already does.
+
+A query never builds an index, except a counting pass that reads every event header anyway
+(`count()` without a filter, the summaries); `index <recording>` builds one explicitly. With the
+debug log of `io.jafar.shell.index` and `io.jafar.shell.jfrpath`, each lookup names the index file
+that answered (`cache <file>` or `sidecar <file>`) or why none did, and a ranged count says how
+many chunks it counted from the index, read and skipped; `index status` shows the same lookup.
 
 ## Examples by Root
 
@@ -1348,6 +1394,8 @@ In the interactive shell, use these commands:
 - `metadata class <name> [options]` - Inspect class
 - `chunks [options]` - List chunks
 - `chunk <index> show` - Show specific chunk
+- `index [--sidecar]` / `index status` - Build the recording's index, or show which index answers
+  ([The recording index](#the-recording-index))
 - `constants [<type>] [options]` - List constant pool entries (alias: `cp`)
 - `constants/<type> | crossref()` - Crosscheck CP entries against event references
 - `events/<type>[filter] [options]` - Query events (shorthand for `show events`)

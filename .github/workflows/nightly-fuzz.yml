@@ -2,7 +2,7 @@ name: Nightly Fuzz
 
 # The Jazzer fuzz run (spec AC-7.1): coverage-guided sessions of the step-4
 # fuzz targets, each bounded by -Pjafar.fuzz.maxDuration (default 5m; the
-# build wires it to Jazzer's jazzer.max.duration, which overrides the
+# build wires it to Jazzer's jazzer.max_duration, which overrides the
 # @FuzzTest(maxDuration) default of the same value), plus the Java/Go
 # differentialTest (Q15: always on the nightly). Findings are advisory
 # (kb/design-principles rule 4): a crash fails this job but never blocks a PR
@@ -83,6 +83,7 @@ jobs:
           targets=(
             'io.jafar.parser.fuzz.UntypedParserFuzzTest.parseUntyped'
             'io.jafar.parser.fuzz.RecordingIndexFuzzTest.readIndex'
+            'io.jafar.parser.fuzz.RecordingIndexFuzzTest.readIndexBody'
           )
           for target in "${targets[@]}"; do
             echo "::group::Fuzz $target"

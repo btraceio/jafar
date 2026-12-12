@@ -646,7 +646,7 @@ public final class Shell implements AutoCloseable {
    * this terminal. Shared with {@link ShellCompleter} so completion offers exactly what runs.
    */
   static final java.util.Set<String> JFR_COMMANDS =
-      java.util.Set.of("metadata", "chunks", "chunk", "cp", "constants", "backend");
+      java.util.Set.of("metadata", "chunks", "chunk", "cp", "constants", "backend", "index");
 
   // The same names as an array, for the per-line match below: iterating it allocates nothing.
   private static final String[] JFR_COMMAND_NAMES = JFR_COMMANDS.toArray(new String[0]);
@@ -1793,7 +1793,8 @@ public final class Shell implements AutoCloseable {
           "chunk",
           "constants",
           "cp",
-          "backend");
+          "backend",
+          "index");
 
   /**
    * {@code help <topic>}: jfr-shell's per-command help, from the CommandDispatcher this shell

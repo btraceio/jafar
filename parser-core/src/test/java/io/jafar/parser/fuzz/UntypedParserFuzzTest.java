@@ -1,5 +1,6 @@
 package io.jafar.parser.fuzz;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -7,6 +8,8 @@ import com.code_intelligence.jazzer.junit.FuzzTest;
 import io.jafar.parser.api.ParsingContext;
 import io.jafar.parser.api.UntypedJafarParser;
 import io.jafar.parser.api.UntypedStrategy;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -30,7 +33,7 @@ import org.junit.jupiter.api.Test;
  *
  * <p>Session bound (verified against jazzer-junit 0.30.0): a coverage-guided session runs until
  * libFuzzer's {@code -max_total_time} expires. {@code @FuzzTest(maxDuration)} defaults to {@code
- * "5m"} and is only a fallback — {@code jazzer.max.duration} (or {@code JAZZER_MAX_DURATION})
+ * "5m"} and is only a fallback — {@code jazzer.max_duration} (or {@code JAZZER_MAX_DURATION})
  * overrides the annotation, because Jazzer applies the annotation value only when the option is
  * still at its default. The build wires {@code -Pjafar.fuzz.maxDuration} (default {@code 5m}) to
  * that system property, so a session is bounded without editing this file; the annotation stays
@@ -43,24 +46,39 @@ public class UntypedParserFuzzTest {
     check(data, parseBothStrategies(data));
   }
 
+  /** The system property Jazzer 0.30.0 reads its {@code max_duration} option from. */
+  static final String SESSION_BOUND_PROPERTY = "jazzer.max_duration";
+
   /**
    * R9 wiring proof for the session bound (T38): {@code parser-core/build.gradle} sets {@code
-   * -Djazzer.max.duration} from {@code -Pjafar.fuzz.maxDuration} on every test JVM, and Jazzer
+   * -Djazzer.max_duration} from {@code -Pjafar.fuzz.maxDuration} on every test JVM, and Jazzer
    * consults it only in fuzzing mode — so the fuzz loop itself cannot prove the wiring (a
    * regression replay never reads the bound, and a fuzzing session is over in seconds if it finds a
-   * crash, before the bound matters). This assertion is what fails if the wiring is removed: Jazzer
-   * would silently fall back to the {@code @FuzzTest} default. It also refuses the two values that
-   * would silently UNBOUND a session: an empty string (Jazzer treats it as unlimited) and a zero
-   * duration (libFuzzer's {@code -max_total_time=0} means no limit) — R3, no fallback may hide a
-   * misconfiguration.
+   * crash, before the bound matters). This assertion is what fails if the wiring is removed or
+   * names a property Jazzer does not read: Jazzer would silently fall back to the {@code @FuzzTest}
+   * default. It also refuses the two values that would silently UNBOUND a session: an empty string
+   * (Jazzer treats it as unlimited) and a zero duration (libFuzzer's {@code -max_total_time=0}
+   * means no limit) — R3, no fallback may hide a misconfiguration.
+   *
+   * <p>The value is read back through Jazzer's own option parser ({@code Opt.maxDuration}), loaded
+   * from Jazzer's jar in an isolated class loader so that reading it does not freeze the option in
+   * this JVM. The build once set {@code jazzer.max.duration}, which Jazzer does not read: this test
+   * checked only that the build had set the property it named, and every session, whatever {@code
+   * -Pjafar.fuzz.maxDuration} said, ran the annotation's five minutes.
    */
   @Test
-  void sessionBoundIsWiredToTheTestJvm() {
-    String bound = System.getProperty("jazzer.max.duration");
-    assertNotNull(bound, "jazzer.max.duration must be set by the build (-Pjafar.fuzz.maxDuration)");
+  void sessionBoundIsWiredToTheTestJvm() throws Exception {
+    String bound = System.getProperty(SESSION_BOUND_PROPERTY);
+    assertNotNull(
+        bound, SESSION_BOUND_PROPERTY + " must be set by the build (-Pjafar.fuzz.maxDuration)");
+    assertEquals(
+        bound,
+        jazzerMaxDuration(),
+        "Jazzer's max_duration option does not see the bound the build set in "
+            + SESSION_BOUND_PROPERTY);
     // An empty string means "unlimited" to Jazzer, so it must fail here rather than silently
     // unbound a nightly session.
-    assertTrue(!bound.isBlank(), "jazzer.max.duration must not be empty (Jazzer: unlimited)");
+    assertTrue(!bound.isBlank(), SESSION_BOUND_PROPERTY + " must not be empty (Jazzer: unlimited)");
     // Mirror jazzer-junit 0.30.0's duration parse (Utils.durationStringToSeconds builds a
     // java.time.Duration from "PT" + the value with sec/min/hr and spaces normalized), so a
     // value Jazzer would reject fails HERE, in regression mode too, instead of only the
@@ -77,7 +95,23 @@ public class UntypedParserFuzzTest {
     // libFuzzer's -max_total_time=0 means no limit, so a zero bound is the same silent unbound.
     assertTrue(
         seconds > 0,
-        "jazzer.max.duration=" + bound + " must bound the session, not disable the bound");
+        SESSION_BOUND_PROPERTY + "=" + bound + " must bound the session, not disable the bound");
+  }
+
+  /**
+   * What Jazzer's {@code Opt.maxDuration} resolves to in this JVM (system property, then
+   * environment), from a private copy of Jazzer's classes: the copy this JVM's Jazzer uses must not
+   * be read here, since an option that has been read can no longer be set from the annotation.
+   */
+  private static String jazzerMaxDuration() throws Exception {
+    Class<?> shared = Class.forName("com.code_intelligence.jazzer.driver.Opt");
+    URL jar = shared.getProtectionDomain().getCodeSource().getLocation();
+    try (URLClassLoader isolated =
+        new URLClassLoader(new URL[] {jar}, ClassLoader.getPlatformClassLoader())) {
+      Class<?> opt = Class.forName("com.code_intelligence.jazzer.driver.Opt", true, isolated);
+      java.lang.reflect.Field field = opt.getField("maxDuration");
+      return (String) field.getType().getMethod("get").invoke(field.get(null));
+    }
   }
 
   /**

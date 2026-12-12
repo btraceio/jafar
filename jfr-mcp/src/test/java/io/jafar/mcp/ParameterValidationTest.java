@@ -52,6 +52,12 @@ class ParameterValidationTest {
     assertError(result, "File not found");
   }
 
+  @Test
+  void openRejectsAnIndexThatIsNotABoolean() throws Exception {
+    var result = invokeHandler("handleJfrOpen", Map.of("path", "/tmp/x.jfr", "index", "yes"));
+    assertError(result, "index must be true or false");
+  }
+
   // ─────────────────────────────────────────────────────────────────────────────
   // jfr_query validation
   // ─────────────────────────────────────────────────────────────────────────────
