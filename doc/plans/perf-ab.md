@@ -422,6 +422,15 @@ measured. A benchmark whose noise is close to the effects that matter (section 2
 `decodeAllFilterInHandler`) gets a minimum effect too large to be useful. The summary shows this,
 and the right answer then is a longer benchmark, not a smaller threshold.
 
+**A p < 0.01 below the minimum effect, rechecked (2026-12-12).** btraceio/jafar#364's last report
+gave `headersWithStartTime` a ratio of 1.047 (interval 1.013-1.100, p=0.0022, verdict "no change
+detected" because 4.7% is under its 5% minimum effect). Two `workflow_dispatch` runs of the same
+pair, base `e4f258bd` and head `e42006b1` (the merged #364), on the same runner type (4 CPUs, AMD
+EPYC 9V45) gave 1.001 (0.973-1.049, p=0.5887; run 49033599528) and 1.022 (0.985-1.059, p=0.0931;
+run 49033601531). Neither interval excludes 1, so the slowdown did not reproduce and was not
+bisected. It reads as runner noise. The comment now marks such a row "(p < 0.01, below min effect)"
+so that it is not read as a finding.
+
 ## 4. What stays the same
 
 - `nightly-jmh.yml` keeps its trend role: the same commit night to night, absolute scores and
