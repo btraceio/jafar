@@ -118,7 +118,8 @@ def verdict_rows(report):
         n_base = need(base, "n", int, where + " base", optional=True) if base else None
         n_head = need(head, "n", int, where + " head", optional=True) if head else None
         noisy = bool(row.get("noisy")) if isinstance(row.get("noisy"), bool) else False
-        rows.append((benchmark, params, ratio, low, high, p, n_base, n_head, verdict, noisy))
+        min_effect = need(row, "min_effect", (int, float), where, optional=True)
+        rows.append((benchmark, params, ratio, low, high, p, n_base, n_head, verdict, noisy, min_effect))
     return rows
 
 
@@ -172,18 +173,23 @@ def render(artifact, run_url, max_chars):
         out.append(
             "Ratio = PR / base in time (> 1 is slower), Hodges-Lehmann estimate with a 99% "
             "interval; p from an exact Mann-Whitney test on the fork means. `slower`/`faster` "
-            "needs p < 0.01 and a calibrated minimum effect; until a calibration exists every "
-            "verdict reads `uncalibrated`. Timing never fails a check."
+            "needs p < 0.01 and |ratio - 1| of at least the benchmark's minimum effect, which "
+            "comes from A/A calibration runs (`scripts/perf-ab-calibration.json`); a benchmark "
+            "with no minimum effect reads `uncalibrated`. Timing never fails a check."
         )
-        out += ["", "| Benchmark | Params | Ratio | 99% interval | p | Forks | Verdict |",
-                "|---|---|---|---|---|---|---|"]
-        for benchmark, params, ratio, low, high, p, nb, nh, verdict, noisy in rows:
+        out += ["", "| Benchmark | Params | Ratio | 99% interval | p | Min effect | Forks | Verdict |",
+                "|---|---|---|---|---|---|---|---|"]
+        for benchmark, params, ratio, low, high, p, nb, nh, verdict, noisy, min_effect in rows:
             interval = "-" if low is None or high is None else f"{low:.3f} - {high:.3f}"
             forks = f"{num(nb, 'd')} / {num(nh, 'd')}"
+            effect = "-" if min_effect is None else f"{min_effect * 100:.1f}%"
             mark = " (noisy)" if noisy else ""
+            if (verdict == "no change detected" and p is not None and p < 0.01
+                    and min_effect is not None):
+                mark += " (p < 0.01, below min effect)"
             out.append(
                 f"| {esc(short(benchmark))} | {esc(params)} | {num(ratio, '.3f')} | {interval} "
-                f"| {num(p, '.4f')} | {forks} | {esc(verdict)}{mark} |"
+                f"| {num(p, '.4f')} | {effect} | {forks} | {esc(verdict)}{mark} |"
             )
         if sections:
             out += ["", "#### Where time moved (JFR, one profiled fork per side)", "",
