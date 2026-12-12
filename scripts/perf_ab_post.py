@@ -4,7 +4,11 @@
 # Step 4 of doc/plans/perf-ab.md, run by .github/workflows/perf-ab-comment.yml from the default
 # branch, after scripts/perf_ab_comment.py has rendered the comment.
 #
-#   perf_ab_post.py --comment FILE
+#   perf_ab_post.py --comment FILE [--marker perf-ab-report|test-summary-marker]
+#
+# --marker names the comment: perf-ab-report (the default) for perf-ab, test-summary-marker for
+# the combined JUnit report that .github/workflows/pr-results-comment.yml posts on PRs from forks.
+# Only these two: the marker decides which of the bot's comments is edited.
 #
 # Environment (set by the workflow from the workflow_run event, never from the artifact):
 #   GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN
@@ -33,7 +37,10 @@ import sys
 import urllib.error
 import urllib.request
 
-MARKER = "<!-- perf-ab-report -->"
+MARKERS = {
+    "perf-ab-report": "<!-- perf-ab-report -->",
+    "test-summary-marker": "<!-- test-summary-marker -->",
+}
 BOT = "github-actions[bot]"
 
 
@@ -97,13 +104,13 @@ def find_pr(api, repo, head_sha, pull_requests):
     return numbers[0]
 
 
-def upsert(api, repo, number, body):
+def upsert(api, repo, number, body, marker):
     mine = [
         c for c in api.pages(f"/repos/{repo}/issues/{number}/comments")
         if isinstance(c, dict)
         and (c.get("user") or {}).get("login") == BOT
         and isinstance(c.get("body"), str)
-        and c["body"].startswith(MARKER)
+        and c["body"].startswith(marker)
         and isinstance(c.get("id"), int)
     ]
     if mine:
@@ -117,7 +124,10 @@ def upsert(api, repo, number, body):
 def main():
     parser = argparse.ArgumentParser(description="Post or update the perf-ab PR comment.")
     parser.add_argument("--comment", required=True, help="the rendered comment (perf_ab_comment.py)")
+    parser.add_argument("--marker", choices=sorted(MARKERS), default="perf-ab-report",
+                        help="which marked comment to create or edit")
     args = parser.parse_args()
+    marker = MARKERS[args.marker]
 
     env = os.environ
     repo = env.get("GITHUB_REPOSITORY", "")
@@ -135,12 +145,12 @@ def main():
             body = fh.read()
     except OSError as exc:
         die(f"cannot read {args.comment}: {exc}")
-    if not body.startswith(MARKER):
+    if not body.startswith(marker):
         die(f"{args.comment} does not start with the marker; refusing to post it")
 
     api = Api(env.get("GITHUB_API_URL", "https://api.github.com"), env.get("GH_TOKEN", ""))
     number = find_pr(api, repo, head_sha, pull_requests)
-    print(f"perf_ab_post: {upsert(api, repo, number, body)}")
+    print(f"perf_ab_post: {upsert(api, repo, number, body, marker)}")
     return 0
 
 

@@ -199,8 +199,9 @@ the move, because the code goes from the consumer (`jfr-mcp`) down into `shell-c
 - **PR comment.** One comment, edited in place under a marker. This is how the test summary
   comment already works (`<!-- test-summary-marker -->`).
   - The measuring job has only `contents: read`.
-  - A separate job posts the comment. It runs on `workflow_run` (or `pull_request_target`, like
-    `pr-results-comment.yml`), downloads the artifact, and never checks out PR code.
+  - A separate job posts the comment. It runs on `workflow_run` (as `pr-results-comment.yml` does since
+    2026-12-12, when GitHub's default policy began blocking `pull_request_target`), downloads the
+    artifact, and never checks out PR code.
   - It treats the artifact as untrusted data: a PR controls what its benchmark prints, so
     benchmark names and frame names are escaped before they go into markdown.
 

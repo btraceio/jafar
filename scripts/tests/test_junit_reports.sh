@@ -107,9 +107,11 @@ PY
 )"
 expect "pr-tests.yml downloads junit-xml-jdk-* into one directory per artifact" \
     "pr-tests.yml junit-xml-jdk-* reports False" "$(grep '^pr-tests.yml' <<<"$downloads")"
-expect "the fork comment workflow downloads each JDK into its own directory" \
-    "pr-results-comment.yml junit-xml-jdk-8 reports/junit-xml-jdk-8 False|pr-results-comment.yml junit-xml-jdk-21 reports/junit-xml-jdk-21 False" \
+expect "the fork comment workflow downloads junit-xml-jdk-* into one directory per artifact" \
+    "pr-results-comment.yml junit-xml-jdk-* reports False" \
     "$(grep '^pr-results-comment.yml' <<<"$downloads" | paste -sd'|')"
+expect "the fork comment's totals come from scripts/junit-totals.sh" \
+    "1" "$(grep -c 'scripts/junit-totals.sh reports > summary.env' "$forks")"
 expect "the PR comment's totals come from scripts/junit-totals.sh" \
     "1" "$(grep -c 'scripts/junit-totals.sh reports > summary.env' "$workflow")"
 expect "the failing set reads each artifact's directory" \

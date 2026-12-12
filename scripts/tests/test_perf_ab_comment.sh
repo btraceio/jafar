@@ -232,5 +232,24 @@ printf 'no marker\n' > "$W/plain.md"
 rc=0; out=$(post_run "$A" '[{"number":7}]' "$W/plain.md" 2>&1) || rc=$?
 [ "$rc" -eq 1 ] && ! grep -qE '^(POST|PATCH)' "$S/requests.log" && ok "a comment without the marker is not posted" || bad "marker check (exit $rc)" "$out"
 
+# --marker test-summary-marker: the fork test report edits its own comment, never perf-ab's.
+printf '[{"id":12,"user":{"login":"github-actions[bot]"},"body":"<!-- perf-ab-report -->\\nold"},
+         {"id":14,"user":{"login":"github-actions[bot]"},"body":"<!-- test-summary-marker -->\\nold"}]' > "$S/comments_7.json"
+printf '<!-- test-summary-marker -->\n### Combined JUnit Test Report\n' > "$W/summary.md"
+post_marker() { # post_marker <marker> <comment file>
+    : > "$S/requests.log"
+    GITHUB_API_URL="$API" GITHUB_REPOSITORY=o/r GH_TOKEN=t HEAD_SHA="$A" PULL_REQUESTS='[{"number":7}]' \
+        python3 "$post" --comment "$2" --marker "$1"
+}
+out=$(post_marker test-summary-marker "$W/summary.md" 2>&1) && grep -q '^PATCH /repos/o/r/issues/comments/14 ' "$S/requests.log" \
+    && ! grep -q 'comments/12' "$S/requests.log" && ok "test-summary marker edits the test report comment (#14), not perf-ab's" \
+    || bad "test-summary marker" "$out
+$(cat "$S/requests.log")"
+rc=0; out=$(post_marker test-summary-marker "$W/comment.md" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] && ! grep -qE '^(POST|PATCH)' "$S/requests.log" && ok "a perf-ab comment is not posted under the test-summary marker" \
+    || bad "marker mismatch (exit $rc)" "$out"
+rc=0; out=$(post_marker '<!-- x -->' "$W/summary.md" 2>&1) || rc=$?
+[ "$rc" -eq 2 ] && ! grep -qE '^(POST|PATCH)' "$S/requests.log" && ok "an unknown marker is refused" || bad "unknown marker (exit $rc)" "$out"
+
 echo "perf_ab_comment: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
