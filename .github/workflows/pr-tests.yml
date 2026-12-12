@@ -71,8 +71,8 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh pr view "$PR_NUMBER" --repo "$REPO" --json files -q '.files[].path' > /tmp/parity-files.txt
-          gh pr view "$PR_NUMBER" --repo "$REPO" --json body -q '.body // ""' > /tmp/parity-body.md
+          scripts/pr-fetch.sh files "$REPO" "$PR_NUMBER" > /tmp/parity-files.txt
+          scripts/pr-fetch.sh body "$REPO" "$PR_NUMBER" > /tmp/parity-body.md
           scripts/parity-check.sh --files-from /tmp/parity-files.txt --body-file /tmp/parity-body.md
 
   typed-parity:
@@ -96,8 +96,8 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh pr view "$PR_NUMBER" --repo "$REPO" --json files -q '.files[].path' > /tmp/typed-parity-files.txt
-          gh pr view "$PR_NUMBER" --repo "$REPO" --json body -q '.body // ""' > /tmp/typed-parity-body.md
+          scripts/pr-fetch.sh files "$REPO" "$PR_NUMBER" > /tmp/typed-parity-files.txt
+          scripts/pr-fetch.sh body "$REPO" "$PR_NUMBER" > /tmp/typed-parity-body.md
           scripts/typed-parity-check.sh --files-from /tmp/typed-parity-files.txt --body-file /tmp/typed-parity-body.md
 
   api-compat:
@@ -177,7 +177,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh pr view "$PR_NUMBER" --repo "$REPO" --json body -q '.body // ""' > /tmp/api-break-body.md
+          scripts/pr-fetch.sh body "$REPO" "$PR_NUMBER" > /tmp/api-break-body.md
           scripts/api-break-check.sh --reports build/reports/api-compat --base "origin/${{ github.base_ref }}" --body-file /tmp/api-break-body.md
 
   alloc-budget:
@@ -204,7 +204,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh pr view "$PR_NUMBER" --repo "$REPO" --json body -q '.body // ""' > /tmp/alloc-body.md
+          scripts/pr-fetch.sh body "$REPO" "$PR_NUMBER" > /tmp/alloc-body.md
           scripts/alloc-budget-check.sh --base "origin/${{ github.base_ref }}" --body-file /tmp/alloc-body.md
 
   work-budget:
@@ -233,7 +233,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh pr view "$PR_NUMBER" --repo "$REPO" --json body -q '.body // ""' > /tmp/work-body.md
+          scripts/pr-fetch.sh body "$REPO" "$PR_NUMBER" > /tmp/work-body.md
           scripts/work-budget-check.sh --base "origin/${{ github.base_ref }}" --body-file /tmp/work-body.md
 
   concurrency-matrix:
