@@ -294,17 +294,6 @@ public final class OtlpReader {
     }
   }
 
-  /**
-   * The most elements a packed field of {@code len} bytes at the cursor can hold when each takes at
-   * least {@code minBytes}: bounded by the bytes left in the file, since a length is not checked
-   * against it before the elements are read.
-   */
-  private int packedCapacity(int len, int minBytes) {
-    int left = buf.length - pos;
-    if (pos < 0 || left <= 0) return 0;
-    return Math.min(len, left) / minBytes + 1;
-  }
-
   private void addInt(int value) {
     if (intCount == ints.length) ints = Arrays.copyOf(ints, intCount * 2);
     ints[intCount++] = value;
@@ -313,14 +302,11 @@ public final class OtlpReader {
   private void addPackedInts() throws IOException {
     int len = length();
     int packEnd = pos + len;
-    int need = intCount + packedCapacity(len, 1);
-    if (need > ints.length) ints = Arrays.copyOf(ints, Math.max(need, ints.length * 2));
-    int[] a = ints;
-    int n = intCount;
+    // The scratch grows as elements arrive, never from the length the file declares: that
+    // length is not checked against the file, and a wrong one must not size an array.
     while (pos < packEnd) {
-      a[n++] = (int) varint();
+      addInt((int) varint());
     }
-    intCount = n;
   }
 
   private void addLongA(long value) {
@@ -334,18 +320,23 @@ public final class OtlpReader {
   }
 
   private static List<Integer> intList(int[] a, int n) {
-    return n == 0 ? IntList.EMPTY : n == 1 ? new IntList(a[0]) : new IntList(Arrays.copyOf(a, n));
+    if (n == 0) return IntList.EMPTY;
+    if (n == 1) return IntList.of(a[0]);
+    return new IntList(Arrays.copyOf(a, n));
   }
 
   private static List<Long> longList(long[] a, int n) {
-    return n == 0
-        ? LongList.EMPTY
-        : n == 1 ? new LongList(a[0]) : new LongList(Arrays.copyOf(a, n));
+    if (n == 0) return LongList.EMPTY;
+    if (n == 1) return LongList.of(a[0]);
+    return new LongList(Arrays.copyOf(a, n));
   }
 
   /**
    * The immutable lists of numbers the model is given: no element is boxed until it is read. Every
-   * mutator fails, also the ones {@link AbstractList} lets through when they would change nothing.
+   * mutator of the list itself fails, also the ones {@link AbstractList} lets through when they
+   * would change nothing. Its views are {@link AbstractList}'s: a {@code subList} or a {@code
+   * listIterator} refuses any call that would change the list, but lets one that changes nothing
+   * return. A lookup of {@code null} answers "not there" where the JDK's immutable lists throw.
    */
   private abstract static class Numbers<E> extends AbstractList<E> implements RandomAccess {
     private static UnsupportedOperationException immutable() {
@@ -359,6 +350,11 @@ public final class OtlpReader {
 
     @Override
     public final boolean addAll(int index, Collection<? extends E> c) {
+      throw immutable();
+    }
+
+    @Override
+    public final boolean remove(Object o) {
       throw immutable();
     }
 
@@ -401,10 +397,25 @@ public final class OtlpReader {
    */
   private static final class IntList extends Numbers<Integer> {
     static final IntList EMPTY = new IntList(new int[0]);
+
+    /**
+     * One-element lists of the small numbers nearly every sample repeats (a thread or a frame-type
+     * attribute, a one-frame stack).
+     */
+    private static final IntList[] SMALL = new IntList[1024];
+
+    static {
+      for (int i = 0; i < SMALL.length; i++) SMALL[i] = new IntList((int) i);
+    }
+
+    static IntList of(int only) {
+      return only >= 0 && only < SMALL.length ? SMALL[(int) only] : new IntList(only);
+    }
+
     private final int only;
     private final int[] all;
 
-    IntList(int only) {
+    private IntList(int only) {
       this.only = only;
       this.all = null;
     }
@@ -471,10 +482,22 @@ public final class OtlpReader {
    */
   private static final class LongList extends Numbers<Long> {
     static final LongList EMPTY = new LongList(new long[0]);
+
+    /** One-element lists of the small numbers nearly every sample repeats (a count of 1). */
+    private static final LongList[] SMALL = new LongList[128];
+
+    static {
+      for (int i = 0; i < SMALL.length; i++) SMALL[i] = new LongList((long) i);
+    }
+
+    static LongList of(long only) {
+      return only >= 0 && only < SMALL.length ? SMALL[(int) only] : new LongList(only);
+    }
+
     private final long only;
     private final long[] all;
 
-    LongList(long only) {
+    private LongList(long only) {
       this.only = only;
       this.all = null;
     }
@@ -706,16 +729,9 @@ public final class OtlpReader {
             // packed int64
             int len = length();
             int packEnd = pos + len;
-            int need = longCountA + packedCapacity(len, 1);
-            if (need > longsA.length) {
-              longsA = Arrays.copyOf(longsA, Math.max(need, longsA.length * 2));
-            }
-            long[] a = longsA;
-            int n = longCountA;
             while (pos < packEnd) {
-              a[n++] = varint();
+              addLongA(varint());
             }
-            longCountA = n;
           } else {
             skip(wireType);
           }
@@ -727,16 +743,9 @@ public final class OtlpReader {
             // packed fixed64
             int len = length();
             int packEnd = pos + len;
-            int need = longCountB + packedCapacity(len, 8);
-            if (need > longsB.length) {
-              longsB = Arrays.copyOf(longsB, Math.max(need, longsB.length * 2));
-            }
-            long[] a = longsB;
-            int n = longCountB;
             while (pos < packEnd) {
-              a[n++] = fixed64();
+              addLongB(fixed64());
             }
-            longCountB = n;
           } else {
             skip(wireType);
           }

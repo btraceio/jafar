@@ -44,6 +44,10 @@ test {
     inputs.file allocationBudgetsFile
     // Real producer files for OtlpReaderDifferentialTest; they live with the tests that describe
     // them (otlp-shell/src/test/resources/real/README.md).
+    // OtlpReaderDifferentialTest compares exception messages. Once a throw site is compiled,
+    // HotSpot hands out a preallocated ArrayIndexOutOfBoundsException without one, at a different
+    // call count for each reader; none of the test's inputs reaches such a site today.
+    jvmArgs '-XX:-OmitStackTraceInFastThrow'
     def realOtlp = rootProject.file('otlp-shell/src/test/resources/real')
     systemProperty 'jafar.otlp.real', realOtlp.absolutePath
     inputs.dir(realOtlp).withPathSensitivity(PathSensitivity.RELATIVE)

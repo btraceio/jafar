@@ -89,6 +89,8 @@ class NumberListTest {
       assertTrue(actual.contains(expected.get(i)), what);
     }
     assertFalse(actual.contains("not a number"), what);
+    assertFalse(actual.contains(null), what);
+    assertEquals(-1, actual.indexOf(null), what);
     assertThrows(IndexOutOfBoundsException.class, () -> actual.get(expected.size()), what);
     assertThrows(IndexOutOfBoundsException.class, () -> actual.get(-1), what);
     if (expected.size() > 1) {
@@ -102,6 +104,7 @@ class NumberListTest {
     assertThrows(refused, () -> actual.add(0, element), what);
     assertThrows(refused, () -> actual.addAll(List.of()), what);
     assertThrows(refused, () -> actual.addAll(0, List.of()), what);
+    assertThrows(refused, () -> actual.remove("absent"), what);
     assertThrows(refused, () -> actual.removeAll(List.of()), what);
     assertThrows(refused, () -> actual.retainAll(expected), what);
     assertThrows(refused, () -> actual.removeIf(e -> false), what);
