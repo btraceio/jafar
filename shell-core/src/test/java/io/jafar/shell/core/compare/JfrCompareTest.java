@@ -449,6 +449,41 @@ class JfrCompareTest {
   }
 
   @Test
+  void aDatadogMethodSampleWeighsAndCountsItsFoldedSamples() throws Exception {
+    // java-profiler 1.46.0 on: a datadog.MethodSample's weight is 1 plus the wall-clock samples of
+    // a blocked thread skipped since the last one recorded, so it is both the weight and the
+    // observation count, as profiler.WallClockSample's samples are (doc/plans/sample-weights.md).
+    List<Map<String, Object>> events = new ArrayList<>();
+    events.addAll(
+        withField(samples(Map.of(List.of("app.Lock.park", "app.Main.run"), 2L)), "weight", 10L));
+    events.addAll(
+        withField(samples(Map.of(List.of("app.Busy.spin", "app.Main.run"), 5L)), "weight", 1L));
+    RecordingProfile profile =
+        new JfrCompare(scripted(events, "datadog.MethodSample"))
+            .profile(target("dd-wall.jfr"), "datadog.MethodSample", true);
+    assertEquals(SamplerKind.WALL, profile.samplerKind());
+    assertEquals("count", profile.sampleUnit());
+    assertEquals(25, profile.sampleCount(), "2 x 10 + 5 x 1 folded samples, not 7 events");
+    assertEquals(25, profile.totalWeight());
+    assertEquals(20L, profile.leafFrameCounts().get("app.Lock.park"));
+    assertEquals(20L, profile.leafFrameWeights().get("app.Lock.park"));
+    assertEquals(80.0, profile.selfPct("app.Lock.park"), 1e-9);
+    assertEquals(
+        "weights and counts: the weight field (samples folded into one event)",
+        profile.sampleTypeReason());
+  }
+
+  @Test
+  void theCheckedInDatadogMethodSamplesAllWeighOne() throws Exception {
+    // tck-test.jfr (ddprof 1.34.0, before the folding of 1.46.0): all 12,813 weights are 1.
+    RecordingProfile profile =
+        new JfrCompare().read(TCK_RECORDING, new ProfileSelection("datadog.MethodSample", true));
+    assertEquals(12_813, profile.sampleCount());
+    assertEquals(12_813, profile.totalWeight());
+    assertEquals(profile.leafFrameCounts(), profile.leafFrameWeights());
+  }
+
+  @Test
   void theCheckedInDatadogRecordingWeighsEverySampleOne() throws Exception {
     // The only Datadog recording at hand (ddprof 1.34.0): all 14,202 weights are 1, so reading
     // the field changes no share there.

@@ -303,9 +303,14 @@ line names it (`profiler.WallClockSample (weights and counts: the samples field 
 - `jdk.ObjectAllocationSample`'s `weight` is the bytes its thread allocated since the previous
   sample, so shares are shares of bytes (an `ALLOC_BYTES` sampler). The JDK throttles the event by
   rate, so counting events would overweight threads that allocate large objects.
-- `datadog.ExecutionSample`'s `weight` gives the shares.
+- `datadog.ExecutionSample`'s `weight` gives the shares. Datadog's profiler writes 1 for every CPU
+  sample, so the shares equal the event shares.
+- `datadog.MethodSample`'s `weight` (Datadog's wall-clock sampler, from java-profiler 1.46.0 on)
+  folds the skipped wall-clock samples of a blocked thread into one event, so, as for
+  `profiler.WallClockSample`, it is both the weight and the number of samples.
 
-For the last two, each event is still one sample for the significance test.
+For `jdk.ObjectAllocationSample` and `datadog.ExecutionSample`, each event is still one sample for
+the significance test.
 
 JFR cuts every stack at its stack depth, 64 frames unless the recorded JVM ran with
 `-XX:FlightRecorderOptions:stackdepth=<n>`. On JDK 21 that option was measured to cap at 2048 frames.

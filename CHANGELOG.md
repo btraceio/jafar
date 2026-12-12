@@ -61,8 +61,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - take `jdk.ObjectAllocationSample`'s `weight` (bytes) and `datadog.ExecutionSample`'s `weight`
     as the weight, each event one observation. `jdk.ObjectAllocationSample` is now an
     `ALLOC_BYTES` sampler; in a recording of two threads, one with 62.0% of the bytes allocated,
-    its share moved from 80.7% (events) to 61.9%. In the Datadog recording checked every weight
-    is 1, so its shares do not change;
+    its share moved from 80.7% (events) to 61.9%. java-profiler writes 1 as every
+    `datadog.ExecutionSample` weight (1.34.0 to 1.53.0, read in its source), so its shares do not
+    change;
+  - read `datadog.MethodSample`'s `weight` as weight and count: from java-profiler 1.46.0 on it is
+    1 plus the skipped wall-clock samples of a blocked thread, the samples folded into one event.
+    Recordings from before 1.46.0 hold only weights of 1;
   - drop the allocated-class frame (`byte[]`, `java.lang.String`) async-profiler puts at the leaf
     of its pprof and agent-OTLP allocation stacks, so the allocating method is the leaf, as in its
     JFR. A JFR allocation recording and its pprof conversion now agree frame for frame.

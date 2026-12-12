@@ -33,6 +33,11 @@ record JfrSampleWeight(String field, String unit, boolean counts) {
    *       ({@code tck-test.jfr}, ddprof 1.34.0) every one of its 14,202 events has weight 1, and
    *       the producer's source writes 1 for every CPU sample (java-profiler 1.34.0 to 1.53.0;
    *       {@code doc/plans/sample-weights.md} section 6), so this changes no share.
+   *   <li>{@code datadog.MethodSample}: its {@code weight} field is, from java-profiler 1.46.0 on,
+   *       1 plus the wall-clock samples of a blocked thread skipped since the last one recorded
+   *       (one in ten is recorded), so like {@code profiler.WallClockSample}'s {@code samples} it
+   *       is both the weight and the count. Before 1.46.0 every weight is 1 ({@code tck-test.jfr},
+   *       1.34.0: all 12,813).
    * </ul>
    */
   static JfrSampleWeight forJfrEventType(String eventType) {
@@ -43,6 +48,7 @@ record JfrSampleWeight(String field, String unit, boolean counts) {
       case "profiler.WallClockSample" -> new JfrSampleWeight("samples", "count", true);
       case "jdk.ObjectAllocationSample" -> new JfrSampleWeight("weight", "bytes", false);
       case "datadog.ExecutionSample" -> new JfrSampleWeight("weight", "count", false);
+      case "datadog.MethodSample" -> new JfrSampleWeight("weight", "count", true);
       default -> null;
     };
   }
