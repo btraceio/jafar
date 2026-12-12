@@ -344,7 +344,7 @@ the wins section 3.2 shows.
 | 2.2 | shell-core | `handleTypes`/`forEachMatching` pass the index; `count()`, `countAllEventTypes`, `TypeDiscovery`, TUI summary answer from it | 2 on both readers; 5 |
 | 2.3 | jfr-shell | `EventCountCache` moves onto the store and is deleted | its test, retargeted |
 | 3 (done) | jfr-shell, jfr-mcp, docs | `index`, `index status`; `jfr_open` argument; `doc/cli/JFRPath.md`, changelog; the ranged `count()` of section 8; the sidecar setting | R1: the queries of section 8 typed into the fat jars and timed on the 4.16 GB file against `MultiGbQueries.md` section 2 (done: its section 7.2) |
-| 4 | later | incremental extension for grown files; constant-pool sets (4.2); designed in section 16, decisions P1 to P4 open | section 16.5 |
+| 4 | later | incremental extension for grown files; constant-pool sets (4.2); designed in section 16, decided 2026-12-12 (P1 to P4 as recommended) | section 16.5 |
 
 ## 14. Decisions
 
@@ -437,7 +437,12 @@ names the index that answered (`index status`, the debug log).
    has no index (O3). Constant-pool sets (4.2) are different: they would need a digest of the pool
    bytes (O5), and an extension would recheck it for every prefix chunk.
 
-### 16.4 Open decisions
+### 16.4 Decisions
+
+**Decided 2026-12-12 with the maintainer: P1 (b), P2 (a), P3 (b), and so P4 (a).** Order of work:
+the parser reads the finished chunks of a recording whose last chunk is unfinished (a parser task
+of its own, with its parity statement or Go port), then the extension with format version 2, then
+the constant-pool-set measurement.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
