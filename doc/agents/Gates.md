@@ -72,6 +72,16 @@ published as jfr-mcp up to mcp/v0.30.0: its row is `maven:jafar-mcp,jfr-mcp`,
 and a baseline from before the rename is fetched under the former artifactId,
 with a line saying so.
 
+**The stale-tag guard.** The derivation reads *local* tags, so a clone that
+lacks a release tag derives an older baseline and reports changes that release
+already shipped as breaks. This happened: a clone without `v0.30.0` compared
+against v0.29.0 and reported three `PprofProfile$Sample` breaks that CI (full
+tag fetch) did not. `scripts/api-baseline.sh` therefore first lists the release
+tags (`vX.Y.Z`, `<plane>/vX.Y.Z`) of `${JAFAR_API_BASELINE_REMOTE:-origin}` with
+`git ls-remote` and exits 1, naming the missing tags and
+`git fetch --tags origin`, if any are absent locally. An unreachable remote
+only warns.
+
 **The released-bytes guard.** The comparison is against the *released* bytes,
 never against something Gradle resolved. `settings.gradle` substitutes
 `io.btrace:jafar-parser` with the composite build, so a baseline resolved

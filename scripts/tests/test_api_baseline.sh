@@ -359,6 +359,45 @@ expect "gradle/api-surfaces.txt: the mcp row is jafar-mcp, formerly jfr-mcp" \
     "$(printf 'mcp\t:jfr-mcp\tmcp\tmaven:jafar-mcp,jfr-mcp\tpkg:io.jafar.mcp')" \
     "$(parse_surfaces "$repo/gradle/api-surfaces.txt" | awk -F'\t' '$1 == "mcp"')"
 
+# Stale local tags: a release tag the remote has and this clone lacks would make
+# every derived baseline stale (a clone without v0.30.0 compared against v0.29.0
+# and reported v0.30.0's own changes as breaks), so it exits 1 before deriving.
+# An unreachable remote only warns; non-release tags are ignored.
+mkrepo
+tag v0.29.0
+commit after-tag
+mk_m2 jafar-parser 0.29.0
+mk_m2 jafar-parser 0.30.0
+printf 'parser :parser core maven:jafar-parser pkg:io.jafar.parser.api\n' >"$R/surfaces.txt"
+git clone -q --bare "$R" "$R.origin"
+git -C "$R" remote add origin "$R.origin"
+run "file://$R/m2" "$R/out-tags-current"
+expect "remote tags all local: exits 0" "0" "$RC"
+expect "remote tags all local: no refusal" "0" "$(grep -c 'release tags this clone lacks' <<<"$OUT" || true)"
+commit released
+tag v0.30.0
+tag nightly
+tag core/v0.30.0-rc1
+git -C "$R" push -q origin v0.30.0 nightly core/v0.30.0-rc1
+tag -d v0.30.0 nightly core/v0.30.0-rc1 >/dev/null
+expect "missing_release_tags lists only the release tag" "v0.30.0" \
+    "$( (cd "$R" && source "$script" && missing_release_tags origin) )"
+run "file://$R/m2" "$R/out-tags-stale"
+expect "remote has a release tag missing locally: exits 1" "1" "$RC"
+expect "  names the tag and the fetch command" "1" \
+    "$(grep -c 'remote origin has release tags this clone lacks: v0.30.0 .*run: git fetch --tags origin' <<<"$OUT" || true)"
+expect "  derives nothing" "0" "$(grep -c 'jafar-parser' <<<"$OUT" || true)"
+expect "  writes no stamp" "no" "$([ -e "$R/out-tags-stale/parser/BASELINE" ] && echo yes || echo no)"
+OUT=$( (cd "$R" && JAFAR_API_BASELINE_REMOTE="$R.nowhere" JAFAR_MAVEN_REPO_URL="file://$R/m2" \
+    "$script" --surfaces "$R/surfaces.txt" --out "$R/out-tags-unreachable") 2>&1 ) && RC=0 || RC=$?
+expect "unreachable remote: exits 0" "0" "$RC"
+expect "  and warns" "1" "$(grep -c "warning: cannot list the tags of remote $R.nowhere" <<<"$OUT" || true)"
+git -C "$R" fetch -q --tags origin
+run "file://$R/m2" "$R/out-tags-fetched"
+expect "after git fetch --tags: exits 0" "0" "$RC"
+expect "  and the baseline is the fetched tag" "v0.30.0" "$(stamp_get "$R/out-tags-fetched/parser/BASELINE" tag)"
+rm -rf "$R.origin"
+
 rm -rf "$R" 2>/dev/null || true
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

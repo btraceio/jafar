@@ -47,6 +47,13 @@ set -euo pipefail
 # the hermetic tests can stub the build; the real fetch against
 # repo1.maven.org runs in CI, never in a test — network in tests is flake).
 #
+# Before deriving anything, the local release tags are compared with
+# ${JAFAR_API_BASELINE_REMOTE:-origin} (git ls-remote): a release tag the
+# remote has and this clone lacks makes every derived baseline stale (a clone
+# without v0.30.0 compares against v0.29.0 and reports changes v0.30.0
+# already shipped as breaks), so that exits 1 naming the tags and the fetch
+# command. An unreachable or missing remote only warns.
+#
 # Usage: api-baseline.sh [--surfaces F] [--out DIR] [--only S[,S...]]
 #
 # Every function is defined before main(), and main() only runs when this
@@ -246,6 +253,33 @@ build_tag_group() {
     done <<<"$rows"
 }
 
+# missing_release_tags <remote>: the release tags (vX.Y.Z, <plane>/vX.Y.Z)
+# the remote has and the local clone lacks, one per line. Exit 2 when the
+# remote cannot be listed.
+missing_release_tags() {
+    local remote_tags
+    remote_tags=$(git ls-remote --tags --refs "$1" 2>/dev/null) || return 2
+    local re='^refs/tags/(v|[a-z][a-z0-9-]*/v)[0-9]+\.[0-9]+\.[0-9]+$'
+    local sha ref
+    while read -r sha ref; do
+        [[ "$ref" =~ $re ]] || continue
+        git show-ref --verify --quiet "$ref" || printf '%s\n' "${ref#refs/tags/}"
+    done <<<"$remote_tags"
+}
+
+# require_current_tags: refuse to derive baselines from stale local tags
+require_current_tags() {
+    local remote="${JAFAR_API_BASELINE_REMOTE:-origin}" missing rc=0
+    missing=$(missing_release_tags "$remote") || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        printf 'api-baseline: warning: cannot list the tags of remote %s; baselines come from local tags only\n' \
+            "$remote" >&2
+        return 0
+    fi
+    [[ -z "$missing" ]] && return 0
+    die "remote $remote has release tags this clone lacks: $(tr '\n' ' ' <<<"$missing")- the derived baselines would be stale; run: git fetch --tags $remote"
+}
+
 # State shared by the helpers above; set by main(), also defaulted here so
 # sourcing this file for its functions is safe.
 OUT="" SCRATCH="" TAGTMP="" WORKTREES=()
@@ -283,6 +317,7 @@ main() {
 
     local rows
     rows=$(parse_surfaces "$surfaces_file")
+    require_current_tags
 
     # --only: filter to named surfaces; unknown names are refused (R3)
     if [[ -n "$only" ]]; then
