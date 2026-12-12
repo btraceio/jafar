@@ -30,8 +30,9 @@ record JfrSampleWeight(String field, String unit, boolean counts) {
    *       of the weight.
    *   <li>{@code datadog.ExecutionSample}: its {@code weight} field ({@code @Label("Sample
    *       weight")}, no unit); each event is one observation. In the one Datadog recording checked
-   *       ({@code tck-test.jfr}, ddprof 1.34.0) every one of its 14,202 events has weight 1, so
-   *       this changes no share there; what a weight above 1 means is not established.
+   *       ({@code tck-test.jfr}, ddprof 1.34.0) every one of its 14,202 events has weight 1, and
+   *       the producer's source writes 1 for every CPU sample (java-profiler 1.34.0 to 1.53.0;
+   *       {@code doc/plans/sample-weights.md} section 6), so this changes no share.
    * </ul>
    */
   static JfrSampleWeight forJfrEventType(String eventType) {

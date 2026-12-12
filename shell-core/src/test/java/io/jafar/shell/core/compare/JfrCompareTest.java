@@ -402,6 +402,31 @@ class JfrCompareTest {
         "weights: the weight field (bytes); counts: one per event", profile.sampleTypeReason());
   }
 
+  /**
+   * A real JDK recording of {@code jdk.ObjectAllocationSample} from one thread alternating a 64 KiB
+   * allocation and 344 64-byte ones; see {@code src/test/resources/compare/README.md}.
+   */
+  private static final Path JDK_ALLOC_INTERLEAVED =
+      Path.of("src", "test", "resources", "compare", "jdk-alloc-interleaved.jfr").toAbsolutePath();
+
+  @Test
+  void withinOneThreadTheWeightDoesNotGiveTheByteShareOfEachStack() throws Exception {
+    // The measured limit of D6 W2: the JDK charges the bytes since the thread's previous sample to
+    // the one allocation sampled, so when allocation sizes interleave on one thread the per-stack
+    // weight share is not the byte share. big() allocated 70.43% of the bytes (the program printed
+    // them); this recording gives it 52.79% of the weight and 54.00% of the events. Three more
+    // runs of the same program gave 53.28%, 71.42% and 63.37% of the weight.
+    RecordingProfile profile =
+        new JfrCompare()
+            .read(JDK_ALLOC_INTERLEAVED, new ProfileSelection("jdk.ObjectAllocationSample", true));
+    assertEquals(SamplerKind.ALLOC_BYTES, profile.samplerKind());
+    assertEquals(162L, profile.leafFrameCounts().get("AllocInterleaved.big"));
+    assertEquals(136L, profile.leafFrameCounts().get("AllocInterleaved.small"));
+    assertEquals(6_036_691_120L, profile.leafFrameWeights().get("AllocInterleaved.big"));
+    assertEquals(5_379_424_800L, profile.leafFrameWeights().get("AllocInterleaved.small"));
+    assertEquals(52.79, profile.selfPct("AllocInterleaved.big"), 0.05);
+  }
+
   @Test
   void aDatadogExecutionSampleWeighsItsWeightField() throws Exception {
     // D6 W2: datadog.ExecutionSample's weight is the weight; each event is one observation, so
