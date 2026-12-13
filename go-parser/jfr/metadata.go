@@ -79,6 +79,9 @@ type Field struct {
 	// pool caches the constant pool this field points into. Fields are
 	// chunk-scoped, so the cache never crosses chunk boundaries.
 	pool *constantPool
+	// temporal is the tick normalisation kind of the field plus one; 0 when
+	// not looked up yet. See temporal.go.
+	temporal int8
 }
 
 // IsArray reports whether the field is encoded as an array.
@@ -119,6 +122,11 @@ type ClassType struct {
 	// from, plus two (-1, no such field, is 1); 0 means not computed yet. See
 	// header.go.
 	startTimeAt int
+	// skip is the compiled skip plan of the type; see skipplan.go.
+	skip skipPlanState
+	// arena recycles the values of events of this type when the parse reuses
+	// values; see arena.go. Types are chunk-scoped, like the arenas.
+	arena *valueArena
 }
 
 // IsPrimitive reports whether values of this type are encoded as a single
@@ -158,14 +166,42 @@ type Metadata struct {
 	// Classes are all types declared by the chunk, in declaration order.
 	Classes []*ClassType
 
-	strings      []string
-	byID         map[int64]*ClassType
+	strings []string
+	byID    map[int64]*ClassType
+	// byDenseID holds the types whose IDs are small, which is all of them in
+	// a recording written by the JVM, so that finding an event's type is a
+	// slice index rather than a map lookup.
+	byDenseID    []*ClassType
 	byName       map[string]*ClassType
 	stringTypeID int64
 }
 
 // Class returns the type with the given ID, or nil.
-func (m *Metadata) Class(id int64) *ClassType { return m.byID[id] }
+func (m *Metadata) Class(id int64) *ClassType {
+	if uint64(id) < uint64(len(m.byDenseID)) {
+		return m.byDenseID[id]
+	}
+	return m.byID[id]
+}
+
+// indexDenseIDs fills byDenseID once every type is declared. It covers the
+// IDs below a few times the number of types: the JVM numbers its types from
+// small integers up, but a type with a much larger ID would only waste memory.
+func (m *Metadata) indexDenseIDs() {
+	limit := int64(4*len(m.Classes) + 64)
+	n := int64(0)
+	for id := range m.byID {
+		if id >= 0 && id < limit && id >= n {
+			n = id + 1
+		}
+	}
+	m.byDenseID = make([]*ClassType, n)
+	for id, c := range m.byID {
+		if id >= 0 && id < n {
+			m.byDenseID[id] = c
+		}
+	}
+}
 
 // ClassByName returns the type with the given name, or nil.
 func (m *Metadata) ClassByName(name string) *ClassType { return m.byName[name] }
@@ -256,6 +292,7 @@ func readMetadata(r *reader) (*metadataEvent, error) {
 		return nil, err
 	}
 	resolveReferences(md)
+	md.indexDenseIDs()
 	if str := md.ClassByName("java.lang.String"); str != nil {
 		md.stringTypeID = str.ID
 	}

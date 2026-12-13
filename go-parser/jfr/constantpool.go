@@ -11,7 +11,7 @@ import "fmt"
 type constantPool struct {
 	typeID  int64
 	class   *ClassType
-	offsets map[int64]int
+	offsets offsetIndex
 	cache   map[int64]any
 	pending map[int64]bool
 	errors  map[int64]error
@@ -28,7 +28,7 @@ func newConstantPool(chunk *chunkParser, typeID int64, hint int) *constantPool {
 	return &constantPool{
 		typeID:  typeID,
 		class:   chunk.md.Class(typeID),
-		offsets: make(map[int64]int, hint),
+		offsets: newOffsetIndex(hint),
 		cache:   make(map[int64]any),
 		pending: make(map[int64]bool),
 		errors:  make(map[int64]error),
@@ -39,11 +39,7 @@ func newConstantPool(chunk *chunkParser, typeID int64, hint int) *constantPool {
 // addOffset records where entry id starts, unless an earlier checkpoint of the
 // chunk already indexed it. It reports whether it recorded the offset.
 func (p *constantPool) addOffset(id int64, offset int) bool {
-	if _, ok := p.offsets[id]; ok {
-		return false
-	}
-	p.offsets[id] = offset
-	return true
+	return p.offsets.add(id, offset)
 }
 
 // indexedEntry is a constant pool entry a checkpoint indexed, kept so that the
@@ -56,7 +52,7 @@ type indexedEntry struct {
 // has reports whether the chunk declared an entry with the given index and it
 // was indexed.
 func (p *constantPool) has(id int64) bool {
-	_, ok := p.offsets[id]
+	_, ok := p.offsets.get(id)
 	return ok
 }
 
@@ -68,7 +64,7 @@ func (p *constantPool) value(id int64) (any, error) {
 	if err, ok := p.errors[id]; ok {
 		return nil, err
 	}
-	offset, ok := p.offsets[id]
+	offset, ok := p.offsets.get(id)
 	if !ok {
 		return nil, nil
 	}
@@ -199,7 +195,7 @@ func (c *chunkParser) decodeConstant(ct *ClassType, offset int) (any, error) {
 		return s, nil
 	}
 	if field := simpleTypeField(ct); field != nil {
-		v, err := c.readPrimitive(r, ct, unwrapSimple(field.Type), field.Name)
+		v, err := c.readPrimitive(r, c.fieldTemporal(ct, field), unwrapSimple(field.Type))
 		if err != nil {
 			return nil, err
 		}
