@@ -20,14 +20,22 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Holds {@link OtlpReader} equal to {@link ReferenceOtlpReader}, the reader it replaced: on every
- * input both return equal data, or both fail with the same exception class and the same message.
+ * Holds {@link OtlpReader} to {@link ReferenceOtlpReader}, the reader it replaced, on every input:
+ *
+ * <ul>
+ *   <li>what the reader accepts, the reference accepts too, and reads as equal data;
+ *   <li>what the reference refuses, the reader refuses too;
+ *   <li>the reader refuses with an {@link IOException} and nothing else.
+ * </ul>
+ *
+ * <p>The reader may refuse what the reference accepts: the reference checks no length, and reads a
+ * malformed file as something (see its class comment). What exactly the reader refuses is {@link
+ * OtlpReaderStrictnessTest}'s subject; here it only has to stay inside the reference.
  *
  * <p>The inputs are the real async-profiler files of {@code otlp-shell} (the 4.1 one included,
  * which both refuse), two built profiles, and seeded mutations of all of them: a file cut short, a
- * span deleted, bytes overwritten or bit-flipped. Roughly a third of the mutations still parse, so
- * both the values and the failures are compared in numbers; the test fails if either side of that
- * goes missing, since a comparison that only ever saw failures would prove nothing (R9).
+ * span deleted, bytes overwritten or bit-flipped. The test fails if the mutations stop producing
+ * inputs of either kind, since a comparison that only ever saw failures would prove nothing (R9).
  */
 class OtlpReaderDifferentialTest {
 
@@ -77,41 +85,53 @@ class OtlpReaderDifferentialTest {
   @Test
   void readsEveryInputAsTheReferenceReaderDoes() {
     Random random = new Random(42);
-    int bothRead = 0;
-    int bothFailed = 0;
-    for (byte[] input : corpus) {
-      if (compare(input)) bothRead++;
-      else bothFailed++;
-    }
-    assertEquals(10, bothRead, "unmutated files both readers read");
-    assertEquals(1, bothFailed, "unmutated files both readers refuse (async-profiler 4.1)");
+    int[] outcomes = new int[3];
+    for (byte[] input : corpus) outcomes[compare(input)]++;
+    assertEquals(10, outcomes[READ], "unmutated files both readers read");
+    assertEquals(1, outcomes[REFUSED], "unmutated files both refuse (async-profiler 4.1)");
+    assertEquals(0, outcomes[REFUSED_BY_READER_ONLY], "unmutated files only the reader refuses");
 
     for (int i = 0; i < MUTATIONS; i++) {
-      byte[] input = mutate(corpus.get(random.nextInt(corpus.size())), random);
-      if (compare(input)) bothRead++;
-      else bothFailed++;
+      outcomes[compare(mutate(corpus.get(random.nextInt(corpus.size())), random))]++;
     }
-    // Seen with this seed: about a third read and two thirds failed. Either side at zero means the
-    // mutations stopped exercising half of the contract.
-    assertTrue(bothRead > MUTATIONS / 10, "mutations that still parse: " + bothRead);
-    assertTrue(bothFailed > MUTATIONS / 10, "mutations that fail: " + bothFailed);
+    System.out.println(
+        "otlp differential: read="
+            + outcomes[READ]
+            + " refused="
+            + outcomes[REFUSED]
+            + " refusedByReaderOnly="
+            + outcomes[REFUSED_BY_READER_ONLY]);
+    // Any of the three at zero means the mutations stopped exercising a part of the contract.
+    assertTrue(outcomes[READ] > MUTATIONS / 50, "mutations both read: " + outcomes[READ]);
+    assertTrue(outcomes[REFUSED] > MUTATIONS / 10, "mutations both refuse: " + outcomes[REFUSED]);
+    assertTrue(
+        outcomes[REFUSED_BY_READER_ONLY] > MUTATIONS / 50,
+        "mutations only the reader refuses: " + outcomes[REFUSED_BY_READER_ONLY]);
   }
 
-  /** Returns whether both readers read the input; fails the test on any difference. */
-  private static boolean compare(byte[] input) {
+  private static final int READ = 0;
+  private static final int REFUSED = 1;
+  private static final int REFUSED_BY_READER_ONLY = 2;
+
+  /** Returns the outcome of one input; fails the test if the contract is broken. */
+  private static int compare(byte[] input) {
     Object expected = outcome(input, true);
     Object actual = outcome(input, false);
-    if (expected instanceof OtlpProfile.ProfilesData e
-        && actual instanceof OtlpProfile.ProfilesData a) {
+    if (actual instanceof OtlpProfile.ProfilesData a) {
+      if (!(expected instanceof OtlpProfile.ProfilesData e)) {
+        return fail("the reader read what the reference refuses (" + expected + "): " + hex(input));
+      }
       // Both directions: the reference lists are the JDK's immutable ones, the reader's are not.
       if (!e.equals(a) || !a.equals(e) || e.hashCode() != a.hashCode()) {
         fail("different data for input " + hex(input));
       }
       assertEquals(e.toString(), a.toString(), () -> "input " + hex(input));
-      return true;
+      return READ;
     }
-    assertEquals(expected, actual, () -> "input " + hex(input));
-    return false;
+    assertTrue(
+        actual.toString().startsWith("java.io.IOException: "),
+        () -> "the reader failed with " + actual + " on input " + hex(input));
+    return expected instanceof OtlpProfile.ProfilesData ? REFUSED_BY_READER_ONLY : REFUSED;
   }
 
   /** The parsed data, or the failure as {@code class: message}. */

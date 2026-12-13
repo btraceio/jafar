@@ -410,6 +410,9 @@ An OTLP profiles file (`.otlp`, binary `ProfilesData`) is compared the same way,
 - **Layout:** the reader reads opentelemetry-proto v1.10.0's layout (async-profiler 4.6). An older
   file, such as async-profiler 4.1's (v1.7.0), fails with "unsupported OTLP profiles layout"
   rather than giving wrong numbers.
+- **Damaged files:** a file that was cut short, or in which a field is longer than the message
+  that holds it, fails with "Malformed protobuf: ..." and the offset, rather than reading as a
+  smaller profile.
 - **Frame names:** async-profiler's frame-type marks (`byte[]_[i]`, `do_syscall_64_[k]`) are not
   part of the name, so its agent's OTLP and its JFR agree.
 
