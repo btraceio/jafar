@@ -76,8 +76,9 @@ a shared root version):
 1. Publish that plane to Maven Central (Sonatype): shell = jafar-shell + the two backend
    plugins; core = jafar-parser/jafar-tools + jafar-gradle-plugin (and tags go-parser/vX.Y.Z);
    mcp = jafar-mcp (and the `jfr-mcp` relocation POM); the llm planes = their one artifact
-2. Move only that plane's entries: commit the jfr-shell-plugins.json plugin-catalog update to
-   main (per-plugin, never a downgrade), update btraceio/jbang-catalog aliases for the planes
+2. Move only that plane's entries: open a PR with the jfr-shell-plugins.json plugin-catalog
+   update (per-plugin, never a downgrade; add it to the merge queue once Maven Central serves the
+   plugins), update btraceio/jbang-catalog aliases for the planes
    that have them
 3. Create the GitHub Release with the changelog section matched by the tag
 
@@ -166,8 +167,8 @@ jbang --fresh jfr-shell@btraceio --version
 - **Within 2.5 hours**: JBang catalog updated automatically (if Maven Central sync completes)
 
 There is no "prepare for next development iteration" step: main and release branches report
-`<latest tag's next minor>-SNAPSHOT` automatically as soon as the tag exists, and the release workflow commits
-the `jfr-shell-plugins.json` update to `main`.
+`<latest tag's next minor>-SNAPSHOT` automatically as soon as the tag exists, and the release workflow opens
+a PR with the `jfr-shell-plugins.json` update (see doc/agents/Release.md, "Post-release").
 
 ### Plugin Catalog Version Rule
 

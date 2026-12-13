@@ -242,6 +242,14 @@ jobs:
   # fetched at runtime from main by PluginRegistry to resolve backend plugin
   # versions, so it must always hold the latest release (never a SNAPSHOT).
   # Automating it here removes the last manually edited version number.
+  #
+  # main takes changes only through a pull request and the merge queue (the
+  # "Mandatory checks" ruleset requires the PR checks and has no bypass), so the
+  # job opens a PR instead of pushing to main. A PR opened with GITHUB_TOKEN
+  # starts no pull_request workflow run (only workflow_dispatch and
+  # repository_dispatch are exempt), so the job dispatches the two workflows
+  # that report the required checks on the PR branch. A maintainer adds the PR
+  # to the merge queue, once Maven Central serves the released plugins.
   update-plugin-catalog:
     needs: [prepare, publish-maven]
     # The plugin catalog lists the backend and LLM plugins; the core and mcp
@@ -250,12 +258,15 @@ jobs:
         && needs.publish-maven.result == 'success'
         && (needs.prepare.outputs.plane == 'shell' || needs.prepare.outputs.plane == 'llm-anthropic' || needs.prepare.outputs.plane == 'llm-openai')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write       # push the catalog branch
+      pull-requests: write  # open the pull request
+      actions: write        # dispatch the PR checks on that branch
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
-          token: ${{ secrets.JBANG_CATALOG_PAT || secrets.GITHUB_TOKEN }}
 
       - name: Update jfr-shell-plugins.json to the released version
         env:
@@ -268,37 +279,42 @@ jobs:
           scripts/bump-plugin-catalog.sh jfr-shell-plugins.json "$RELEASE_PLANE" "$RELEASE_VERSION"
           git diff
 
-      - name: Commit and push catalog update
+      - name: Open a pull request with the catalog update
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_PLANE: ${{ needs.prepare.outputs.plane }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
           git add jfr-shell-plugins.json
           if git diff --cached --quiet; then
-            echo "No ${{ needs.prepare.outputs.plane }} plugin entry to move; nothing to commit"
+            echo "No $RELEASE_PLANE plugin entry to move; nothing to commit"
             exit 0
           fi
-          git commit -m "Set ${{ needs.prepare.outputs.plane }} plugins in the catalog to $RELEASE_VERSION"
+          title="Set $RELEASE_PLANE plugins in the catalog to $RELEASE_VERSION"
+          branch="release-catalog/$RELEASE_PLANE-$RELEASE_VERSION"
+          git switch -c "$branch"
+          git commit -m "$title"
+          # A re-run of this job replaces the branch it pushed before
+          git push --force origin "HEAD:refs/heads/$branch"
 
-          # Retry on non-fast-forward: something may merge to main between the
-          # checkout above and this push, and a lost catalog update leaves
-          # released backend plugins unresolvable until a manual fix.
-          PUSHED=0
-          for attempt in 1 2 3; do
-            if git push origin main; then
-              PUSHED=1
-              break
+          url=$(gh pr list --head "$branch" --base main --state open --json url --jq '.[0].url // empty')
+          if [ -z "$url" ]; then
+            body="The release workflow moved the $RELEASE_PLANE plane's entries in jfr-shell-plugins.json to $RELEASE_VERSION (scripts/bump-plugin-catalog.sh).
+
+          PluginRegistry reads this file from main at run time, so add this PR to the merge queue once Maven Central serves the $RELEASE_VERSION plugins: https://central.sonatype.com/namespace/io.btrace"
+            if ! url=$(gh pr create --base main --head "$branch" --title "$title" --body "$body"); then
+              echo "::error::Could not open the catalog PR (the repository setting 'Allow GitHub Actions to create and approve pull requests' must be on). The update is pushed on branch $branch; open a PR from it to main."
+              exit 1
             fi
-            echo "Push rejected (attempt $attempt/3) - rebasing on origin/main and retrying"
-            git fetch origin main
-            git rebase origin/main || { echo "::error::Rebase onto origin/main failed; resolve manually."; exit 1; }
-          done
-          if [ "$PUSHED" != "1" ]; then
-            echo "::error::Failed to push jfr-shell-plugins.json update to main. Update it manually."
-            exit 1
           fi
-          echo "✅ Plugin catalog updated to $RELEASE_VERSION"
+
+          # The PR was opened with GITHUB_TOKEN, which starts no pull_request run:
+          # dispatch the workflows that report the required checks on its head
+          gh workflow run pr-tests.yml --ref "$branch"
+          gh workflow run pr-e2e.yml --ref "$branch"
+          echo "Plugin catalog PR: $url" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Publish backend plugins only (for manual emergency releases)
   publish-backends-only:
