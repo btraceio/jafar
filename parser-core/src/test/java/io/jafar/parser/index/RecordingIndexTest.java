@@ -248,7 +248,7 @@ class RecordingIndexTest {
     assertRefused(movedSecondChunk(bytes, second), "a chunk not where the previous one ended");
 
     assertRefused(patched(bytes, 4, RecordingIndex.FORMAT_VERSION + 1), "another format version");
-    assertRefused(patched(bytes, 8, 1), "an unknown flag");
+    assertRefused(patched(bytes, 8, 2), "an unknown flag");
     assertRefused(patched(bytes, 0, 0x4A465250), "another magic");
     // chunk count field (after magic, version, flags, size, mtime): claims more chunks than fit
     assertRefused(patched(bytes, 28, Integer.MAX_VALUE), "a chunk count beyond the input");

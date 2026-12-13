@@ -165,7 +165,8 @@ where today pools are indexed and decoded on demand (the separate `constants.ind
 `constants.decoded` work counters, `doc/agents/Gates.md:305-317`); a size proportional to the
 pools, not measured; and an invalidation hazard: `tools/.../Scrubber.java:165-172` rewrites
 strings in place at the same length, so a scrubbed copy has identical size and chunk headers but
-different strings. Version 1 leaves them out (decision O5).
+different strings. Version 1 leaves them out (decision O5). Measured in section 16.4 ("P3
+measured"): not worth building.
 
 ## 5. Ownership: which module
 
@@ -206,6 +207,11 @@ chunks    per chunk: order u4 | offset u8 | size u8 | startNanos u8 | durationNa
 trailer   CRC-32 of everything above u4
 ```
 
+Format version 2 (2026-12-13, section 16.4) adds the flag bit 0, *partial*: the index covers the
+finished chunks of a recording still being written, and `recordingSize` is the end of its last
+finished chunk. Other flag bits are refused. A version-1 file is refused as another format version
+and rebuilt.
+
 At the measured density this is about 3.4 KB per chunk, 0.06% of the file (section 3.3).
 
 Location (decision O2): by default `$XDG_CACHE_HOME/jafar/jfr-index/<digest>.jfri`, else
@@ -238,6 +244,8 @@ constant-pool offsets, and the parser refuses it (`StreamingChunkParser.java:299
 with no duration cannot be pruned (`ChunkPruning.java:50-52`). Rule: never write an index when any
 chunk has `duration == 0` or the chunk sizes do not add up to the file size. A file that grows
 changes size and mtime and misses. Extending an index by the chunks appended since is phase 4.
+Amended by phase 4 (section 16.4, "Extension as built"): a recording whose last chunk is
+unfinished gets a partial index of its finished chunks, and a grown file's index is extended.
 
 ### 7.3 Concurrency
 
@@ -443,6 +451,116 @@ names the index that answered (`index status`, the debug log).
 the parser reads the finished chunks of a recording whose last chunk is unfinished (a parser task
 of its own, with its parity statement or Go port), then the extension with format version 2, then
 the constant-pool-set measurement.
+
+**P1 as built (2026-12-13).** Both parsers apply one rule (`ChunkHeader.isUnfinishedTail` in Java,
+the same method in Go). A chunk is *marked* unfinished when its duration is 0 (async-profiler's
+placeholder) or its file-state byte, the first byte of the features word, is non-zero (the JVM's;
+the JDK's reader treats a non-zero state as not finished, `jdk.jfr.internal.consumer.ChunkHeader
+.refresh()` in JDK 21). A marked chunk is skipped only as the tail: when it declares more bytes than
+are left, or has a payload, a zero metadata or constant-pool offset, and ends exactly at the end
+of the data (a header-only chunk keeps each parser's old handling).
+The parse reads every chunk before it. An unfinished chunk followed by another chunk, and a
+finished chunk cut off (duration and file state say finished), stay errors with their old
+messages.
+
+**Extension as built (2026-12-13), P2 (a) and P4 (a).** `formatVersion` 2 with flag bit 0,
+*partial* (section 6). `RecordingIndex.Fingerprint` stops at an unfinished tail (the
+`isUnfinishedTail` rule of P1): the tail is neither counted nor digested, and the SHA-256 after
+each chunk is kept (`MessageDigest.clone()`), so the digest of any prefix is at hand.
+
+- *Answering.* When the index is partial or the file has an unfinished tail, an index answers when
+  its chunks are exactly the file's finished chunks: count, positions, sizes and header digest.
+  Size and mtime are not compared, since the unfinished chunk changes both. A complete index of
+  chunks that are now followed by an unfinished chunk therefore still answers: the parse reads
+  exactly those chunks (P1). A partial index of a file that has since finished does not.
+- *Extending.* `RecordingIndex.isPrefixOf(fingerprint)`: same builder, fewer chunks than the
+  file's finished chunks, and the same positions, sizes and prefix digest.
+  `UntypedJafarParser.buildIndex(RecordingIndex prefix)` checks it against the fingerprint taken
+  before the parse; when it holds, `onChunkStart` returns `false` for chunks 1 to N (they end as
+  skipped and no event of theirs is visited) and their `ChunkStats` come from the prefix.
+  Otherwise the whole file is read. A live file's fingerprints before and after the parse must
+  agree on the finished chunks only.
+- *Store.* `RecordingIndexStore` returns `EXTENDABLE`, with the stored index, where it returned
+  `STALE` and the prefix check passes. `IndexedCounts` (the counting pass) and the `index` command
+  extend from it and store the result; a partial index is stored like a complete one.
+- *Tests.* `IndexExtensionTest` (parser-core): the extended index equals a full build for "A" grown
+  to "A B" and "A B A" (tck-test.jfr's chunks); a prefix whose first chunk claims twice its events
+  keeps that claim, chunk 1 ends skipped, and the events visited are exactly chunk 2's; a changed
+  chunk header, another first chunk, an equal chunk count and a shrunk file are not extended; a
+  partial index of a file ending in async-profiler's placeholder survives the codec, answers while
+  the placeholder grows and the mtime moves, and is extended when a chunk finishes and when the
+  recording finishes. `RecordingIndexStoreTest`: `EXTENDABLE` from the store, the `index`
+  command and the counting pass extend and store, a partial index is stored and extended. Each of
+  the four mechanisms (reuse, the prefix check before reuse, the skip of reused chunks, the live
+  comparison) was reverted once and a named test failed.
+- *Not done.* The work-counter budget cell of 16.5 (the listener check above stands in for it);
+  a Jazzer seed with a placeholder chunk; a parse racing a writer that finishes a chunk mid-parse
+  (the before/after comparison then fails the build with "changed while it was being indexed", by
+  reasoning, not by a test). Go has no recording index, so there is nothing to port.
+
+**P3 measured (2026-12-13).** Program: [`doc/performance/cp-sets/CpSets.java`](../performance/cp-sets/CpSets.java),
+which decodes every constant-pool entry of every chunk at chunk end (as `JafarSources.loadEntries`
+does) and collects the distinct strings found directly in the entries and the `javaName` of every
+`java.lang.Thread` entry. Exact sets, UTF-8 bytes; Bloom filters were not measured. Same machine
+as section 3.3 (4 processors), warm page cache.
+
+Two recordings:
+- **4.16 GB, 690 chunks.** The `MultiGbQueries.md` file: 690 copies of one 6.0 MB, 96 s chunk
+  (`MultiGbQueries.md:31-37`).
+- **11.4 MB, 9 chunks, 87 s.** Recorded for this: one jfr-shell JVM running the eight queries of
+  `MultiGbQueries.md` section 2 over the 1.03 GB file 14 times with `-Djafar.index=false`,
+  `settings=profile`, `jdk.ExecutionSample#period=2ms` and `maxchunksize=1M`, the same kind of
+  workload as the 6.0 MB source. Its chunks differ.
+
+| | 4.16 GB, per chunk (6.0 MB) | 11.4 MB, per chunk (0.48-1.46 MB, median 1.36 MB) |
+|---|---|---|
+| pool entries | 8,805 | 3,964-7,119 (median 4,407) |
+| distinct strings | 3,588 | 2,080-3,384 (median 2,187) |
+| their UTF-8 bytes | 118,300 (2.0% of the chunk) | 54,532-110,571 (median 56,808, 4.2% of the median chunk) |
+| thread names | 42, 468 bytes | 39-76 (median 72), 759-1,599 bytes |
+
+- **Size.** Exact string sets would add about 81.6 MB to the 4.16 GB file's index, against about
+  2.3 MB for the version-1 contents (3.4 KB per chunk, section 6), so 35 times the index. Thread
+  names alone add 323 KB.
+- **Build cost on 4.16 GB, three runs each, alternating.**
+  - A pass that reads metadata and checkpoints and decodes every pool entry: 14.04-15.84 s. Five
+    more runs gave 12.03-15.85 s.
+  - The same pass decoding only `java.lang.Thread` entries: 1.08-1.26 s.
+  - `countEvents`, for scale: 3.18-3.38 s, plus one cold run of 40.18 s after the page cache was
+    evicted.
+  
+  Decoding every entry takes 4.2-5.0 times the `countEvents` header walk measured alongside it (an
+  index build is a header walk with start times, somewhat above `countEvents`, section 7.1). Thread-name sets cost at
+  most a 1.1-1.3 s pass, measured on its own; folded into the header walk, the extra cost was not
+  measured.
+- **Hit rate on the `MultiGbQueries.md` rows.** Of the eight rows (`MultiGbQueries.md:45-52`),
+  only two filter on a pooled string by equality: `sampledThread/javaName="main"` (row 48) and
+  `="no-such-thread"` (row 49). Counts are already answered by the index (phase 3), and
+  `ThreadPark[duration>1ms]` and the `groupBy` rows need decoded values.
+  - `"main"` is in every chunk of both recordings, so no chunk can be skipped.
+  - `"no-such-thread"` is in none, so every chunk can be skipped and the count is 0 without reading
+    the file. It costs 7.23-7.48 s warm on 4.16 GB today (`MultiGbQueries.md:137`); with a set it
+    would cost a fingerprint walk, about 1 ms warm (section 3.3). Expected, not measured.
+- **How names spread over chunks (11.4 MB).** 466 distinct thread names; a name that exists is
+  absent from 85.6% of the chunks on average. That average comes from Jafar's own worker threads:
+  452 of the names are `jafar-chunk-parser-N` (`StreamingChunkParser.java:36`, numbered by a global
+  counter), each in one or two chunks. Of the 14 other names, 12 are in every chunk (main, the JDK's
+  system threads, the JFR threads); the two that are not are a third compiler thread and the
+  JFR shutdown hook. In a JVM with long-lived threads, a name filter can skip chunks only for a name
+  that is absent, or that belongs to a short-lived thread.
+
+**P3 conclusion.** Do not build string sets. Full sets multiply the index size by 35, cost 4.2-5.0
+header walks to build, and speed up one row of eight, only when the name is absent. A
+thread-name-only set (about 0.5-1.6 KB and at most 1.3 s per 4.16 GB) is the only variant whose
+cost is small. It is worth building only if absent-name lookups or short-lived threads turn out
+to be common in real queries; this measurement has no evidence of that. Section 4.2 and decision O5
+stand.
+
+While measuring, the 4.16 GB file gave a few chunks with different strings in 6 of 8 runs, though
+its chunks are identical. A data race in the reader of files over 2 GiB (`SplicedMappedByteBuffer`
+bulk reads moved a position shared by all slices) let a string read copy bytes from elsewhere in
+the file. It is fixed in the same branch (CHANGELOG, Fixed). The numbers above are from the fixed
+reader.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|

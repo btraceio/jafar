@@ -216,7 +216,9 @@ class EventCountsAcrossSessionsTest {
     try (OutputStream out = Files.newOutputStream(recording, StandardOpenOption.APPEND)) {
       out.write(original, 0, (int) index.chunks().get(0).size());
     }
-    assertEquals(Status.STALE, store().lookup(recording).status());
+    // the old index is the file's first chunks: offered for extension, never as the answer
+    assertEquals(Status.EXTENDABLE, store().lookup(recording).status());
+    assertTrue(store().lookup(recording).valid().isEmpty());
     Map<String, Long> grown = countInANewSession();
     assertNotEquals(first, grown, "a replaced recording must miss, not answer");
     assertEquals(

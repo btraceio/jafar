@@ -501,6 +501,27 @@ public interface UntypedJafarParser extends JafarParser, AutoCloseable {
   }
 
   /**
+   * Like {@link #buildIndex()}, but reuses the chunks of {@code prefix}, an index of this recording
+   * made before it grew: when {@code prefix} {@linkplain RecordingIndex#isPrefixOf is a prefix} of
+   * the file as it is now, the chunks it covers are not read and their statistics are taken from
+   * it; only the chunks after them are parsed. Otherwise, or when {@code prefix} is {@code null},
+   * the whole recording is read, as by {@link #buildIndex()}. The result is the index a full build
+   * would return, provided the earlier chunks did not change behind unchanged headers (decision P2
+   * of {@code doc/plans/jfr-sidecar-index.md}).
+   *
+   * <p>The default implementation throws {@link UnsupportedOperationException}; parsers created by
+   * {@link #open} support it.
+   *
+   * @param prefix an index of this recording's first chunks, or {@code null}
+   * @return the index of the recording as it is now
+   * @throws IOException if the parse fails, or the index would not describe the file
+   * @throws UnsupportedOperationException if this parser does not implement it
+   */
+  default RecordingIndex buildIndex(RecordingIndex prefix) throws IOException {
+    throw new UnsupportedOperationException(getClass().getName() + " does not support buildIndex");
+  }
+
+  /**
    * Lets the parser skip the chunks that {@code index} shows cannot hold an event any registered
    * handler wants. Only use an index that describes this recording ({@link
    * RecordingIndex#describes}): the parser trusts it to say which types, and which start times,

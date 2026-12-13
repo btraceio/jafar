@@ -106,6 +106,13 @@ public final class RecordingIndexStore {
     CORRUPT,
     /** An intact index, of another build or of the file as it was before. */
     STALE,
+    /**
+     * An intact index of the recording's first chunks, made before more chunks were finished: it no
+     * longer answers, but {@link io.jafar.parser.api.UntypedJafarParser#buildIndex(
+     * RecordingIndex)} can extend it instead of reading the whole file again. {@link
+     * Lookup#index()} holds it.
+     */
+    EXTENDABLE,
     /** The recording or the index could not be read. */
     ERROR
   }
@@ -122,7 +129,8 @@ public final class RecordingIndexStore {
    * The outcome of a lookup.
    *
    * @param status why the index answers, or why not
-   * @param index the index when {@code status} is {@link Status#VALID}, else {@code null}
+   * @param index the index when {@code status} is {@link Status#VALID} or {@link
+   *     Status#EXTENDABLE}, else {@code null}
    * @param file the index file looked at, or {@code null}
    * @param detail a short explanation for a person
    * @param source the kind of file {@code file} is
@@ -373,12 +381,25 @@ public final class RecordingIndexStore {
       return new Lookup(Status.CORRUPT, null, file, String.valueOf(e.getMessage()));
     }
     String mismatch;
+    RecordingIndex.Fingerprint fingerprint;
     try {
-      mismatch = index.mismatch(RecordingIndex.fingerprint(recording));
+      fingerprint = RecordingIndex.fingerprint(recording);
+      mismatch = index.mismatch(fingerprint);
     } catch (IOException | RuntimeException e) {
       return new Lookup(Status.ERROR, null, file, "recording: " + e.getMessage());
     }
     if (mismatch != null) {
+      if (index.isPrefixOf(fingerprint)) {
+        return new Lookup(
+            Status.EXTENDABLE,
+            index,
+            file,
+            "covers the first "
+                + index.chunks().size()
+                + " of "
+                + fingerprint.chunkCount()
+                + " finished chunks");
+      }
       return new Lookup(Status.STALE, null, file, mismatch);
     }
     return new Lookup(Status.VALID, index, file, "built by " + index.builder());

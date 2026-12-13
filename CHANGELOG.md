@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A recording that is still being written can be read.** Its finished chunks are parsed and its
+  unfinished last chunk is skipped with a warning, where the whole parse used to fail ("declares
+  size 1073741824 but only N byte(s) are left" on an async-profiler file during profiling). A
+  chunk is unfinished when its header has no duration or a non-zero file-state byte (the marks
+  async-profiler's placeholder header and the JVM leave until the chunk is finished) and it either
+  runs past the end of the file or has a payload but no metadata or constant-pool offset and
+  ends at the end of the file. Java: `ChunkParserListener.onUnfinishedChunk`, `ChunkHeader.fileState`,
+  `markedUnfinished()`, `isUnfinishedTail(long)`, on the file and `InputStream` paths; Go:
+  `Parser.UnfinishedChunk()`, `ChunkHeader.FileState()`, `MarkedUnfinished()`. An unfinished
+  chunk followed by another chunk, and a finished chunk cut off, are still errors.
+- **Recording indexes follow recordings that grow (index format version 2).** The index of a
+  recording still being written covers its finished chunks (`RecordingIndex.isPartial()`, flag
+  bit 0 of the file) and keeps answering while only the unfinished last chunk grows. When chunks
+  are finished or appended, the stored index is extended by the new chunks instead of rebuilt:
+  `UntypedJafarParser.buildIndex(RecordingIndex prefix)` (a default method that throws
+  `UnsupportedOperationException`, like `buildIndex()`), `RecordingIndex.isPrefixOf(Fingerprint)`,
+  and the `EXTENDABLE` status of `RecordingIndexStore`, which `index`, `index status` and the
+  counting passes use. The earlier chunks are trusted on their chunk headers, not reread. Index
+  files of format version 1 are refused as `CORRUPT` and rebuilt once.
 - **Profiles can be parsed from memory, for servers that receive them over the network.** All
   additions; nothing existing changes.
   - JFR: `ParsingContext.newTypedParser(ByteBuffer)`, `newUntypedParser(ByteBuffer)` and
@@ -176,6 +195,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recording index instead of `$XDG_CACHE_HOME/jafar/event-counts`, which was written in place
 
 ### Fixed
+- **Strings of recordings larger than 2 GiB could be read wrong when chunks were parsed in
+  parallel.** Such a file is mapped in several 2 GiB segments shared by every slice of it, and a
+  string's bytes were read by moving the shared segment's position, reading relative to it and
+  moving it back; a second thread could move it in between, so the first copied bytes from
+  elsewhere in the file: a different string, or a correct start followed by garbage. Numbers were
+  read with absolute positions and were not affected. On a 4.16 GB recording made of 690 copies of
+  one chunk, identical chunks decoded to different constant-pool strings in 6 of 8 runs on 4
+  processors and in none of 3 on one. Each slice now reads through its own view of a segment
+  (`SplicedMappedByteBuffer`). Files up to 2 GiB use one mapping per slice and were not affected;
+  the Go parser reads the file into one byte slice and was not affected.
 - **A JFR chunk whose event framing is broken fails the parse.** When an event's size ran past the
   end of its chunk, or the chunk ended inside an event's size or type, the chunk parser logged a
   warning, ended the chunk there and returned normally: a typed or untyped parse, `countEvents`,

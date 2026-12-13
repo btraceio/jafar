@@ -86,4 +86,14 @@ public interface ChunkParserListener {
    * @param context the current {@linkplain ParserContext} instance
    */
   default void onRecordingEnd(ParserContext context) {}
+
+  /**
+   * Called, before {@link #onRecordingEnd}, when the recording's last chunk is still being written
+   * ({@link ChunkHeader#isUnfinishedTail}): the parse reads every chunk before it and stops there.
+   * No other callback is made for the unfinished chunk.
+   *
+   * @param context the recording's parser context
+   * @param header the unfinished chunk's header
+   */
+  default void onUnfinishedChunk(ParserContext context, ChunkHeader header) {}
 }

@@ -30,17 +30,21 @@ import java.util.TreeMap;
  * doc/plans/jfr-sidecar-index.md}, section 6.
  */
 public final class RecordingIndex {
-  /** The version of the binary layout {@link #write} produces and {@link #read} accepts. */
-  public static final int FORMAT_VERSION = 1;
+  /**
+   * The version of the binary layout {@link #write} produces and {@link #read} accepts. Version 2
+   * adds the {@linkplain #isPartial() partial} flag.
+   */
+  public static final int FORMAT_VERSION = 2;
 
   private final long recordingSize;
   private final long mtimeMillis;
   private final byte[] chunkHeaderDigest;
   private final String builder;
   private final List<ChunkStats> chunks;
+  private final boolean partial;
 
   /**
-   * Creates an index.
+   * Creates the index of a finished recording.
    *
    * @param recordingSize the recording's size in bytes
    * @param mtimeMillis the recording's last-modified time, in milliseconds since the epoch
@@ -56,6 +60,30 @@ public final class RecordingIndex {
       byte[] chunkHeaderDigest,
       String builder,
       List<ChunkStats> chunks) {
+    this(recordingSize, mtimeMillis, chunkHeaderDigest, builder, chunks, false);
+  }
+
+  /**
+   * Creates an index, of a finished recording or, with {@code partial}, of the finished chunks of a
+   * recording whose last chunk was still being written (see {@link #isPartial()}).
+   *
+   * @param recordingSize the recording's size in bytes; for a partial index, the end of its last
+   *     chunk
+   * @param mtimeMillis the recording's last-modified time, in milliseconds since the epoch
+   * @param chunkHeaderDigest the SHA-256 digest of the 68 header bytes of every chunk in {@code
+   *     chunks}, in file order; 32 bytes, copied
+   * @param builder the Jafar build that computed the statistics ({@link #currentBuilder()})
+   * @param chunks the chunks in file order, copied
+   * @param partial whether the recording had an unfinished last chunk after {@code chunks}
+   * @throws IllegalArgumentException if the digest is not 32 bytes or a chunk is null
+   */
+  public RecordingIndex(
+      long recordingSize,
+      long mtimeMillis,
+      byte[] chunkHeaderDigest,
+      String builder,
+      List<ChunkStats> chunks,
+      boolean partial) {
     if (chunkHeaderDigest == null || chunkHeaderDigest.length != Fingerprint.DIGEST_LENGTH) {
       throw new IllegalArgumentException("the chunk header digest must be 32 bytes");
     }
@@ -73,6 +101,19 @@ public final class RecordingIndex {
     this.chunkHeaderDigest = chunkHeaderDigest.clone();
     this.builder = builder;
     this.chunks = Collections.unmodifiableList(copy);
+    this.partial = partial;
+  }
+
+  /**
+   * Whether this is the index of a recording that was still being written: it covers the finished
+   * chunks, and the file had an unfinished last chunk after them, which a parse does not read
+   * either. Such an index answers while the file still has exactly these finished chunks, however
+   * much the unfinished one grows.
+   *
+   * @return {@code true} for a partial index
+   */
+  public boolean isPartial() {
+    return partial;
   }
 
   /**
@@ -165,9 +206,10 @@ public final class RecordingIndex {
   }
 
   /**
-   * Whether the index covers a whole, finished recording: chunks numbered 1, 2, ... in order, each
-   * starting where the previous one ended, the last ending at {@link #recordingSize()}, and every
-   * chunk finished (a positive duration). Only such an index can be written or read.
+   * Whether the index covers a whole, finished recording, or for a {@linkplain #isPartial()
+   * partial} one every finished chunk: chunks numbered 1, 2, ... in order, each starting where the
+   * previous one ended, the last ending at {@link #recordingSize()}, and every chunk finished (a
+   * positive duration). Only such an index can be written or read.
    *
    * @return {@code true} for a complete index
    */
@@ -208,6 +250,9 @@ public final class RecordingIndex {
     if (!builder.equals(currentBuilder())) {
       return "built by " + builder + ", running " + currentBuilder();
     }
+    if (partial || fingerprint.hasUnfinishedTail()) {
+      return liveMismatch(fingerprint);
+    }
     if (recordingSize != fingerprint.size()) {
       return "recording size " + fingerprint.size() + ", indexed " + recordingSize;
     }
@@ -232,6 +277,66 @@ public final class RecordingIndex {
       }
     }
     return null;
+  }
+
+  /**
+   * {@link #mismatch} where the index is {@linkplain #isPartial() partial} or the file is still
+   * being written: the index answers when its chunks are exactly the file's finished chunks, by
+   * position, size and header digest, and the file is still being written. Size and modification
+   * time are not compared: the unfinished chunk changes both while it grows (decision P2 of {@code
+   * doc/plans/jfr-sidecar-index.md}: the finished chunks are trusted on their headers).
+   */
+  private String liveMismatch(Fingerprint fingerprint) {
+    if (!fingerprint.hasUnfinishedTail()) {
+      return "the recording was still being written when it was indexed, and is finished now";
+    }
+    if (chunks.size() != fingerprint.chunkCount()) {
+      return "recording has "
+          + fingerprint.chunkCount()
+          + " finished chunks, indexed "
+          + chunks.size();
+    }
+    return prefixMismatch(fingerprint);
+  }
+
+  /**
+   * Why this index's chunks are not the first chunks of the file {@code fingerprint} was taken of,
+   * or {@code null} when they are: same positions and sizes, and the same SHA-256 of their headers.
+   */
+  private String prefixMismatch(Fingerprint fingerprint) {
+    int n = chunks.size();
+    if (n == 0 || n > fingerprint.chunkCount()) {
+      return "recording has " + fingerprint.chunkCount() + " finished chunks, indexed " + n;
+    }
+    for (int i = 0; i < n; i++) {
+      ChunkStats chunk = chunks.get(i);
+      if (chunk.order() != i + 1
+          || chunk.offset() != fingerprint.chunkOffset(i)
+          || chunk.size() != fingerprint.chunkSize(i)) {
+        return "chunk " + (i + 1) + " is not where the index puts it";
+      }
+    }
+    if (!Arrays.equals(chunkHeaderDigest, fingerprint.prefixDigest(n))) {
+      return "chunk headers differ";
+    }
+    return null;
+  }
+
+  /**
+   * Whether the file {@code fingerprint} was taken of grew from the one this index describes: it
+   * has more finished chunks, and its first ones are this index's chunks (positions, sizes and
+   * header digest), built by the running Jafar. Such an index can be extended with the chunks after
+   * it ({@link UntypedJafarParser#buildIndex(RecordingIndex)}) instead of rebuilt. The bytes of the
+   * earlier chunks are not compared, only their headers (decision P2 of {@code
+   * doc/plans/jfr-sidecar-index.md}).
+   *
+   * @param fingerprint the fingerprint of the file as it is now
+   * @return {@code true} when the file grew from this index's recording
+   */
+  public boolean isPrefixOf(Fingerprint fingerprint) {
+    return builder.equals(currentBuilder())
+        && chunks.size() < fingerprint.chunkCount()
+        && prefixMismatch(fingerprint) == null;
   }
 
   /**
@@ -331,6 +436,8 @@ public final class RecordingIndex {
     private final long[] offsets;
     private final long[] sizes;
     private final boolean complete;
+    private final boolean unfinishedTail;
+    private final byte[][] prefixDigests;
 
     private Fingerprint(
         long size,
@@ -338,13 +445,17 @@ public final class RecordingIndex {
         byte[] digest,
         long[] offsets,
         long[] sizes,
-        boolean complete) {
+        boolean complete,
+        boolean unfinishedTail,
+        byte[][] prefixDigests) {
       this.size = size;
       this.mtimeMillis = mtimeMillis;
       this.digest = digest;
       this.offsets = offsets;
       this.sizes = sizes;
       this.complete = complete;
+      this.unfinishedTail = unfinishedTail;
+      this.prefixDigests = prefixDigests;
     }
 
     static Fingerprint of(Path recording) throws IOException {
@@ -357,8 +468,10 @@ public final class RecordingIndex {
       long mtime = java.nio.file.Files.getLastModifiedTime(recording).toMillis();
       long[] offsets = new long[16];
       long[] sizes = new long[16];
+      byte[][] prefixes = new byte[16][];
       int count = 0;
       boolean complete = true;
+      boolean tail = false;
       long fileSize;
       try (java.nio.channels.FileChannel channel =
           java.nio.channels.FileChannel.open(recording, java.nio.file.StandardOpenOption.READ)) {
@@ -377,10 +490,19 @@ public final class RecordingIndex {
             }
           }
           long chunkSize = header.getLong(8);
-          if (header.getInt(0) != MAGIC
-              || chunkSize < HEADER_SIZE
-              || chunkSize > fileSize - position) {
-            complete = false; // not a chunk, or one that runs past the end of the file
+          long left = fileSize - position;
+          if (header.getInt(0) != MAGIC || chunkSize < HEADER_SIZE) {
+            complete = false; // not a chunk
+            break;
+          }
+          if (isUnfinishedTail(header, chunkSize, left)) {
+            // Still being written: the parser reads the chunks before it and stops here
+            complete = false;
+            tail = true;
+            break;
+          }
+          if (chunkSize > left) {
+            complete = false; // a chunk that runs past the end of the file
             break;
           }
           if (header.getLong(40) <= 0) {
@@ -390,9 +512,11 @@ public final class RecordingIndex {
           if (count == offsets.length) {
             offsets = Arrays.copyOf(offsets, count * 2);
             sizes = Arrays.copyOf(sizes, count * 2);
+            prefixes = Arrays.copyOf(prefixes, count * 2);
           }
           offsets[count] = position;
           sizes[count] = chunkSize;
+          prefixes[count] = digestSoFar(sha);
           count++;
           position += chunkSize;
         }
@@ -406,7 +530,34 @@ public final class RecordingIndex {
           sha.digest(),
           Arrays.copyOf(offsets, count),
           Arrays.copyOf(sizes, count),
-          complete);
+          complete,
+          tail,
+          Arrays.copyOf(prefixes, count));
+    }
+
+    /**
+     * The parser's rule for an unfinished last chunk ({@code ChunkHeader.isUnfinishedTail}, the
+     * same in the Go parser), on the raw header: marked unfinished (duration 0, or a non-zero
+     * file-state byte at offset 64), and either running past the end of the file or, with a
+     * payload, missing its metadata or constant-pool offset and ending exactly at the end of the
+     * file.
+     */
+    private static boolean isUnfinishedTail(java.nio.ByteBuffer header, long chunkSize, long left) {
+      boolean marked = header.getLong(40) == 0 || header.get(64) != 0;
+      if (!marked) {
+        return false;
+      }
+      boolean noOffsets = header.getLong(16) == 0 || header.getLong(24) == 0;
+      return chunkSize > left || (chunkSize > HEADER_SIZE && noOffsets && chunkSize == left);
+    }
+
+    /** The digest of what {@code sha} has seen so far, leaving {@code sha} as it is. */
+    private static byte[] digestSoFar(java.security.MessageDigest sha) throws IOException {
+      try {
+        return ((java.security.MessageDigest) sha.clone()).digest();
+      } catch (CloneNotSupportedException e) {
+        throw new IOException("SHA-256 cannot be cloned", e);
+      }
     }
 
     /**
@@ -467,12 +618,48 @@ public final class RecordingIndex {
 
     /**
      * Whether the file is a finished recording: chunks that cover it exactly, each with a duration.
-     * An index is never written for anything else.
      *
      * @return {@code true} for a complete recording
      */
     public boolean isComplete() {
       return complete;
+    }
+
+    /**
+     * Whether the file ends in a chunk that is still being written, which a parse does not read.
+     * {@link #chunkCount()} and the chunk positions then describe the finished chunks before it.
+     *
+     * @return {@code true} for a recording still being written
+     */
+    public boolean hasUnfinishedTail() {
+      return unfinishedTail;
+    }
+
+    /**
+     * The SHA-256 of the headers of the first {@code n} chunks, as {@link #chunkHeaderDigest()} of
+     * a file holding only them would be.
+     *
+     * @param n how many chunks, from 1 to {@link #chunkCount()}
+     * @return a copy of the 32-byte digest
+     */
+    public byte[] prefixDigest(int n) {
+      return prefixDigests[n - 1].clone();
+    }
+
+    /**
+     * Whether {@code other} has the same finished chunks as this fingerprint (positions, sizes and
+     * header digest), and both are of a recording still being written: what stays true of a file
+     * while only its unfinished last chunk grows.
+     *
+     * @param other another fingerprint of the same file
+     * @return {@code true} when both see the same finished chunks
+     */
+    public boolean sameFinishedChunks(Fingerprint other) {
+      return unfinishedTail
+          && other.unfinishedTail
+          && Arrays.equals(digest, other.digest)
+          && Arrays.equals(offsets, other.offsets)
+          && Arrays.equals(sizes, other.sizes);
     }
 
     @Override
@@ -484,6 +671,7 @@ public final class RecordingIndex {
       return size == other.size
           && mtimeMillis == other.mtimeMillis
           && complete == other.complete
+          && unfinishedTail == other.unfinishedTail
           && Arrays.equals(digest, other.digest)
           && Arrays.equals(offsets, other.offsets)
           && Arrays.equals(sizes, other.sizes);
@@ -504,6 +692,7 @@ public final class RecordingIndex {
           + offsets.length
           + ", complete="
           + complete
+          + (unfinishedTail ? ", unfinishedTail" : "")
           + '}';
     }
   }
@@ -521,6 +710,7 @@ public final class RecordingIndex {
         && mtimeMillis == other.mtimeMillis
         && Arrays.equals(chunkHeaderDigest, other.chunkHeaderDigest)
         && builder.equals(other.builder)
+        && partial == other.partial
         && chunks.equals(other.chunks);
   }
 
@@ -546,6 +736,7 @@ public final class RecordingIndex {
         + events
         + ", builder="
         + builder
+        + (partial ? ", partial" : "")
         + '}';
   }
 }

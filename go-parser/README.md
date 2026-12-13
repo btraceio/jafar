@@ -343,6 +343,15 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   as Java's `GenericValueReader` reads it; Java's `TypeSkipper` and both typed generators take any
   positive dimension as an array. A field of dimension 2 or more would be framed differently by
   the two skippers.
+* **An unfinished last chunk: reported by a method here, a listener callback in Java, same rule.**
+  A recording whose last chunk is still being written gives its finished chunks on both sides: a
+  chunk marked unfinished (duration 0, or a non-zero file-state byte, the first byte of the
+  features word) that declares more bytes than are left, or that has a payload but no metadata or
+  constant pool offset and ends at the end of the data, is not read. Here `Parser.UnfinishedChunk()` returns its
+  header after the walk; Java logs a warning and calls `ChunkParserListener.onUnfinishedChunk`.
+  An unfinished chunk with a chunk after it is an error on both sides. Pinned by
+  `unfinished_test.go` here and `UnfinishedChunkTest` in Java, which also covers Java's
+  `InputStream` path (Go has none).
 * **Untyped only.** No typed API, no code generation, no annotation processor.
 * **The type filter is per parse here, per handler in Java.** `Options.TypeFilter` governs the one
   `EventFunc` of a `ParseWith` call. Java's `UntypedJafarParser.handle(TypeFilter, EventHandler)`

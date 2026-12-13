@@ -29,6 +29,9 @@ import java.util.zip.CheckedOutputStream;
  * trailer   CRC-32 of everything above u4
  * </pre>
  *
+ * <p>Flags (version 2): bit 0 marks a {@linkplain RecordingIndex#isPartial() partial} index, whose
+ * {@code recordingSize} is the end of its last chunk. Any other set bit is refused.
+ *
  * <p>UTF is {@link DataOutputStream#writeUTF}: a u2 byte length, then modified UTF-8.
  *
  * <p>The reader is a parser of untrusted input (an index file is a set of claims anyone with write
@@ -38,8 +41,11 @@ import java.util.zip.CheckedOutputStream;
 final class RecordingIndexCodec {
   static final int MAGIC = 0x4A465249; // "JFRI"
 
-  /** No flag is defined; any set bit is refused. */
-  static final int FLAGS = 0;
+  /** Flag bit 0: the index is {@linkplain RecordingIndex#isPartial() partial}. */
+  static final int FLAG_PARTIAL = 1;
+
+  /** Every defined flag; any other set bit is refused. */
+  static final int KNOWN_FLAGS = FLAG_PARTIAL;
 
   /**
    * The largest input {@link #read} accepts. At the density measured for the design (about 3.4 KB
@@ -76,7 +82,7 @@ final class RecordingIndexCodec {
     DataOutputStream out = new DataOutputStream(new CheckedOutputStream(target, crc));
     out.writeInt(MAGIC);
     out.writeInt(RecordingIndex.FORMAT_VERSION);
-    out.writeInt(FLAGS);
+    out.writeInt(index.isPartial() ? FLAG_PARTIAL : 0);
     out.writeLong(index.recordingSize());
     out.writeLong(index.mtimeMillis());
     out.writeInt(index.chunks().size());
@@ -159,7 +165,7 @@ final class RecordingIndexCodec {
               + RecordingIndex.FORMAT_VERSION);
     }
     int flags = in.readInt();
-    if (flags != FLAGS) {
+    if ((flags & ~KNOWN_FLAGS) != 0) {
       throw new IOException("unknown index flags 0x" + Integer.toHexString(flags));
     }
     long recordingSize = in.readLong();
@@ -306,7 +312,9 @@ final class RecordingIndexCodec {
         throw new IOException("type name " + strings[i] + " is not used by any chunk");
       }
     }
-    RecordingIndex index = new RecordingIndex(recordingSize, mtime, digest, builder, chunks);
+    RecordingIndex index =
+        new RecordingIndex(
+            recordingSize, mtime, digest, builder, chunks, (flags & FLAG_PARTIAL) != 0);
     if (!index.isComplete()) {
       throw new IOException("the index does not cover the whole recording");
     }
