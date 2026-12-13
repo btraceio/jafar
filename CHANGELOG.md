@@ -74,6 +74,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   objects a parse allocates 2.20 GB, was 2.61 GB, and the open dump retains 1.77 GB, was 1.91 GB;
   on an 89 MB dump of 1.5 million objects 201 MB, was 244 MB, and 171 MB retained, was 182 MB.
   The parsed model is unchanged; method and figures in `hdump-parser/bench/2026-12-13/REPORT.md`.
+- **Go JFR parser: constant pools are indexed 2–3× faster.** Indexing a checkpoint skips every
+  pool entry; the skip now runs a per-type plan compiled once (as Java's `TypeSkipper` does)
+  instead of walking fields and comparing type names per value, reads varints without per-byte
+  checks when nine bytes remain, and keeps entry offsets in a slice indexed by id instead of a map.
+  On a 179 MB async-profiler recording a header-only scan takes 358 ms, was 1,092 ms; decoding
+  every event 1,133 ms, was 1,835 ms; with `ReuseValues` 638 ms, was 1,439 ms (median of five
+  alternated rounds, one CPU). Counting the events of a 1.78 GB JDK recording takes 3.1 s, was
+  7.6–8.5 s. Event values and errors are unchanged; method and full results in
+  `go-parser/bench/2026-12-13/REPORT.md`.
 - **Typed JFR parsing keeps one object per distinct stack frame.** A stack trace stores its
   frames inline, so every trace used to decode its own frame objects, and they live until the
   chunk ends. A 179 MB async-profiler recording has 23,757,417 frames in 564,474 traces and 9,115

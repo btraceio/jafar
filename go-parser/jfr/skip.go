@@ -30,7 +30,7 @@ func (c *chunkParser) skipField(r *reader, f *Field, depth int) error {
 		return r.err
 	}
 	if n < 0 || n > int64(r.remaining()) {
-		return fmt.Errorf("field %s: implausible array length %d", f.Name, n)
+		return fmtArrayLength(f, n)
 	}
 	for i := int64(0); i < n; i++ {
 		if err := c.skipFieldValue(r, f, depth); err != nil {
@@ -52,7 +52,12 @@ func (c *chunkParser) skipFieldValue(r *reader, f *Field, depth int) error {
 	return c.skipTypeBody(r, t, depth+1)
 }
 
-// skipTypeBody advances past the inline encoding of a value of type ct.
+func fmtArrayLength(f *Field, n int64) error {
+	return fmt.Errorf("field %s: implausible array length %d", f.Name, n)
+}
+
+// skipTypeBody advances past the inline encoding of a value of type ct. A type
+// with a compiled skip plan (skipplan.go) is skipped by it.
 func (c *chunkParser) skipTypeBody(r *reader, ct *ClassType, depth int) error {
 	if ct == nil {
 		return fmt.Errorf("cannot skip a value of an unresolved type")
@@ -60,6 +65,17 @@ func (c *chunkParser) skipTypeBody(r *reader, ct *ClassType, depth int) error {
 	if depth > maxValueDepth {
 		return fmt.Errorf("type %s: value nesting exceeds %d levels", ct.Name, maxValueDepth)
 	}
+	if !ct.primitive && ct.Name != "java.lang.String" {
+		if p := planFor(ct); p != nil && depth+p.depth <= maxValueDepth {
+			return c.runPlan(r, p, depth)
+		}
+	}
+	return c.skipTypeBodyInterpreted(r, ct, depth)
+}
+
+// skipTypeBodyInterpreted is skipTypeBody without a plan: it walks the fields
+// of ct for every value.
+func (c *chunkParser) skipTypeBodyInterpreted(r *reader, ct *ClassType, depth int) error {
 	switch ct.Name {
 	case "byte", "boolean":
 		r.skip(1)

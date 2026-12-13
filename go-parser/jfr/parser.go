@@ -348,12 +348,11 @@ type chunkParser struct {
 	// is being decoded.
 	arraySlab []Array
 	inPool    bool
-	// arenas recycle the objects of one event, per event type; only populated
-	// when Options.ReuseValues is set. arena is the one in use while an event
-	// is being decoded, and nil at every other time, so that values cached in a
+	// Arenas recycle the objects of one event, per event type (each type
+	// holds its own; only when Options.ReuseValues is set). arena is the one
+	// in use while an event is being decoded, and nil at every other time, so that values cached in a
 	// constant pool are never recycled.
-	arenas map[*ClassType]*valueArena
-	arena  *valueArena
+	arena *valueArena
 	// event is handed to the handler when values are recycled; the Event
 	// struct is as short-lived as the values it points at.
 	event Event
@@ -486,7 +485,7 @@ func (c *chunkParser) readCheckpoint(r *reader) (int, error) {
 	// reader fail on the same condition; the chain itself is still intact.
 	if r.position() != end {
 		for _, e := range indexed {
-			delete(e.pool.offsets, e.id)
+			e.pool.offsets.remove(e.id)
 		}
 		if err := c.checkpointFailure(fmt.Errorf("checkpoint at %d: constant pools end at %d, but the event size %d says it ends at %d", start, r.position(), size, end)); err != nil {
 			return 0, err
