@@ -111,6 +111,11 @@ The maintainer chose A2, B2 and C2 (not the B3 and C1 recommended above). All th
    over 1,430 samples; against `conv-alloc.otlp` (its `jfrconv -o otlp` conversion): identical,
    with nothing dropped.
 
+4. **W4 (decided 2026-12-12 with the maintainer, after section 6's reading of the producer):**
+   `datadog.MethodSample` is weighed and counted by its `weight` field, as W1 does for
+   `profiler.WallClockSample`: from java-profiler 1.46.0 on, one event folds that many wall-clock
+   samples. Its kind stays `WALL` and its unit `count`.
+
 A JFR side weighed by a field names it in the text output (`profiler.WallClockSample (weights and
 counts: the samples field ...)`). Its JSON keys are unchanged: `jfr_compare` promises a JFR side
 exactly the keys it has always had.
@@ -136,8 +141,35 @@ Verified:
 - **`datadog.ExecutionSample.weight` in the one Datadog recording at hand**, `tck-test.jfr`
   (ddprof 1.34.0, `cpuEngine` CTimer, `cpuInterval` 10): all 14,202 values are 1 (`stats(weight)`:
   min 1, max 1). The field has `@Label("Sample weight")` and no unit annotation. Its
-  `datadog.MethodSample` also has a `weight`, all 12,813 equal to 1; it is not weighed (not part of
-  W2).
+  `datadog.MethodSample` also has a `weight`, all 12,813 equal to 1 (weighed since W4).
+- **`datadog.ExecutionSample.weight` is always 1 in the producer's source**, so a weight above 1
+  does not arise. Read in `DataDog/java-profiler` (`ddprof-lib/src/main/cpp`) at `v_1.34.0`,
+  `v_1.40.0`, `v_1.45.0`, `v_1.46.0`, `v_1.50.0`, `v_1.53.0` and `main` at `044dc72f` (2026-12-11):
+  `Recording::recordExecutionSample` writes `event->_weight`, `ExecutionEvent()` initialises
+  `_weight(1)` (`event.h`), and none of the CPU engines that build the event (`ctimer_linux.cpp`,
+  `itimer.cpp`, `perfEvents_linux.cpp`) assigns it. B2 therefore changes no `datadog.ExecutionSample`
+  share in any recording from those versions.
+- **`datadog.MethodSample.weight` is a count of wall-clock samples from `v_1.46.0` on.**
+  `Recording::recordMethodSample` writes the same field. Up to `v_1.45.0`, `wallClock.cpp` sets it
+  to 1; from `v_1.46.0` it is `precheck.unowned_weight`, which is
+  `ThreadFilter::Slot::consumeUnownedBlockedWeight()`: 1 plus the wall-clock samples of a blocked
+  thread skipped since the last one recorded (`shouldRecordUnownedBlockedSample` records one in
+  `kUnownedBlockedFallbackRatio` = 10 and adds 1 to the pending weight for each skipped one);
+  a "flush" event carries the pending weight of the tail. So, like async-profiler's
+  `profiler.WallClockSample.samples` (W1), one event can stand for several samples. Weighed and
+  counted since W4; `tck-test.jfr` (1.34.0) has only weights of 1, so no recording at hand shows
+  the difference, and the synthetic test `aDatadogMethodSampleWeighsAndCountsItsFoldedSamples`
+  carries it.
+- **`jdk.ObjectAllocationSample` attribution within one thread**, on a checked-in recording,
+  `shell-core/src/test/resources/compare/jdk-alloc-interleaved.jfr` (program, command and output
+  beside it): one thread alternating one 64 KiB array and 344 64-byte arrays, so 70.43% of the
+  bytes are in the large ones. The weight gives them 52.79% and the events 54.00%; three more runs
+  of the same program, not kept, gave 53.28%, 71.42% and 63.37% of the weight (events 52.67%,
+  63.82%, 66.67%). The JDK charges the bytes since the thread's previous sample to the one
+  allocation sampled, so per-stack shares within a thread are unreliable when allocation sizes
+  interleave, in either direction, and the weight was nearer the bytes than the events in two of
+  four runs. Between threads it matched to 0.15 points (above). An earlier run of a similar
+  program, not kept, gave 93.2% of the weight against 70.6% of the bytes.
 - **The allocated-class frame** in every async-profiler file named in the W3 table: in pprof the
   class frame's function has no file and its location line 0, address 0 and no mapping; `jfrconv --alloc` of
   `ap-alloc.jfr` today reproduces the checked-in `ap-alloc.pb.gz` byte for byte (after gunzip), so
@@ -145,15 +177,6 @@ Verified:
 
 Not verified:
 
-- **What a `datadog.ExecutionSample` weight above 1 means**, and in what unit: no recording with
-  such a value, and no producer source or documentation was read. If it is not a count of samples
-  (if it were nanoseconds, say), B2 is still right for shares but the side's unit says `count`.
-- **`jdk.ObjectAllocationSample` attribution within one thread.** In a run not kept, one thread
-  alternating 64 KiB and 64-byte allocations (70.6% of the bytes in the large ones), the weight put
-  93.2% on the large allocations and the event count 90.7%: the JDK samples at TLAB refills and
-  allocations outside a TLAB and charges the bytes since the previous sample to the one sampled,
-  so per-stack shares within a thread are biased when allocation sizes interleave. Weights are
-  still nearer the truth than events there, and exact per thread.
 - **Against a pprof or OTLP conversion** for either W2 type: none exists in the repository, and
   async-profiler's converters were not run on a JDK `jdk.ObjectAllocationSample` recording.
 - **Other producers** that fold samples as async-profiler's wall mode does, or that add an

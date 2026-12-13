@@ -71,8 +71,6 @@ test {
     }
     // Allocate sufficient heap for tests that load real JFR files
     jvmArgs '-Xmx2g', '-Xms512m'
-    // Isolate session persistence from real ~/.jafar data during tests
-    systemProperty 'jafar.mcp.sessions.file', "${System.getProperty('java.io.tmpdir')}/jafar-mcp-test-sessions.json"
     // McpTransportHarness advertises -Dmcp.test.timeout.ms to raise its per-response deadline;
     // forward it so that advice actually works.
     systemProperties System.properties.subMap(['mcp.test.timeout.ms'])
@@ -106,6 +104,17 @@ test {
     jvmArgs '--add-opens', 'java.base/java.lang.invoke=ALL-UNNAMED'
 
     finalizedBy jacocoTestReport
+}
+
+// Every test task keeps its MCP session file in its own build directory, emptied before it runs:
+// never the user's state directory (SessionPersistenceStore's default, which integrationTest and
+// stressTest used), and never a path shared with other checkouts. The file used to be
+// ${java.io.tmpdir}/jafar-mcp-test-sessions.json, so two worktrees testing at once read each
+// other's sessions and failed.
+tasks.withType(Test).configureEach { task ->
+    def sessions = layout.buildDirectory.file("tmp/${task.name}/jafar-mcp-test-sessions.json")
+    task.systemProperty 'jafar.mcp.sessions.file', sessions.get().asFile.absolutePath
+    task.doFirst { delete sessions }
 }
 
 // Integration tests task (slow, loads real JFR files)

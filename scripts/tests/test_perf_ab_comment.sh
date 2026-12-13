@@ -56,12 +56,38 @@ URL=https://github.com/btraceio/jafar/actions/runs/123
 artifact "$W/a" io.jafar.B.headersWithStartTime java/nio/Buffer.nextGetIndex
 out=$(python3 "$render" --artifact "$W/a" --run-url "$URL")
 head -1 <<<"$out" | grep -qx '<!-- perf-ab-report -->' && ok "comment starts with the marker" || bad "no marker" "$out"
-grep -qF '| headersWithStartTime | chunks=32 | 0.817 | 0.767 - 0.867 | 0.0022 | 6 / 6 | uncalibrated |' <<<"$out" \
-    && ok "verdict row: short name, params, ratio, interval, p, forks, verdict" || bad "verdict row" "$out"
+grep -qF '| headersWithStartTime | chunks=32 | 0.817 | 0.767 - 0.867 | 0.0022 | - | 6 / 6 | uncalibrated |' <<<"$out" \
+    && ok "verdict row: short name, params, ratio, interval, p, min effect, forks, verdict" || bad "verdict row" "$out"
 grep -qF '| java/nio/Buffer.nextGetIndex | total | 21.49% | 6.22% | -15.27 |' <<<"$out" \
     && ok "attribution row for a significant frame" || bad "attribution row" "$out"
 grep -qF 'm.Quiet.frame' <<<"$out" && bad "an insignificant frame was listed" "$out" || ok "insignificant frames are left out"
 grep -qF "$URL" <<<"$out" && ok "links the run" || bad "no run link" "$out"
+
+# ------------------------------------------------------------- renderer: calibrated verdicts
+# A calibrated row shows its minimum effect; a p < 0.01 result inside it says why it is no change.
+mkdir -p "$W/cal"
+DIR="$W/cal" python3 - <<'PY'
+import json, os
+d = os.environ["DIR"]
+row = lambda name, ratio, p, verdict, effect: {
+    "benchmark": name, "params": {"chunks": "32"}, "mode": "avgt", "verdict": verdict,
+    "ratio": ratio, "interval": {"low": ratio - 0.03, "high": ratio + 0.05},
+    "test": {"p": p}, "base": {"n": 6}, "head": {"n": 6}, "noisy": False, "min_effect": effect}
+json.dump({"alpha": 0.01, "results": [
+    row("io.jafar.B.headersWithStartTime", 1.047, 0.0022, "no change detected", 0.05),
+    row("io.jafar.B.countByDecoding", 1.014, 0.6991, "no change detected", 0.05),
+    row("io.jafar.B.typeFilterInParser", 0.80, 0.0022, "faster", 0.05)]},
+    open(f"{d}/report.json", "w"))
+PY
+out=$(python3 "$render" --artifact "$W/cal" --run-url "$URL")
+grep -qF '| headersWithStartTime | chunks=32 | 1.047 | 1.017 - 1.097 | 0.0022 | 5.0% | 6 / 6 | no change detected (p < 0.01, below min effect) |' <<<"$out" \
+    && ok "a p < 0.01 result inside the minimum effect says so" || bad "below-min-effect row" "$out"
+grep -qF '| countByDecoding | chunks=32 | 1.014 | 0.984 - 1.064 | 0.6991 | 5.0% | 6 / 6 | no change detected |' <<<"$out" \
+    && ok "an insignificant calibrated row carries no note" || bad "plain calibrated row" "$out"
+grep -qF '| typeFilterInParser | chunks=32 | 0.800 | 0.770 - 0.850 | 0.0022 | 5.0% | 6 / 6 | faster |' <<<"$out" \
+    && ok "a calibrated verdict carries no note" || bad "faster row" "$out"
+grep -qF 'until a calibration exists' <<<"$out" && bad "the header still claims no calibration exists" "$out" \
+    || ok "the header describes the calibration in effect"
 
 # ----------------------------------------------------------------------- renderer: escaping
 evil='x|y`z<img src=//e.io/a.png>[click](https://e.io) @everyone **b** _i_'
@@ -205,6 +231,25 @@ rc=0; out=$(post_run 'HEAD; rm -rf /' '[]' 2>&1) || rc=$?
 printf 'no marker\n' > "$W/plain.md"
 rc=0; out=$(post_run "$A" '[{"number":7}]' "$W/plain.md" 2>&1) || rc=$?
 [ "$rc" -eq 1 ] && ! grep -qE '^(POST|PATCH)' "$S/requests.log" && ok "a comment without the marker is not posted" || bad "marker check (exit $rc)" "$out"
+
+# --marker test-summary-marker: the fork test report edits its own comment, never perf-ab's.
+printf '[{"id":12,"user":{"login":"github-actions[bot]"},"body":"<!-- perf-ab-report -->\\nold"},
+         {"id":14,"user":{"login":"github-actions[bot]"},"body":"<!-- test-summary-marker -->\\nold"}]' > "$S/comments_7.json"
+printf '<!-- test-summary-marker -->\n### Combined JUnit Test Report\n' > "$W/summary.md"
+post_marker() { # post_marker <marker> <comment file>
+    : > "$S/requests.log"
+    GITHUB_API_URL="$API" GITHUB_REPOSITORY=o/r GH_TOKEN=t HEAD_SHA="$A" PULL_REQUESTS='[{"number":7}]' \
+        python3 "$post" --comment "$2" --marker "$1"
+}
+out=$(post_marker test-summary-marker "$W/summary.md" 2>&1) && grep -q '^PATCH /repos/o/r/issues/comments/14 ' "$S/requests.log" \
+    && ! grep -q 'comments/12' "$S/requests.log" && ok "test-summary marker edits the test report comment (#14), not perf-ab's" \
+    || bad "test-summary marker" "$out
+$(cat "$S/requests.log")"
+rc=0; out=$(post_marker test-summary-marker "$W/comment.md" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] && ! grep -qE '^(POST|PATCH)' "$S/requests.log" && ok "a perf-ab comment is not posted under the test-summary marker" \
+    || bad "marker mismatch (exit $rc)" "$out"
+rc=0; out=$(post_marker '<!-- x -->' "$W/summary.md" 2>&1) || rc=$?
+[ "$rc" -eq 2 ] && ! grep -qE '^(POST|PATCH)' "$S/requests.log" && ok "an unknown marker is refused" || bad "unknown marker (exit $rc)" "$out"
 
 echo "perf_ab_comment: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

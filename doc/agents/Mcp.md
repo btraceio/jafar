@@ -47,8 +47,9 @@ findings in this shape rather than inventing another one.
 `io.jafar.shell.core.compare.ProfileCompare` holds the statistics (the noise floor, the sample
 minimums, the z threshold), the sampler policy and the notes, and builds the rows and findings for
 any two `RecordingProfile`s. `JfrCompare` reads a JFR recording into one (an event weighs 1, except the types
-`JfrSampleWeight` names: `profiler.WallClockSample` by `samples`, `jdk.ObjectAllocationSample`
-and `datadog.ExecutionSample` by `weight`; decision D6, `doc/plans/sample-weights.md`) and
+`JfrSampleWeight` names: `profiler.WallClockSample` by `samples`, `jdk.ObjectAllocationSample`,
+`datadog.ExecutionSample` and `datadog.MethodSample` by `weight`; decision D6,
+`doc/plans/sample-weights.md`) and
 delegates; `PprofProfileReader` (`pprof-shell`) reads a
 pprof profile and `OtlpProfileReader` (`otlp-shell`) an OTLP file (both drop async-profiler's
 allocated-class leaf through `AllocatedClassLeaf`), and `ShellModule.profileReader()`

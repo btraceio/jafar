@@ -344,7 +344,7 @@ the wins section 3.2 shows.
 | 2.2 | shell-core | `handleTypes`/`forEachMatching` pass the index; `count()`, `countAllEventTypes`, `TypeDiscovery`, TUI summary answer from it | 2 on both readers; 5 |
 | 2.3 | jfr-shell | `EventCountCache` moves onto the store and is deleted | its test, retargeted |
 | 3 (done) | jfr-shell, jfr-mcp, docs | `index`, `index status`; `jfr_open` argument; `doc/cli/JFRPath.md`, changelog; the ranged `count()` of section 8; the sidecar setting | R1: the queries of section 8 typed into the fat jars and timed on the 4.16 GB file against `MultiGbQueries.md` section 2 (done: its section 7.2) |
-| 4 | later | incremental extension for grown files; constant-pool sets (4.2) | |
+| 4 | later | incremental extension for grown files; constant-pool sets (4.2); designed in section 16, decided 2026-12-12 (P1 to P4 as recommended) | section 16.5 |
 
 ## 14. Decisions
 
@@ -378,6 +378,91 @@ names the index that answered (`index status`, the debug log).
 | O7 | Per-type byte totals? | Yes; 8 bytes per entry, free in the header walk. |
 | O8 | Background build on open? | No in version 1; revisit after the parallel-path work of `MultiGbQueries.md:74-76`. |
 | O9 | Do phase 0 first? | Yes; it needs no format, removes repeated full decoding passes from jfr-mcp analyses, and sets the baseline the index is judged against. |
+
+## 16. Phase 4 design: grown files and constant-pool sets (2026-12-12)
+
+### 16.1 Which files grow, with evidence
+
+- **async-profiler writes one file chunk by chunk.** In `async-profiler` v4.1
+  (`src/flightRecorder.cpp`), `Recording` starts its chunk at `lseek(_fd, 0, SEEK_END)` (`:477`),
+  so a new session appends to an existing file. `switchChunk()` (`:592`), called when the chunk
+  reaches `chunksize` or `chunktime` (`:611`) and by `FlightRecorder::flush()` (`:1441`), finishes
+  the chunk and starts the next. `finishChunk()` (`:538-590`) patches only that chunk's header
+  with `pwrite` at `_chunk_start + 8` (size, constant-pool offset, metadata offset, start, duration,
+  ticks, frequency). A chunk being written carries a placeholder header (`writeHeader`, `:755-768`):
+  size 1 GiB ("for JMC to skip incomplete chunk"), offsets 0 and duration 0. Finished chunks are
+  not written again.
+- **Concatenation.** A JFR file is a sequence of chunks, so `cat a.jfr b.jfr` or a tool that
+  appends chunks gives a file whose prefix is the old file. The JDK itself writes one chunk per file
+  in its repository and a complete file on dump. That was not checked further here.
+
+### 16.2 What happens today
+
+- **Parsing a file with an unfinished trailing chunk fails.** `StreamingChunkParser` throws when a
+  chunk declares more bytes than are left (`StreamingChunkParser.java:490-502`), which the 1 GiB
+  placeholder does in any file under 1 GiB past that chunk. It also throws on a zero metadata or
+  constant-pool offset (`:327-334`). So a query on an async-profiler file still being written fails
+  today, index or not.
+- **The index of a grown file is `STALE`.** `RecordingIndex.mismatch` compares size, mtime and the
+  digest of every chunk header (section 7.2), so a grown file always misses. `Fingerprint.of` stops
+  at the first chunk that runs past the end of the file and marks the recording incomplete
+  (`RecordingIndex.java:383-387`). `mismatch` then reports "the recording is not complete"
+  (`:217-219`), and `store` refuses to write the index (`RecordingIndexStore.java:423-428`).
+  A grown, finished file is rebuilt in full, about 12 s for 4.16 GB (section 7.1).
+
+### 16.3 Proposed extension
+
+1. **Prefix check.** A stored index of N chunks and S bytes is a prefix of the file now when all of
+   the following hold:
+   - the file is longer than S;
+   - its first N chunks have the stored offsets and sizes, and the last of them ends at S;
+   - the SHA-256 of their 68-byte headers equals the stored digest. `Fingerprint.of` already
+     reads every header, and it can keep the digest after each chunk (a `MessageDigest.clone()`
+     per chunk, or one digest per prefix length asked for).
+   
+   mtime is not compared, because appending changes it. Magic, format version, CRC and builder
+   version are checked as for any index (section 7.2).
+2. **Build only the new chunks.** `UntypedJafarParser.buildIndex(RecordingIndex prefix)` returns
+   the prefix's chunk stats plus a header walk of chunks N+1 onward. The walk skips chunks 1 to N in
+   `onChunkStart`, as `withIndex` already skips by order. The cost is one header walk of the
+   appended bytes plus the fingerprint walk (39.9 ms cold for 690 chunks, section 3.3).
+3. **Status.** `RecordingIndexStore.lookup` returns a new `EXTENDABLE` status with the prefix in
+   place of `STALE` when the prefix check passes. The counting pass that would rebuild (O1 as
+   amended) extends instead, and saves the result under the usual rules. `index status` names the
+   status.
+4. **Trust.** The prefix's counts, start times and bytes are trusted on its headers alone. The
+   index's version-1 contents depend only on event headers and the chunk header's time fields, so
+   a rewrite that keeps every header byte and every event's size and type changes none of them. The
+   scrubber writes a separate output file (`demo/.../Scrubber.java:11`), and a copy at another path
+   has no index (O3). Constant-pool sets (4.2) are different: they would need a digest of the pool
+   bytes (O5), and an extension would recheck it for every prefix chunk.
+
+### 16.4 Decisions
+
+**Decided 2026-12-12 with the maintainer: P1 (b), P2 (a), P3 (b), and so P4 (a).** Order of work:
+the parser reads the finished chunks of a recording whose last chunk is unfinished (a parser task
+of its own, with its parity statement or Go port), then the extension with format version 2, then
+the constant-pool-set measurement.
+
+| # | Question | Options | Recommendation |
+|---|---|---|---|
+| P1 | Should a recording with an unfinished trailing chunk be read? | (a) No, unchanged: the parse fails, and extension serves only files that grew and finished (concatenation, an async-profiler session that ended). (b) Yes: the parser reads the finished chunks and stops at an unfinished last chunk (placeholder size past EOF, or zero offsets, or duration 0), saying so; the index covers the finished prefix and is extended as chunks finish. | (b), as a separate parser task first: without it a live async-profiler file cannot be queried at all, and the extension's main case is that file. It is a parser behaviour change, so it needs the Go parity statement or a Go port, and "unfinished" must mean the last chunk only: an unfinished chunk in the middle stays an error. |
+| P2 | Prefix trust: headers only, or a content digest per chunk? | (a) Headers, offsets and sizes (16.3, step 4). (b) Also a CRC-32C of each chunk's bytes, stored at build and rechecked on extension: reading the whole prefix again, at a cost not measured. | (a) for version-1 contents; (b) only together with constant-pool sets. |
+| P3 | Constant-pool sets (4.2)? | (a) Build them. (b) Measure first: size per chunk, build cost on the 4.16 GB file, and the hit rate on the `MultiGbQueries.md` rows, then decide. (c) Drop them. | (b), as O5 already says; build nothing until the numbers exist. |
+| P4 | File format? | (a) `formatVersion` 2 with a flag bit, "covers a prefix of a longer file" (with P1 (b)). (b) Keep version 1 and store only indexes of whole files. | (a) if P1 is (b); otherwise (b), since an extended index of a finished file is an ordinary version-1 index. |
+
+### 16.5 Tests, if built
+
+- **Differential (rule of section 9):** for a fixture concatenated with itself, and with a second
+  fixture, the extended index answers every query of tests 1 to 3 as a scan does, on both readers.
+- **Extension builds only the new chunks:** a work-counter cell (chunks walked equals appended
+  chunks) next to the existing budget cells.
+- **Prefix check fails closed:** a changed byte in any prefix chunk header, a changed prefix chunk
+  size, a shrunk file, and a file whose first chunk differs each give a full rebuild, never an
+  extension.
+- **With P1 (b):** an async-profiler-shaped trailing chunk (placeholder header) is skipped with a
+  message and gets no index entry; an unfinished chunk in the middle still fails; the Jazzer index
+  target is unchanged, and a parser fuzz seed with a placeholder chunk is added.
 
 ## 15. What I did not verify
 

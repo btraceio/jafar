@@ -199,8 +199,9 @@ the move, because the code goes from the consumer (`jfr-mcp`) down into `shell-c
 - **PR comment.** One comment, edited in place under a marker. This is how the test summary
   comment already works (`<!-- test-summary-marker -->`).
   - The measuring job has only `contents: read`.
-  - A separate job posts the comment. It runs on `workflow_run` (or `pull_request_target`, like
-    `pr-results-comment.yml`), downloads the artifact, and never checks out PR code.
+  - A separate job posts the comment. It runs on `workflow_run` (as `pr-results-comment.yml` does since
+    2026-12-12, when GitHub's default policy began blocking `pull_request_target`), downloads the
+    artifact, and never checks out PR code.
   - It treats the artifact as untrusted data: a PR controls what its benchmark prints, so
     benchmark names and frame names are escaped before they go into markdown.
 
@@ -420,6 +421,15 @@ times 1.5. A later A/A run can still exceed them, so the false-positive rate is 
 measured. A benchmark whose noise is close to the effects that matter (section 2:
 `decodeAllFilterInHandler`) gets a minimum effect too large to be useful. The summary shows this,
 and the right answer then is a longer benchmark, not a smaller threshold.
+
+**A p < 0.01 below the minimum effect, rechecked (2026-12-12).** btraceio/jafar#364's last report
+gave `headersWithStartTime` a ratio of 1.047 (interval 1.013-1.100, p=0.0022, verdict "no change
+detected" because 4.7% is under its 5% minimum effect). Two `workflow_dispatch` runs of the same
+pair, base `e4f258bd` and head `e42006b1` (the merged #364), on the same runner type (4 CPUs, AMD
+EPYC 9V45) gave 1.001 (0.973-1.049, p=0.5887; run 49033599528) and 1.022 (0.985-1.059, p=0.0931;
+run 49033601531). Neither interval excludes 1, so the slowdown did not reproduce and was not
+bisected. It reads as runner noise. The comment now marks such a row "(p < 0.01, below min effect)"
+so that it is not read as a finding.
 
 ## 4. What stays the same
 
