@@ -108,6 +108,14 @@ public final class InboundIndexBuilder {
     writeInboundIndex(indexDir, objectCount, inboundCounts);
   }
 
+  /**
+   * Writes {@code inboundCounts} (by id32) as the inbound index, as {@link #buildInboundIndex}
+   * writes the counts it scans; for a caller that counted them another way.
+   */
+  public static void writeInboundIndex(Path indexDir, int[] inboundCounts) throws IOException {
+    writeInboundIndex(indexDir, inboundCounts.length, inboundCounts);
+  }
+
   private static final int[] NO_OFFSETS = new int[0];
 
   /**
