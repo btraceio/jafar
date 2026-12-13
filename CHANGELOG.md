@@ -67,6 +67,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that answered (`cache <file>` or `sidecar <file>`)
 
 ### Changed
+- **Heap dumps parsed in memory allocate 16–18% less and keep 8 bytes less per object.** Each
+  object of an in-memory `HeapDump` takes 72 bytes instead of 80 (a field narrowed from `int` to
+  `byte`), and the ids of an object's outbound references are allocated once at their final size
+  instead of in a full-size array and a trimmed copy. On an 848 MB HotSpot dump of 14.5 million
+  objects a parse allocates 2.20 GB, was 2.61 GB, and the open dump retains 1.77 GB, was 1.91 GB;
+  on an 89 MB dump of 1.5 million objects 201 MB, was 244 MB, and 171 MB retained, was 182 MB.
+  The parsed model is unchanged; method and figures in `hdump-parser/bench/2026-12-13/REPORT.md`.
 - **Typed JFR parsing keeps one object per distinct stack frame.** A stack trace stores its
   frames inline, so every trace used to decode its own frame objects, and they live until the
   chunk ends. A 179 MB async-profiler recording has 23,757,417 frames in 564,474 traces and 9,115
