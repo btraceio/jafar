@@ -466,6 +466,11 @@ For the architecture of the `parser` module, see the [Parser Architecture](parse
   - `withParallelism(int)`: a context sharing this one's caches whose parsers use that many chunk
     parsing threads; `withParallelism(1)` gives sequential, file-ordered handler calls.
   - `newTypedParser(Path)` / `newUntypedParser(Path)`: create parsers bound to the shared context.
+  - `newTypedParser(ByteBuffer)` / `newUntypedParser(ByteBuffer[, UntypedStrategy])`: the same for a
+    recording already in memory (the bytes between the buffer's position and limit), for a server
+    that received it over the network. Nothing is written, mapped or copied; the buffer must not
+    change while the parser or values obtained from it are in use. Uncompressed recordings up to
+    2 GiB; `buildIndex()` is not available for such a parser.
   - `uptime()`: cumulative processing time across sessions using the context.
 - `Control`
   - `stream().position()`: current byte position while a handler executes.

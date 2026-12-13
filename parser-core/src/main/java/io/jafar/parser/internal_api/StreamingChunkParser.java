@@ -7,6 +7,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -136,6 +137,35 @@ public final class StreamingChunkParser implements AutoCloseable {
               + ")");
     }
     try (RecordingStream stream = new RecordingStream(path, contextFactory.newContext())) {
+      parse(stream, listener);
+    }
+  }
+
+  /**
+   * Parse a JFR recording held in memory: the bytes between the buffer's position and its limit.
+   * Chunks are parsed as for a file, concurrently up to this parser's parallelism; nothing is
+   * mapped or copied. The buffer's position and limit are not changed.
+   *
+   * @param buffer the buffer holding the recording
+   * @param listener the parser listener
+   * @throws IOException if the recording cannot be parsed
+   */
+  public void parse(ByteBuffer buffer, ChunkParserListener listener) throws IOException {
+    if (closed) {
+      throw new IOException("Parser is closed");
+    }
+    byte[] magic = new byte[Math.min(4, buffer.remaining())];
+    buffer.duplicate().get(magic);
+    CompressionDetector.Format fmt = CompressionDetector.detect(magic, magic.length);
+    if (fmt != CompressionDetector.Format.NONE) {
+      throw new IOException(
+          "JFR recording is "
+              + fmt.label
+              + "-compressed and cannot be parsed directly. "
+              + fmt.hint);
+    }
+    try (RecordingStream stream =
+        new RecordingStream(RecordingStreamReader.wrap(buffer), contextFactory.newContext())) {
       parse(stream, listener);
     }
   }

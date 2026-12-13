@@ -183,8 +183,15 @@ public final class OtlpReader {
     return parse(Files.readAllBytes(path));
   }
 
-  /** Reads a binary-encoded {@code ProfilesData} message held in memory. */
-  static OtlpProfile.ProfilesData parse(byte[] raw) throws IOException {
+  /**
+   * Reads a binary-encoded {@code ProfilesData} message held in memory. The array is only read and
+   * the result keeps no reference to it.
+   *
+   * @param raw the message, the whole array
+   * @return parsed profiles data
+   * @throws IOException if parsing fails
+   */
+  public static OtlpProfile.ProfilesData parse(byte[] raw) throws IOException {
     return new OtlpReader(raw).readProfilesData();
   }
 

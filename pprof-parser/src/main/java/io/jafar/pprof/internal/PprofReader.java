@@ -2,8 +2,10 @@ package io.jafar.pprof.internal;
 
 import io.jafar.pprof.api.PprofProfile;
 import java.io.ByteArrayInputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PushbackInputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
@@ -132,10 +134,60 @@ public final class PprofReader {
     }
     byte[] file = Files.readAllBytes(path);
     if (file.length >= 2 && file[0] == (byte) 0x1F && file[1] == (byte) 0x8B) {
-      Buffer raw = gunzip(file);
+      Buffer raw = gunzip(file, 0, file.length);
       return new Parser(raw.data, 0, raw.length).parseProfile();
     }
-    return parseUncompressed(file);
+    return parseUncompressed(file, 0, file.length);
+  }
+
+  /**
+   * Reads a pprof profile, gzip-compressed or not, from bytes held in memory. The bytes are not
+   * kept: every string and array of the result is a copy.
+   *
+   * @param data the array holding the profile
+   * @param offset where the profile starts
+   * @param length how many bytes it takes
+   * @return parsed profile
+   * @throws IOException if parsing fails
+   */
+  public static PprofProfile.Profile read(byte[] data, int offset, int length) throws IOException {
+    if (length >= 2 && data[offset] == (byte) 0x1F && data[offset + 1] == (byte) 0x8B) {
+      Buffer raw = gunzip(data, offset, length);
+      return new Parser(raw.data, 0, raw.length).parseProfile();
+    }
+    return parseUncompressed(data, offset, length);
+  }
+
+  /**
+   * Reads a pprof profile, gzip-compressed or not, from a stream, to its end. The stream is not
+   * closed. A gzip stream is inflated as it is read, so its compressed bytes are never held whole.
+   *
+   * @param in the stream, positioned at the profile's first byte
+   * @return parsed profile
+   * @throws IOException if reading or parsing fails
+   */
+  public static PprofProfile.Profile read(InputStream in) throws IOException {
+    // Closing the gzip stream closes what it reads from; the caller's stream stays open.
+    InputStream kept =
+        new FilterInputStream(in) {
+          @Override
+          public void close() {}
+        };
+    PushbackInputStream pushback = new PushbackInputStream(kept, 2);
+    byte[] magic = pushback.readNBytes(2);
+    pushback.unread(magic);
+    if (magic.length == 2 && magic[0] == (byte) 0x1F && magic[1] == (byte) 0x8B) {
+      Buffer raw;
+      try (GZIPInputStream gzis = new GZIPInputStream(pushback, 65536)) {
+        raw = inflate(gzis, -1);
+      }
+      return new Parser(raw.data, 0, raw.length).parseProfile();
+    }
+    byte[] data = pushback.readNBytes((1 << 30) + 1);
+    if (data.length > 1 << 30) {
+      throw new IOException("Profile exceeds 1 GiB");
+    }
+    return parseUncompressed(data, 0, data.length);
   }
 
   private static boolean isGzip(Path path) throws IOException {
@@ -152,8 +204,9 @@ public final class PprofReader {
    * that an empty file or some text decodes without error. A profile's string table always holds at
    * least the empty string at index 0, so a decode that found none did not read a profile.
    */
-  private static PprofProfile.Profile parseUncompressed(byte[] data) throws IOException {
-    Parser parser = new Parser(data, 0, data.length);
+  private static PprofProfile.Profile parseUncompressed(byte[] data, int offset, int length)
+      throws IOException {
+    Parser parser = new Parser(data, offset, offset + length);
     PprofProfile.Profile profile;
     try {
       profile = parser.parseProfile();
@@ -178,7 +231,7 @@ public final class PprofReader {
   private record Buffer(byte[] data, int length) {}
 
   /**
-   * Decompresses a gzip file held in memory into a single buffer, sized from the gzip trailer when
+   * Decompresses gzip bytes held in memory into a single buffer, sized from the gzip trailer when
    * possible.
    *
    * <p>The trailer ISIZE is only a capacity hint: it is the size of the last member modulo 2^32, so
@@ -190,12 +243,13 @@ public final class PprofReader {
    * bound on the compressed file: a few-byte file with a forged trailer cannot force a huge
    * allocation, and genuinely larger profiles simply take the growth path.
    */
-  private static Buffer gunzip(byte[] file) throws IOException {
+  private static Buffer gunzip(byte[] file, int offset, int length) throws IOException {
     // The stream copies its input through a buffer of this size; one no larger than the file
     // keeps a small profile from paying for 64 KiB it cannot fill.
-    int chunk = Math.max(512, Math.min(file.length, 65536));
-    try (GZIPInputStream gzis = new GZIPInputStream(new ByteArrayInputStream(file), chunk)) {
-      return inflate(gzis, uncompressedSizeHint(file));
+    int chunk = Math.max(512, Math.min(length, 65536));
+    try (GZIPInputStream gzis =
+        new GZIPInputStream(new ByteArrayInputStream(file, offset, length), chunk)) {
+      return inflate(gzis, uncompressedSizeHint(file, offset, length));
     }
   }
 
@@ -241,18 +295,18 @@ public final class PprofReader {
    * Reads the gzip ISIZE trailer, or -1 when it cannot be trusted.
    *
    * <p>The returned hint is capped: never above 1 GiB, and never above a 64:1 compression ratio of
-   * the compressed file size (ISIZE is untrusted input; see {@link #gunzip(byte[])}).
+   * the compressed file size (ISIZE is untrusted input; see {@link #gunzip(byte[], int, int)}).
    */
-  private static int uncompressedSizeHint(byte[] file) {
-    int size = file.length;
+  private static int uncompressedSizeHint(byte[] file, int offset, int size) {
     if (size < 18) {
       return -1; // smaller than a minimal gzip member
     }
+    int end = offset + size;
     return cappedHint(
-        (file[size - 4] & 0xFFL)
-            | (file[size - 3] & 0xFFL) << 8
-            | (file[size - 2] & 0xFFL) << 16
-            | (file[size - 1] & 0xFFL) << 24,
+        (file[end - 4] & 0xFFL)
+            | (file[end - 3] & 0xFFL) << 8
+            | (file[end - 2] & 0xFFL) << 16
+            | (file[end - 1] & 0xFFL) << 24,
         size);
   }
 

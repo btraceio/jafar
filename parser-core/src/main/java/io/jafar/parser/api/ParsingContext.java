@@ -1,6 +1,7 @@
 package io.jafar.parser.api;
 
 import io.jafar.parser.impl.ParsingContextImpl;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 
 /**
@@ -74,6 +75,59 @@ public interface ParsingContext {
    * @return a new {@link UntypedJafarParser} instance
    */
   UntypedJafarParser newUntypedParser(Path path, UntypedStrategy strategy);
+
+  /**
+   * Creates a typed parser for a recording held in memory: the bytes between the buffer's position
+   * and its limit. For a caller that already has the recording, such as a server that received it
+   * over the network: no file is written or mapped, so no mapping outlives the parser. The memory
+   * is the buffer's and is released when the buffer is.
+   *
+   * <p>The buffer's position and limit are not changed. Its content is read in place, not copied:
+   * it must not change until the parser is closed and every value obtained from it is no longer
+   * used, because references into constant pools are resolved on first use. A recording larger than
+   * a buffer can hold (2 GiB) must be parsed from a file.
+   *
+   * <p>The default implementation throws {@link UnsupportedOperationException}, so that existing
+   * implementations of this interface keep compiling; contexts created by {@link #create()} support
+   * it.
+   *
+   * @param recording the buffer holding an uncompressed JFR recording
+   * @return a new typed parser
+   * @throws UnsupportedOperationException if this implementation does not support it
+   */
+  default TypedJafarParser newTypedParser(ByteBuffer recording) {
+    throw new UnsupportedOperationException(
+        getClass().getName() + " does not support parsing from a buffer");
+  }
+
+  /**
+   * Creates an untyped parser for a recording held in memory, with the default strategy. See {@link
+   * #newTypedParser(ByteBuffer)} for how the buffer is used. Such a parser cannot build a recording
+   * index ({@link UntypedJafarParser#buildIndex()} throws {@link UnsupportedOperationException}):
+   * an index answers for a file.
+   *
+   * @param recording the buffer holding an uncompressed JFR recording
+   * @return a new untyped parser
+   * @throws UnsupportedOperationException if this implementation does not support it
+   */
+  default UntypedJafarParser newUntypedParser(ByteBuffer recording) {
+    throw new UnsupportedOperationException(
+        getClass().getName() + " does not support parsing from a buffer");
+  }
+
+  /**
+   * Creates an untyped parser for a recording held in memory, with the given strategy. See {@link
+   * #newUntypedParser(ByteBuffer)}.
+   *
+   * @param recording the buffer holding an uncompressed JFR recording
+   * @param strategy the optimization strategy for parsing
+   * @return a new untyped parser
+   * @throws UnsupportedOperationException if this implementation does not support it
+   */
+  default UntypedJafarParser newUntypedParser(ByteBuffer recording, UntypedStrategy strategy) {
+    throw new UnsupportedOperationException(
+        getClass().getName() + " does not support parsing from a buffer");
+  }
 
   /**
    * Returns a context that shares this context's cached resources but whose parsers read chunks on

@@ -4,6 +4,7 @@ import io.jafar.utils.CustomByteBuffer;
 import io.jafar.utils.SplicedMappedByteBuffer;
 import java.io.IOException;
 import java.nio.BufferUnderflowException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -400,5 +401,21 @@ public abstract class RecordingStreamReader {
    */
   public static RecordingStreamReader mapped(Path path) throws IOException {
     return new MappedRecordingStreamReader(path);
+  }
+
+  /**
+   * Creates a reader over the bytes between a buffer's position and its limit. The buffer's
+   * position, limit and byte order are not changed; its content is shared, not copied, and must not
+   * change while the reader or anything read lazily through it is in use.
+   *
+   * @param buffer the buffer holding a JFR recording
+   * @return a new RecordingStreamReader instance
+   */
+  public static RecordingStreamReader wrap(ByteBuffer buffer) {
+    // slice(): an independent position over the same content, in big-endian order as a mapped
+    // buffer is, which is what the wrapper's byte-order handling expects
+    ByteBuffer view = buffer.slice();
+    return new MappedRecordingStreamReader(
+        new CustomByteBuffer.ByteBufferWrapper(view), view.remaining(), 0);
   }
 }

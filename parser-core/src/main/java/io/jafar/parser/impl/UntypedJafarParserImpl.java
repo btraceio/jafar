@@ -24,6 +24,7 @@ import io.jafar.parser.internal_api.metadata.MetadataClass;
 import io.jafar.parser.internal_api.metadata.MetadataEvent;
 import io.jafar.parser.internal_api.metadata.MetadataField;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -86,8 +87,11 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
   /** The chunk parser listener for this parser. */
   private final ChunkParserListener parserListener;
 
-  /** The path to the JFR recording file. */
+  /** The path to the JFR recording file; {@code null} for a recording held in memory. */
   private final Path path;
+
+  /** The recording held in memory; {@code null} for a file. */
+  private final ByteBuffer buffer;
 
   /** The parsing context for this parser. */
   private final ParsingContext context;
@@ -133,7 +137,25 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
    * @param strategy the optimization strategy for event deserialization
    */
   public UntypedJafarParserImpl(Path path, ParsingContext context, UntypedStrategy strategy) {
+    this(path, null, context, strategy);
+  }
+
+  /**
+   * Constructs a new UntypedJafarParserImpl for a recording held in memory.
+   *
+   * @param buffer the recording: the bytes between the buffer's position and limit
+   * @param context the parsing context to use
+   * @param strategy the optimization strategy for event deserialization
+   */
+  public UntypedJafarParserImpl(
+      ByteBuffer buffer, ParsingContext context, UntypedStrategy strategy) {
+    this(null, Objects.requireNonNull(buffer, "buffer").slice(), context, strategy);
+  }
+
+  private UntypedJafarParserImpl(
+      Path path, ByteBuffer buffer, ParsingContext context, UntypedStrategy strategy) {
     this.path = path;
+    this.buffer = buffer;
     this.context = context;
     this.strategy = strategy != null ? strategy : UntypedStrategy.SPARSE_ACCESS;
     this.handlers = new HandlerRegistry<>(new EventHandler[0]);
@@ -149,6 +171,7 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
    */
   private UntypedJafarParserImpl(UntypedJafarParserImpl other, ChunkParserListener listener) {
     this.path = other.path;
+    this.buffer = other.buffer;
     this.context = other.context;
     this.strategy = other.strategy;
 
@@ -229,6 +252,11 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
 
   @Override
   public RecordingIndex buildIndex() throws IOException {
+    if (path == null) {
+      // An index answers for a file whose size, modification time and chunk headers it recorded.
+      throw new UnsupportedOperationException(
+          "A recording held in memory has no file to build an index for");
+    }
     RecordingIndex.Fingerprint before = RecordingIndex.fingerprint(path);
     IndexCollector collector = new IndexCollector();
     HandlerRegistration<?> registration =
@@ -1001,7 +1029,11 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
         new StreamingChunkParser(
             ((ParsingContextImpl) context).untypedContextFactory(strategy),
             ((ParsingContextImpl) context).parallelism())) {
-      parser.parse(path, newListener());
+      if (buffer != null) {
+        parser.parse(buffer, newListener());
+      } else {
+        parser.parse(path, newListener());
+      }
     } catch (IOException e) {
       throw e;
     } catch (Exception e) {
