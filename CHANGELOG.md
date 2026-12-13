@@ -51,6 +51,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that answered (`cache <file>` or `sidecar <file>`)
 
 ### Changed
+- **Untyped JFR events allocate about 42% less.** The generated untyped reader (the default
+  whenever `parser-codegen` is on the classpath) now returns every event, and every structure
+  nested in one or decoded from a constant pool, as an array-backed map: one values array per map
+  and one field-names array per type, instead of a `HashMap` with its table and a node per field.
+  A parse that only counts the 2,914,799 events of a 179 MB async-profiler recording allocates
+  210.7 B per event, was 362.9; on `tck-test.jfr` 312 B, was 565. A consumer that iterates every
+  field of every event, and of the pool entries it refers to, allocates 0.7% more on `tck-test.jfr`
+  (an entry object per field visited) and was not slower in three alternated runs. **Behaviour change:** maps of events with up to ten fields were `HashMap`s and accepted
+  `put`/`remove`; they are now unmodifiable, as the maps of larger events already were, and
+  iterate in field declaration order. `UntypedStrategy.FULL_ITERATION` still yields `HashMap`s
+  throughout. The values, and `Map.equals` against the generic reader's maps, are unchanged.
 - **JFR parsing: constant pools are indexed and looked up faster.** Indexing a chunk's constant
   pools skips a run of numeric fields, and an array of them, in one pass over the bytes instead of
   one varint read per field; a lookup of an entry that is already decoded takes one hash probe

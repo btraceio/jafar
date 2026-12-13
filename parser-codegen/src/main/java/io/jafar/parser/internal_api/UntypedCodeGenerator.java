@@ -43,20 +43,16 @@ import org.slf4j.LoggerFactory;
  *   <li>constant-pool references become {@link ConstantPoolAccessor}
  *   <li>arrays become the generic path's {@code ArrayHolder} (via {@link
  *       GeneratedDeserializerSupport})
- *   <li>every other field — including single-field "simple types" — is a nested {@link HashMap}
+ *   <li>every other field — including single-field "simple types" — is a nested map
  * </ul>
  *
  * <p>The parity test {@code GeneratedUntypedParityTest} holds this against a real recording.
  *
- * <p>Strategy:
- *
- * <ul>
- *   <li><b>Simple events</b> (≤10 fields, minimal nesting): Generate eager HashMap-based
- *       deserializers
- *   <li><b>Complex events</b> (&gt;10 fields or deeply nested): Generate lazy deserializers that
- *       fill an exact-size {@code Object[]} and return a {@link LazyEventMap} over it and a
- *       per-class constant key array (two allocations per event besides the values themselves)
- * </ul>
+ * <p>Map representation: the event and every nested structure is a {@link LazyEventMap} over an
+ * exact-size {@code Object[]} and a per-class constant names array — two allocations per map
+ * besides the values themselves. With {@link UntypedStrategy#FULL_ITERATION}, and for a type that
+ * declares two fields of the same name, it is a {@link HashMap} instead. The two are equal as
+ * {@link Map}s.
  *
  * <p>A generated class bakes in type ids (constant-pool type of each reference) and field layout of
  * one chunk's metadata. Ids are not stable across chunks, so a deserializer may only be reused for
@@ -71,11 +67,6 @@ public final class UntypedCodeGenerator {
 
   /** Global counter for generating unique class names. */
   private static final AtomicLong CLASS_COUNTER = new AtomicLong(0);
-
-  /** Threshold for simple vs complex event classification. */
-  private static final int SIMPLE_EVENT_FIELD_THRESHOLD = 10;
-
-  private static final int SIMPLE_EVENT_NESTED_THRESHOLD = 2;
 
   private static final String STREAM = Type.getInternalName(RecordingStream.class);
   private static final String SUPPORT = Type.getInternalName(GeneratedDeserializerSupport.class);
@@ -138,10 +129,11 @@ public final class UntypedCodeGenerator {
           Type.getInternalName(Object.class),
           new String[] {Type.getInternalName(UntypedEventDeserializer.class)});
 
-      Generation gen = new Generation(cw, className.replace('.', '/'));
+      Generation gen = new Generation(cw, className.replace('.', '/'), useHashMaps(strategy));
       generateConstructor(cw);
-      gen.generateDeserialize(eventType, shouldUseEagerDeserialization(eventType, strategy));
+      gen.generateDeserialize(eventType);
       gen.generatePendingHelpers();
+      gen.generateKeysFields();
 
       cw.visitEnd();
 
@@ -235,33 +227,26 @@ public final class UntypedCodeGenerator {
   }
 
   /**
-   * Determines whether to use eager HashMap deserialization based on strategy and event structure.
-   *
-   * @param type the event type metadata
-   * @param strategy the optimization strategy
-   * @return true if eager HashMap should be used, false if lazy deserialization should be used
+   * Whether the generated class builds {@link HashMap}s rather than array-backed {@link
+   * LazyEventMap}s: only for {@link UntypedStrategy#FULL_ITERATION}, whose contract is hashed
+   * lookup on every map.
    */
-  private static boolean shouldUseEagerDeserialization(
-      MetadataClass type, UntypedStrategy strategy) {
-    UntypedStrategy effectiveStrategy = strategy != null ? strategy : UntypedStrategy.SPARSE_ACCESS;
+  private static boolean useHashMaps(UntypedStrategy strategy) {
+    return strategy == UntypedStrategy.FULL_ITERATION;
+  }
 
-    switch (effectiveStrategy) {
-      case FULL_ITERATION:
-        // Always use eager HashMap for full iteration to avoid materialization overhead
+  /**
+   * Whether two fields of {@code type} share a name. Such a type is read into a {@link HashMap}
+   * whatever the strategy, so that the last field wins as it does in the generic reader.
+   */
+  private static boolean hasDuplicateFieldNames(MetadataClass type) {
+    Set<String> names = new HashSet<>();
+    for (MetadataField field : type.getFields()) {
+      if (!names.add(field.getName())) {
         return true;
-
-      case SPARSE_ACCESS:
-        // Use hybrid: eager for simple events, lazy for complex events
-        return isSimpleEvent(type);
-
-      case AUTO:
-        // TODO: Implement adaptive logic based on runtime profiling
-        // For now, fall back to SPARSE_ACCESS behavior
-        return isSimpleEvent(type);
-
-      default:
-        return isSimpleEvent(type);
+      }
     }
+    return false;
   }
 
   /**
@@ -275,38 +260,6 @@ public final class UntypedCodeGenerator {
         + sanitizeName(eventType.getName())
         + "_"
         + CLASS_COUNTER.incrementAndGet();
-  }
-
-  /**
-   * Classifies event as simple or complex based on structure.
-   *
-   * <p>Simple events: ≤10 fields AND (no nested objects OR ≤2 small nested objects)
-   *
-   * @param type the event type metadata
-   * @return true if simple event (use eager HashMap), false if complex (use lazy ArrayPool)
-   */
-  private static boolean isSimpleEvent(MetadataClass type) {
-    int fieldCount = type.getFields().size();
-    if (fieldCount > SIMPLE_EVENT_FIELD_THRESHOLD) {
-      return false;
-    }
-
-    int nestedObjectCount = 0;
-    for (MetadataField field : type.getFields()) {
-      MetadataClass fieldType = field.getType();
-      // Count non-primitive, non-simple-type fields (excluding arrays and CP refs)
-      if (!fieldType.isSimpleType()
-          && !fieldType.isPrimitive()
-          && field.getDimension() == 0
-          && !field.hasConstantPool()) {
-        nestedObjectCount++;
-        if (nestedObjectCount > SIMPLE_EVENT_NESTED_THRESHOLD) {
-          return false;
-        }
-      }
-    }
-
-    return true;
   }
 
   private static void generateConstructor(ClassWriter cw) {
@@ -330,16 +283,22 @@ public final class UntypedCodeGenerator {
 
     private final Deque<MetadataClass> pendingHelpers = new ArrayDeque<>();
 
-    Generation(ClassWriter cw, String owner) {
+    /** Type id → the type whose field names a {@code KEYS_<id>} constant holds. */
+    private final Map<Long, MetadataClass> keysFields = new LinkedHashMap<>();
+
+    private final boolean hashMaps;
+
+    Generation(ClassWriter cw, String owner, boolean hashMaps) {
       this.cw = cw;
       this.owner = owner;
+      this.hashMaps = hashMaps;
     }
 
     /**
      * Emits {@code deserialize(RecordingStream, ParserContext)}: locals 0=this, 1=stream,
      * 2=context, 3=chunk info, 4=container (HashMap or Object[]), 5..7=array loop.
      */
-    void generateDeserialize(MetadataClass type, boolean eager) {
+    void generateDeserialize(MetadataClass type) {
       MethodVisitor mv =
           cw.visitMethod(Opcodes.ACC_PUBLIC, "deserialize", READ_DESC, READ_SIGNATURE, null);
       mv.visitCode();
@@ -361,56 +320,75 @@ public final class UntypedCodeGenerator {
       }
       mv.visitVarInsn(Opcodes.ASTORE, locals.chunkInfo);
 
-      if (eager) {
-        newHashMap(mv, type, locals.container);
-        readFields(mv, type, locals, false);
-        mv.visitVarInsn(Opcodes.ALOAD, locals.container);
-      } else {
-        // Exact-size values array, fresh per event (a retained map must not see later events);
-        // the keys are a per-class constant shared by every map this class returns.
-        generateKeysField(type);
-        pushInt(mv, type.getFields().size());
-        mv.visitTypeInsn(Opcodes.ANEWARRAY, Type.getInternalName(Object.class));
-        mv.visitVarInsn(Opcodes.ASTORE, locals.container);
-        readFields(mv, type, locals, true);
-        // return new LazyEventMap(KEYS, values)
-        mv.visitTypeInsn(Opcodes.NEW, LAZY_MAP);
-        mv.visitInsn(Opcodes.DUP);
-        mv.visitFieldInsn(Opcodes.GETSTATIC, owner, "KEYS", "[Ljava/lang/String;");
-        mv.visitVarInsn(Opcodes.ALOAD, locals.container);
-        mv.visitMethodInsn(
-            Opcodes.INVOKESPECIAL,
-            LAZY_MAP,
-            "<init>",
-            "([Ljava/lang/String;[Ljava/lang/Object;)V",
-            false);
-      }
+      readMap(mv, type, locals);
       mv.visitInsn(Opcodes.ARETURN);
       mv.visitMaxs(0, 0);
       mv.visitEnd();
     }
 
-    /** {@code private static final String[] KEYS = {field names in metadata order}}. */
-    private void generateKeysField(MetadataClass type) {
-      cw.visitField(
-              Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL,
-              "KEYS",
-              "[Ljava/lang/String;",
-              null,
-              null)
-          .visitEnd();
+    /**
+     * Reads every field of {@code type} and leaves the map on the stack: a {@link HashMap}, or a
+     * {@link LazyEventMap} over a fresh exact-size values array (a retained map must not see later
+     * events) and the type's shared names constant.
+     */
+    private void readMap(MethodVisitor mv, MetadataClass type, Locals locals) {
+      if (hashMaps || hasDuplicateFieldNames(type)) {
+        newHashMap(mv, type, locals.container);
+        readFields(mv, type, locals, false);
+        mv.visitVarInsn(Opcodes.ALOAD, locals.container);
+        return;
+      }
+      pushInt(mv, type.getFields().size());
+      mv.visitTypeInsn(Opcodes.ANEWARRAY, Type.getInternalName(Object.class));
+      mv.visitVarInsn(Opcodes.ASTORE, locals.container);
+      readFields(mv, type, locals, true);
+      mv.visitTypeInsn(Opcodes.NEW, LAZY_MAP);
+      mv.visitInsn(Opcodes.DUP);
+      keysFields.put(type.getId(), type);
+      mv.visitFieldInsn(Opcodes.GETSTATIC, owner, keysField(type), "[Ljava/lang/String;");
+      mv.visitVarInsn(Opcodes.ALOAD, locals.container);
+      mv.visitMethodInsn(
+          Opcodes.INVOKESPECIAL,
+          LAZY_MAP,
+          "<init>",
+          "([Ljava/lang/String;[Ljava/lang/Object;)V",
+          false);
+    }
+
+    private static String keysField(MetadataClass type) {
+      return "KEYS_" + type.getId();
+    }
+
+    /**
+     * {@code private static final String[] KEYS_<id> = {field names in metadata order}}, one per
+     * type read into a {@link LazyEventMap}. Call once, after every method was generated.
+     */
+    void generateKeysFields() {
+      if (keysFields.isEmpty()) {
+        return;
+      }
       MethodVisitor clinit = cw.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
       clinit.visitCode();
-      pushInt(clinit, type.getFields().size());
-      clinit.visitTypeInsn(Opcodes.ANEWARRAY, Type.getInternalName(String.class));
-      int i = 0;
-      for (MetadataField field : type.getFields()) {
-        clinit.visitInsn(Opcodes.DUP);
-        pushInt(clinit, i++);
-        clinit.visitLdcInsn(field.getName());
-        clinit.visitInsn(Opcodes.AASTORE);
+      for (MetadataClass type : keysFields.values()) {
+        String name = keysField(type);
+        cw.visitField(
+                Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL,
+                name,
+                "[Ljava/lang/String;",
+                null,
+                null)
+            .visitEnd();
+        pushInt(clinit, type.getFields().size());
+        clinit.visitTypeInsn(Opcodes.ANEWARRAY, Type.getInternalName(String.class));
+        int i = 0;
+        for (MetadataField field : type.getFields()) {
+          clinit.visitInsn(Opcodes.DUP);
+          pushInt(clinit, i++);
+          clinit.visitLdcInsn(field.getName());
+          clinit.visitInsn(Opcodes.AASTORE);
+        }
+        clinit.visitFieldInsn(Opcodes.PUTSTATIC, owner, name, "[Ljava/lang/String;");
       }
-      clinit.visitFieldInsn(Opcodes.PUTSTATIC, owner, "KEYS", "[Ljava/lang/String;");
       clinit.visitInsn(Opcodes.RETURN);
       clinit.visitMaxs(0, 0);
       clinit.visitEnd();
@@ -426,7 +404,7 @@ public final class UntypedCodeGenerator {
 
     /**
      * Emits {@code static Map name(RecordingStream, ParserContext, ChunkInfo)} for a nested type:
-     * locals 0=stream, 1=context, 2=chunk info, 3=HashMap, 4..6=array loop. Recursive types call
+     * locals 0=stream, 1=context, 2=chunk info, 3=container, 4..6=array loop. Recursive types call
      * themselves.
      */
     private void generateHelper(MetadataClass type, String name) {
@@ -434,9 +412,7 @@ public final class UntypedCodeGenerator {
           cw.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, name, HELPER_DESC, null, null);
       mv.visitCode();
       Locals locals = new Locals(0, 1, 2, 3, 4);
-      newHashMap(mv, type, locals.container);
-      readFields(mv, type, locals, false);
-      mv.visitVarInsn(Opcodes.ALOAD, locals.container);
+      readMap(mv, type, locals);
       mv.visitInsn(Opcodes.ARETURN);
       mv.visitMaxs(0, 0);
       mv.visitEnd();

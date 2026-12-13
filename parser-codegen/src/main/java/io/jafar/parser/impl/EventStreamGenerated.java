@@ -35,8 +35,8 @@ import java.util.function.Supplier;
  *
  * <ul>
  *   <li>Zero callback overhead (direct bytecode instead of ValueProcessor callbacks)
- *   <li>Simple events (≤10 fields) use eager HashMap deserialization
- *   <li>Complex events (&gt;10 fields) use lazy ArrayPool + LazyEventMap
+ *   <li>Events and nested structures are array-backed {@code LazyEventMap}s sharing one names array
+ *       per type; {@code HashMap}s with {@code UntypedStrategy.FULL_ITERATION}
  *   <li>Deserializers are shared across chunks by structural key ({@link
  *       UntypedCodeGenerator#cacheKey}), never by type id alone
  * </ul>
