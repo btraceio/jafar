@@ -8,10 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- **`jafar-mcp --version` prints `jafar-mcp <version>` and exits (mcp plane).** The server ignored
-  the flag and started the HTTP server on port 3000, so the command never returned. The version is
-  the one the MCP handshake reports as `serverInfo.version`. Neither the server nor its
-  dependencies are loaded for it.
+- **`jafar-mcp --version` and `jafar-mcp --help` (`-h`) print and exit (mcp plane).** The server
+  ignored both and started the HTTP server on port 3000, so the command never returned.
+  `--version` prints `jafar-mcp <version>`, the version the MCP handshake reports as
+  `serverInfo.version`; `--help` lists the options and the `-Dmcp.port`/`-Dmcp.host` settings.
+  Neither loads the server or its dependencies.
 
 ## [v0.31.0] - 2026-12-13
 

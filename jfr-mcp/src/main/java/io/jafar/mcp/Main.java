@@ -10,24 +10,66 @@ import io.jafar.mcp.bridge.BridgeMain;
  * --attach}, whose whole point is to be cheap. Here nothing references the server until we know we
  * need it.
  *
- * <p>{@code --version} is answered here too, for the same reason: printing a version must not start
- * the SSE server (which is what the server does with any argument it does not know).
+ * <p>{@code --version} and {@code --help} are answered here too, for the same reason, and because
+ * the server starts the SSE server whatever other argument it is given.
  */
 public final class Main {
 
   static final String VERSION_FLAG = "--version";
 
+  static final String USAGE =
+      String.join(
+          System.lineSeparator(),
+          "Usage: jafar-mcp [--stdio [--attach]] | --version | --help",
+          "",
+          "  (no option)  serve MCP over HTTP/SSE at http://127.0.0.1:3000/mcp/sse",
+          "  --stdio      serve MCP over stdin/stdout, for one client (Claude Desktop, Claude Code)",
+          "  --attach     with --stdio: relay to one shared daemon, starting it if needed",
+          "  --version    print the server name and version, then exit",
+          "  --help, -h   print this help, then exit",
+          "",
+          "Settings are JVM system properties, not arguments, e.g.",
+          "  JAVA_TOOL_OPTIONS=\"-Dmcp.port=8080\" jafar-mcp",
+          "  -Dmcp.port=<port>   HTTP/SSE port (default 3000)",
+          "  -Dmcp.host=<addr>   HTTP/SSE bind address (default 127.0.0.1)",
+          "",
+          "More: https://github.com/btraceio/jafar/blob/main/jfr-mcp/README.md");
+
   private Main() {}
 
   public static void main(String[] args) {
-    if (versionRequested(args)) {
-      System.out.println(versionLine());
+    if (answeredWithoutServer(args)) {
       return;
     }
     if (BridgeMain.requested(args)) {
       System.exit(BridgeMain.run());
     }
     JafarMcpServer.main(args);
+  }
+
+  /**
+   * Prints the help or the version when the command line asks for one, so that the caller returns
+   * instead of starting a server. Help wins when both are given.
+   */
+  static boolean answeredWithoutServer(String[] args) {
+    if (helpRequested(args)) {
+      System.out.println(USAGE);
+      return true;
+    }
+    if (versionRequested(args)) {
+      System.out.println(versionLine());
+      return true;
+    }
+    return false;
+  }
+
+  static boolean helpRequested(String[] args) {
+    for (String arg : args) {
+      if ("--help".equals(arg) || "-h".equals(arg)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static boolean versionRequested(String[] args) {
