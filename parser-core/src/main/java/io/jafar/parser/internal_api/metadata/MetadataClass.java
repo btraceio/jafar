@@ -6,6 +6,7 @@ import io.jafar.parser.impl.TypedParserContext;
 import io.jafar.parser.internal_api.Deserializer;
 import io.jafar.parser.internal_api.DeserializerCache;
 import io.jafar.parser.internal_api.DeserializerFactory;
+import io.jafar.parser.internal_api.InlineValueInterner;
 import io.jafar.parser.internal_api.RecordingStream;
 import io.jafar.parser.internal_api.TypeSkipper;
 import java.io.IOException;
@@ -90,6 +91,13 @@ public final class MetadataClass extends AbstractMetadataElement {
 
   /** The deserializer associated with this class. */
   private volatile Deserializer<?> deserializer;
+
+  /**
+   * What reading this type as an inline array element needs; {@code null} until the first such
+   * read. One field, so that the types never read that way (nearly all) stay the size they were.
+   * Same single-reader contract as the decoded entries of a constant pool.
+   */
+  private ElementReading elementReading;
 
   // Read and written through TYPE_SKIPPER_UPDATER, which references the field by name —
   // invisible to unused-field analysis, visible to the updater at runtime.
@@ -235,6 +243,83 @@ public final class MetadataClass extends AbstractMetadataElement {
       ret = deserializer;
     }
     return ret == Deserializer.none() ? null : ret;
+  }
+
+  /**
+   * The interner of this type's values where they are stored inline as array elements, created on
+   * first use. Used by both typed handler generators.
+   *
+   * @return the interner, or {@code null} if values of this type are not interned
+   */
+  public InlineValueInterner elementInterner() {
+    return elementReading().interner;
+  }
+
+  /**
+   * The deserializer for an element of an inline array of this type: {@link #getDeserializer()},
+   * behind {@link #elementInterner()} where there is one, so that elements with the same bytes are
+   * decoded once and shared. Used in the generated handler classes.
+   *
+   * @return the deserializer, or {@code null} if the type has none
+   */
+  public Deserializer<?> getElementDeserializer() {
+    ElementReading reading = elementReading();
+    Deserializer<?> ret = reading.deserializer;
+    if (ret == null) {
+      Deserializer<?> plain = getDeserializer();
+      ret =
+          plain == null || reading.interner == null
+              ? plain
+              : new InterningDeserializer(plain, reading.interner);
+      reading.deserializer = ret;
+    }
+    return ret;
+  }
+
+  private ElementReading elementReading() {
+    ElementReading reading = elementReading;
+    if (reading == null) {
+      reading = new ElementReading(InlineValueInterner.forType(this));
+      elementReading = reading;
+    }
+    return reading;
+  }
+
+  private static final class ElementReading {
+    final InlineValueInterner interner;
+    Deserializer<?> deserializer;
+
+    ElementReading(InlineValueInterner interner) {
+      this.interner = interner;
+    }
+  }
+
+  private static final class InterningDeserializer extends Deserializer<Object> {
+    private final Deserializer<?> plain;
+    private final InlineValueInterner interner;
+
+    InterningDeserializer(Deserializer<?> plain, InlineValueInterner interner) {
+      this.plain = plain;
+      this.interner = interner;
+    }
+
+    @Override
+    public void skip(RecordingStream stream) throws Exception {
+      plain.skip(stream);
+    }
+
+    @Override
+    public Object deserialize(RecordingStream stream) throws Exception {
+      int slot = interner.find(stream);
+      if (slot >= 0) {
+        return interner.valueAt(slot);
+      }
+      Object value = plain.deserialize(stream);
+      if (slot != InlineValueInterner.NONE) {
+        interner.put(slot, value);
+      }
+      return value;
+    }
   }
 
   /**

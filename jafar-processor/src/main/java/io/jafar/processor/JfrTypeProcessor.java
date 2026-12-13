@@ -92,15 +92,30 @@ public class JfrTypeProcessor extends AbstractProcessor {
           + "        }\n";
 
   // The inline branch of an array of complex values: each element is read in place by a new
-  // instance of the element type's handler - the values outlive this handler's next read.
+  // instance of the element type's handler - the values outlive this handler's next read. An
+  // element with the bytes of an earlier one is that one's value (InlineValueInterner), as in the
+  // runtime generator (MetadataClass.getElementDeserializer).
   private static final String SWITCH_CASE_INLINE_ARRAY_TEMPLATE =
       "          if (p.%1$s_inline) {\n"
           + "            MetadataClass elementType = metaField.getType();\n"
           + "            %2$s[] values = new %2$s[count];\n"
+          + "            io.jafar.parser.internal_api.InlineValueInterner interner =\n"
+          + "                elementType.elementInterner();\n"
           + "            for (int i = 0; i < count; i++) {\n"
+          + "              int slot =\n"
+          + "                  interner == null\n"
+          + "                      ? io.jafar.parser.internal_api.InlineValueInterner.NONE\n"
+          + "                      : interner.find(stream);\n"
+          + "              if (slot >= 0) {\n"
+          + "                values[i] = (%2$s) interner.valueAt(slot);\n"
+          + "                continue;\n"
+          + "              }\n"
           + "              %3$s element = new %3$s();\n"
           + "              element.read(stream, elementType, constantPools);\n"
           + "              values[i] = element;\n"
+          + "              if (slot != io.jafar.parser.internal_api.InlineValueInterner.NONE) {\n"
+          + "                interner.put(slot, element);\n"
+          + "              }\n"
           + "            }\n"
           + "            this.%1$s_value = values;\n"
           + "            break;\n"
