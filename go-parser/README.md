@@ -281,8 +281,11 @@ set `JAFAR_BENCH_JFR` to benchmark one specific file, for example one made with
 ## Error handling
 
 Problems that leave the parser without a resynchronisation point — a bad chunk
-magic, an out-of-range chunk size, undecodable chunk metadata — always abort
-parsing.
+magic, an out-of-range chunk size, undecodable chunk metadata, broken event
+framing (an event whose size runs past its chunk, or a chunk that ends inside an
+event's size or type) — always abort parsing. The Java parsers fail on broken
+framing too (`TestBrokenEventFramingFailsTheParse` here, `BrokenEventFramingTest`
+in `parser-core`).
 
 Recoverable problems — a checkpoint chain that cannot be followed, a constant
 pool referring to an undeclared type or holding an entry that cannot be read, a
@@ -290,8 +293,9 @@ single event that fails to decode (a reference to a string pool entry that does
 not exist included) — are reported through `Options.OnError`. An unreadable pool
 entry ends that checkpoint: the entries indexed before it stay usable, and each
 reference to a later one is reported as an event error. When `OnError` is nil they are ignored and
-parsing continues, which is what reading a truncated or non-conforming recording
-on a best-effort basis needs. Pass `jfr.FailOnError` to turn them into failures:
+parsing continues, which is what reading a non-conforming recording on a
+best-effort basis needs; a chunk cut off in the middle of its events is not among
+them and fails. Pass `jfr.FailOnError` to turn them into failures:
 
 ```go
 err := parser.ParseWith(jfr.Options{OnError: jfr.FailOnError}, handler)

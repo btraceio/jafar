@@ -67,6 +67,34 @@ public final class LongLongHashMap {
     }
   }
 
+  /**
+   * Stores {@code value} under {@code key} unless the key is already present, with one probe of the
+   * table where {@link #containsKey} followed by {@link #put} makes two.
+   *
+   * @param key the key
+   * @param value the value to store if the key is absent
+   * @return {@code true} if the value was stored
+   */
+  public boolean putIfAbsent(long key, long value) {
+    assert key != EMPTY_KEY : "Long.MIN_VALUE is reserved as sentinel key";
+    int idx = index(key);
+    while (true) {
+      long k = keys[idx];
+      if (k == key) {
+        return false;
+      }
+      if (k == EMPTY_KEY) {
+        keys[idx] = key;
+        values[idx] = value;
+        if (++size >= threshold) {
+          rehash();
+        }
+        return true;
+      }
+      idx = (idx + 1) & mask;
+    }
+  }
+
   public boolean containsKey(long key) {
     assert key != EMPTY_KEY : "Long.MIN_VALUE is reserved as sentinel key";
     int idx = index(key);

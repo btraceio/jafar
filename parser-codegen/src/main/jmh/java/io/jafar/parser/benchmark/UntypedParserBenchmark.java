@@ -488,8 +488,7 @@ public class UntypedParserBenchmark {
    * overhead. Generated deserializers implement a hybrid strategy:
    *
    * <ul>
-   *   <li>Simple events (≤10 fields): Direct HashMap deserialization
-   *   <li>Complex events (>10 fields): Lazy ArrayPool + LazyEventMap
+   *   <li>Every event and nested structure: an array-backed LazyEventMap
    * </ul>
    *
    * <p>Expected: 15-25% improvement over Tier 2 Lazy for full field access due to eliminated
@@ -583,9 +582,8 @@ public class UntypedParserBenchmark {
   /**
    * Tier 3 benchmark with sparse field access (sweet spot for bytecode generation).
    *
-   * <p>This benchmark only accesses 2 fields per event. With bytecode generation, simple events use
-   * eager HashMap (minimal overhead), while complex events use lazy maps (avoid full
-   * materialization).
+   * <p>This benchmark only accesses 2 fields per event. With bytecode generation every event is an
+   * array-backed map, which a sparse reader never turns into a hash table.
    *
    * <p>Expected: 60-70% allocation reduction compared to baseline, with 10-20% better throughput
    * than Tier 2 due to eliminated callback overhead.
