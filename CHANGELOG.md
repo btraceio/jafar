@@ -67,6 +67,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generator (249,443 to 255,300 B/op build time, 736,880 to 742,677 B/op runtime) at a throughput
   within the error of the old one. **Visible difference:** two frames with the same content are
   now the same object (`==`), across traces of one chunk; the values they return are unchanged.
+- **Untyped JFR events allocate about 42% less.** The generated untyped reader (the default
+  whenever `parser-codegen` is on the classpath) now returns every event, and every structure
+  nested in one or decoded from a constant pool, as an array-backed map: one values array per map
+  and one field-names array per type, instead of a `HashMap` with its table and a node per field.
+  A parse that only counts the 2,914,799 events of a 179 MB async-profiler recording allocates
+  210.7 B per event, was 362.9; on `tck-test.jfr` 312 B, was 565. A consumer that iterates every
+  field of every event, and of the pool entries it refers to, allocates 0.7% more on `tck-test.jfr`
+  (an entry object per field visited) and is not faster: median parse 41.5 to 49.9 ms before, 49.8
+  to 55.8 ms after, over three alternated runs on a shared 4-vCPU machine. **Behaviour change:** maps of events with up to ten fields were `HashMap`s and accepted
+  `put`/`remove`; they are now unmodifiable, as the maps of larger events already were, and
+  iterate in field declaration order. `UntypedStrategy.FULL_ITERATION` still yields `HashMap`s
+  throughout. The values, and `Map.equals` against the generic reader's maps, are unchanged.
+- **JFR parsing: constant pools are indexed and looked up faster.** Indexing a chunk's constant
+  pools skips a run of numeric fields, and an array of them, in one pass over the bytes instead of
+  one varint read per field; a lookup of an entry that is already decoded takes one hash probe
+  instead of two; and indexing an entry no longer does a compare-and-set, or allocates. On a
+  179 MB async-profiler recording (2.9 million events) an untyped parse that counts events went
+  from 746 to 519 ms and a typed parse reading every stack frame from 5.34 to 4.43 s; on a 1.78 GB
+  JDK recording (13 million events) the untyped count went from 1.32 to 0.83 s. Best of two or
+  three alternated runs on one shared machine; method, per-run figures and what was not measured
+  are in [the report](parser-core/bench/2026-12-13/REPORT.md). The work-budget counter
+  `varints.read` no longer counts varints that are skipped in bulk
+  ([work budgets](doc/plans/work-budgets.md))
 - **The pprof reader parses 10 to 30% faster and allocates 25 to 58% less.** It reads the file
   once instead of opening it two or three times, no longer doubles a decompression buffer that
   the gzip trailer had sized exactly (which copied the whole profile once more), and reads the
@@ -107,6 +130,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recording index instead of `$XDG_CACHE_HOME/jafar/event-counts`, which was written in place
 
 ### Fixed
+- **A JFR chunk whose event framing is broken fails the parse.** When an event's size ran past the
+  end of its chunk, or the chunk ended inside an event's size or type, the chunk parser logged a
+  warning, ended the chunk there and returned normally: a typed or untyped parse, `countEvents`,
+  the index builder and every shell query delivered the events read so far as if they were the
+  whole recording (on one damaged recording, 24 of 80 `jdk.CPULoad` events and exit status 0). It
+  is now an `IOException` naming the chunk and the position, for example `Chunk 1: the event at
+  position 3127 has size 5 and runs past the end of the chunk (3128 bytes)`. A zero event size is
+  still read over as padding. The Go parser fails the same way: it reported these conditions
+  through `Options.OnError` and, without one or with one returning nil, ended the chunk quietly;
+  they are now fatal there too, whatever `OnError` is
+- **The generated untyped JFR reader on a damaged recording.** The reader a parse uses whenever
+  `parser-codegen` is on the classpath did not refuse four kinds of damage the way the generic
+  reader does. An array length was used unchecked, so a corrupt one ended the parse with
+  `NegativeArraySizeException` or `OutOfMemoryError`; it is now refused with the generic reader's
+  `IOException` (`Type.field: implausible array length N`). Chunk metadata declaring a field whose
+  type id names no type, or a type or field whose name is missing, made the code generator throw
+  `NullPointerException`; such an event type is now decoded as the generic reader decodes it,
+  which reports the undeclared field type as an `IOException` and reads past a missing name. An
+  event whose type id the metadata does not declare still fails with `No metadata for event type
+  id N`, now as an `IOException` instead of an `IllegalStateException`. All of these reached the
+  caller wrapped in an `IOException`, with the unchecked exception or the error as its root
+  cause, which the parser's fuzz contract does not allow. The repository's fuzz test runs in
+  `parser-core`, without `parser-codegen`, so it had only ever exercised the generic reader; a
+  seeded mutation test now runs the generated one
 - **The OTLP reader refuses a file that is not a well-formed message.** It checked no length
   against the message or the file that holds the field. A file cut short inside a field the
   reader skips read as a complete, smaller profile; a field longer than its message took the

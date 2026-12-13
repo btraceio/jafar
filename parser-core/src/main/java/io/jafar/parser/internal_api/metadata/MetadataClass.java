@@ -503,9 +503,14 @@ public final class MetadataClass extends AbstractMetadataElement {
    * @throws IOException if an I/O error occurs during skipping
    */
   public void skipDirect(RecordingStream stream) throws IOException {
-    TypeSkipper skipper =
-        TYPE_SKIPPER_UPDATER.updateAndGet(
-            this, ts -> ts == null ? TypeSkipper.createSkipper(this) : ts);
+    // A plain volatile read first: this runs once per constant-pool entry while a checkpoint is
+    // indexed, and the compare-and-set is only needed the first time.
+    TypeSkipper skipper = TYPE_SKIPPER_UPDATER.get(this);
+    if (skipper == null) {
+      skipper =
+          TYPE_SKIPPER_UPDATER.updateAndGet(
+              this, ts -> ts == null ? TypeSkipper.createSkipper(this) : ts);
+    }
     skipper.skip(stream);
   }
 

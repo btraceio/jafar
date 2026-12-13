@@ -77,12 +77,10 @@ public enum UntypedStrategy {
   /**
    * Optimize for sparse field access (1-5 fields per event).
    *
-   * <p>Uses hybrid eager/lazy deserialization:
-   *
-   * <ul>
-   *   <li>Simple events (≤10 fields): Eager HashMap
-   *   <li>Complex events (&gt;10 fields): Lazy deserialization
-   * </ul>
+   * <p>Every event, and every structure nested in it, is an unmodifiable array-backed map: one
+   * values array per map and one field-names array per type. {@code get} is a linear search over
+   * the type's fields and iteration follows field declaration order. This allocates the least per
+   * event.
    *
    * <p><b>Best for:</b> Filtering, sampling, metadata queries
    *
@@ -98,7 +96,8 @@ public enum UntypedStrategy {
   /**
    * Optimize for full field iteration (all fields accessed).
    *
-   * <p>Uses eager HashMap deserialization for all events, regardless of complexity.
+   * <p>Every event, and every structure nested in it, is a {@link java.util.HashMap}: hashed
+   * lookup, no entry object created per field visited, and more memory per event.
    *
    * <p><b>Best for:</b> Bulk export, data conversion, analytics
    *

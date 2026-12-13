@@ -8,12 +8,14 @@ import io.jafar.parser.api.UntypedStrategy;
 import io.jafar.parser.internal_api.CheckpointEvent;
 import io.jafar.parser.internal_api.ChunkHeader;
 import io.jafar.parser.internal_api.ChunkParserListener;
+import io.jafar.parser.internal_api.GenericValueReader;
 import io.jafar.parser.internal_api.RecordingStream;
 import io.jafar.parser.internal_api.UntypedCodeGenerator;
 import io.jafar.parser.internal_api.UntypedDeserializerCache;
 import io.jafar.parser.internal_api.UntypedEventDeserializer;
 import io.jafar.parser.internal_api.metadata.MetadataClass;
 import io.jafar.parser.internal_api.metadata.MetadataEvent;
+import java.io.IOException;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -33,8 +35,8 @@ import java.util.function.Supplier;
  *
  * <ul>
  *   <li>Zero callback overhead (direct bytecode instead of ValueProcessor callbacks)
- *   <li>Simple events (≤10 fields) use eager HashMap deserialization
- *   <li>Complex events (&gt;10 fields) use lazy ArrayPool + LazyEventMap
+ *   <li>Events and nested structures are array-backed {@code LazyEventMap}s sharing one names array
+ *       per type; {@code HashMap}s with {@code UntypedStrategy.FULL_ITERATION}
  *   <li>Deserializers are shared across chunks by structural key ({@link
  *       UntypedCodeGenerator#cacheKey}), never by type id alone
  * </ul>
@@ -139,7 +141,8 @@ public abstract class EventStreamGenerated implements ChunkParserListener {
     Map<String, Object> value;
     try {
       if (eventClz == null) {
-        throw new IllegalStateException("No metadata for event type id " + typeId);
+        // IOException: the type id is data from the recording, not a state of this object
+        throw new IOException("No metadata for event type id " + typeId);
       }
       UntypedEventDeserializer deserializer = deserializerFor(context, eventClz);
       value = deserializer.deserialize(context.get(RecordingStream.class), context);
@@ -198,23 +201,63 @@ public abstract class EventStreamGenerated implements ChunkParserListener {
       UntypedStrategy effective = strategy != null ? strategy : UntypedStrategy.SPARSE_ACCESS;
       // ... but not across chunks: other chunks may use this id for another type. The shared
       // cache is keyed by structure.
-      deserializer =
-          shared(
-              context.get(UntypedDeserializerCache.class),
-              UntypedCodeGenerator.cacheKey(eventClz, effective),
-              () -> {
-                try {
-                  return UntypedCodeGenerator.generate(eventClz, effective);
-                } catch (RuntimeException e) {
-                  throw new GeneratedDeserializationException(
-                      "Failed to generate the untyped deserializer for event type "
-                          + eventClz.getName(),
-                      e);
-                }
-              });
+      String key = UntypedCodeGenerator.cacheKey(eventClz, effective);
+      if (key == null) {
+        // Metadata no deserializer can be generated from. Per chunk only: this one holds the
+        // chunk's MetadataClass, and the shared cache outlives the chunk.
+        deserializer = new GenericDeserializer(eventClz);
+      } else {
+        deserializer =
+            shared(
+                context.get(UntypedDeserializerCache.class),
+                key,
+                () -> {
+                  try {
+                    return UntypedCodeGenerator.generate(eventClz, effective);
+                  } catch (RuntimeException e) {
+                    throw new GeneratedDeserializationException(
+                        "Failed to generate the untyped deserializer for event type "
+                            + eventClz.getName(),
+                        e);
+                  }
+                });
+      }
       local.put(eventClz, deserializer);
     }
     return deserializer;
+  }
+
+  /**
+   * Decodes an event type as the generic reader ({@code EventStream}) does. Used for a type whose
+   * metadata the generator cannot compile ({@link UntypedCodeGenerator#cacheKey} is {@code null}),
+   * so that a damaged recording gets the generic reader's result or its error, not an exception
+   * from inside the generator.
+   */
+  private static final class GenericDeserializer implements UntypedEventDeserializer {
+    private final MetadataClass type;
+
+    GenericDeserializer(MetadataClass type) {
+      this.type = type;
+    }
+
+    @Override
+    public Map<String, Object> deserialize(RecordingStream stream, ParserContext context) {
+      MapValueBuilder builder = new MapValueBuilder(context);
+      builder.onComplexValueStart(null, null, type);
+      try {
+        new GenericValueReader(builder).readValue(stream, type);
+      } catch (IOException e) {
+        // as from a generated deserializer, whose bytecode throws it undeclared
+        throw GenericDeserializer.<RuntimeException>undeclared(e);
+      }
+      builder.onComplexValueEnd(null, null, type);
+      return builder.getRoot();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> E undeclared(Throwable t) throws E {
+      throw (E) t;
+    }
   }
 
   /**

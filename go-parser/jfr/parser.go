@@ -168,13 +168,15 @@ type Options struct {
 	// nil and aborts with the returned error otherwise.
 	//
 	// When OnError is nil recoverable problems are ignored and parsing
-	// continues, which is what reading a truncated or non-conforming recording
-	// on a best-effort basis needs. Pass FailOnError to turn them into hard
+	// continues, which is what reading a non-conforming recording on a
+	// best-effort basis needs. Pass FailOnError to turn them into hard
 	// failures instead.
 	//
 	// Problems that leave the parser without a resynchronisation point - a bad
-	// chunk magic, an out-of-range chunk size, undecodable chunk metadata -
-	// always abort parsing and are never reported here.
+	// chunk magic, an out-of-range chunk size, undecodable chunk metadata,
+	// broken event framing (an event whose size runs past its chunk, or a
+	// chunk that ends inside an event's size or type) - always abort parsing
+	// and are never reported here.
 	OnError func(error) error
 }
 
@@ -566,8 +568,10 @@ func (c *chunkParser) readEvents(fn EventFunc) error {
 		}
 		eventSize := r.readVarint()
 		if r.err != nil {
-			// A trailing event whose size varint is cut off ends the chunk.
-			return c.recoverable(fmt.Errorf("event at %d: %w", pos, r.err))
+			// The chunk ends inside an event's size. Nothing after this point can
+			// be framed, so this is fatal, not recoverable: ending the chunk here
+			// quietly would return a part of the recording as all of it.
+			return fmt.Errorf("the size of the event at %d cannot be read; the chunk is damaged or cut short: %w", pos, r.err)
 		}
 		if eventSize <= 0 {
 			// Padding between events; resynchronise on the next byte.
@@ -575,13 +579,12 @@ func (c *chunkParser) readEvents(fn EventFunc) error {
 			continue
 		}
 		if eventSize > size-pos {
-			// The last event runs past the chunk boundary; stop here rather
-			// than reading into whatever follows the chunk.
-			return c.recoverable(fmt.Errorf("event at %d: size %d runs past the chunk", pos, eventSize))
+			// The event runs past the chunk boundary: fatal, as above.
+			return fmt.Errorf("the event at %d has size %d and runs past the end of the chunk (%d bytes)", pos, eventSize, size)
 		}
 		eventType := r.readVarint()
 		if r.err != nil {
-			return c.recoverable(fmt.Errorf("event at %d: %w", pos, r.err))
+			return fmt.Errorf("the type of the event at %d cannot be read; the chunk is damaged or cut short: %w", pos, r.err)
 		}
 		// Type IDs 0 and 1 are the metadata and checkpoint events, which are
 		// read separately.

@@ -98,10 +98,18 @@ public final class MutableConstantPool implements ConstantPool {
    * @return the deserialized object, or {@code null} if not found
    */
   public Object get(long id) {
-    long offset = getOffset(id);
+    if (id == ABSENT_JMC) {
+      return null;
+    }
+    // The decoded entries first: an entry is decoded once and then looked up for every reference
+    // to it, and only an entry that has an offset is ever stored there.
+    Object o = entries.get(id);
+    if (o != null) {
+      return o;
+    }
+    long offset = offsets.get(id);
     if (offset > 0) {
-      Object o = entries.get(id);
-      if (o == null) {
+      {
         // Thread-local slice: one per thread, reused across calls (no per-call allocation).
         // Save/restore position for re-entrancy (e.g., reading a CP entry triggers string
         // pool lookup which re-enters get() on a different pool sharing the same slice).
@@ -171,11 +179,13 @@ public final class MutableConstantPool implements ConstantPool {
    *     fields refers to a {@code java.lang.String} pool entry that does not exist
    */
   public Map<String, Object> getAsMap(long id) {
-    long offset = getOffset(id);
-    if (offset <= 0) return null;
-
+    if (id == ABSENT_JMC) return null;
+    // The decoded entries first, as in get(long): only an entry that has an offset is stored.
     Map<String, Object> v = mapEntries.get(id);
     if (v != null) return v;
+
+    long offset = offsets.get(id);
+    if (offset <= 0) return null;
 
     if (mapFailures != null) {
       RuntimeException failed = mapFailures.get(id);
@@ -293,6 +303,20 @@ public final class MutableConstantPool implements ConstantPool {
    * @param id the ID of the constant pool entry
    * @param offset the file offset where the entry is located
    */
+  /**
+   * Records where an entry is unless the pool already knows the id: the first occurrence of an id
+   * in a chunk's checkpoints is the one that stays, as with {@link #containsKey} followed by {@link
+   * #addOffset}, in one probe of the table.
+   *
+   * @param id the ID of the constant pool entry
+   * @param offset the file offset where the entry is located
+   */
+  public void addOffsetIfAbsent(long id, long offset) {
+    if (id != ABSENT_JMC) {
+      offsets.putIfAbsent(id, offset);
+    }
+  }
+
   public void addOffset(long id, long offset) {
     if (id == ABSENT_JMC) {
       // LongLongHashMap's empty-slot key: storing it asserts under -ea and otherwise corrupts the
