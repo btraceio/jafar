@@ -42,8 +42,20 @@ public final class SplicedMappedByteBuffer implements CustomByteBuffer {
   /** Whether the buffer uses native byte order. */
   private final boolean nativeOrder;
 
-  /** Array of memory-mapped byte buffer segments. */
+  /**
+   * Array of memory-mapped byte buffer segments, shared by this buffer and every slice of it, on
+   * any thread. Read them only with absolute methods: their positions belong to no one.
+   */
   private final MappedByteBuffer[] splices;
+
+  /**
+   * This buffer's own views of {@link #splices}, made on first use, for the relative bulk read of
+   * {@link #get(byte[], int, int)}: a slice is used by one thread at a time, but slices of one
+   * mapping are read on several (the chunk threads, and the thread-local slices that resolve
+   * constant pools). Moving the position of a shared splice let one thread read another's bytes. An
+   * absolute bulk read ({@code ByteBuffer.get(int, byte[], int, int)}) needs JDK 13.
+   */
+  private ByteBuffer[] views;
 
   /**
    * Constructs a new SplicedMappedByteBuffer with the specified parameters.
@@ -178,7 +190,6 @@ public final class SplicedMappedByteBuffer implements CustomByteBuffer {
         throw new BufferOverflowException();
       }
       offset = 0;
-      splices[index].position(offset);
     }
   }
 
@@ -189,18 +200,28 @@ public final class SplicedMappedByteBuffer implements CustomByteBuffer {
     do {
       checkSpliceOffset();
       int toLoad = (int) Math.min(spliceSize - this.offset, length - loaded);
-      // Absolute bulk get with destination is unavailable on older JDKs; emulate
-      int oldPos = splices[index].position();
-      try {
-        splices[index].position(this.offset);
-        splices[index].get(buffer, offset + loaded, toLoad);
-      } finally {
-        splices[index].position(oldPos);
-      }
+      ByteBuffer view = view(index);
+      view.position(this.offset);
+      view.get(buffer, offset + loaded, toLoad);
       loaded += toLoad;
       this.offset += toLoad;
     } while (loaded < length);
     position += length;
+  }
+
+  /** This buffer's own view of splice {@code i}; see {@link #views}. */
+  private ByteBuffer view(int i) {
+    ByteBuffer[] v = views;
+    if (v == null) {
+      v = new ByteBuffer[splices.length];
+      views = v;
+    }
+    ByteBuffer view = v[i];
+    if (view == null) {
+      view = splices[i].duplicate();
+      v[i] = view;
+    }
+    return view;
   }
 
   /** {@inheritDoc} */

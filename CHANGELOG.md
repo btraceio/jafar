@@ -195,6 +195,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recording index instead of `$XDG_CACHE_HOME/jafar/event-counts`, which was written in place
 
 ### Fixed
+- **Strings of recordings larger than 2 GiB could be read wrong when chunks were parsed in
+  parallel.** Such a file is mapped in several 2 GiB segments shared by every slice of it, and a
+  string's bytes were read by moving the shared segment's position, reading relative to it and
+  moving it back; a second thread could move it in between, so the first copied bytes from
+  elsewhere in the file: a different string, or a correct start followed by garbage. Numbers were
+  read with absolute positions and were not affected. On a 4.16 GB recording made of 690 copies of
+  one chunk, identical chunks decoded to different constant-pool strings in 6 of 8 runs on 4
+  processors and in none of 3 on one. Each slice now reads through its own view of a segment
+  (`SplicedMappedByteBuffer`). Files up to 2 GiB use one mapping per slice and were not affected;
+  the Go parser reads the file into one byte slice and was not affected.
 - **A JFR chunk whose event framing is broken fails the parse.** When an event's size ran past the
   end of its chunk, or the chunk ended inside an event's size or type, the chunk parser logged a
   warning, ended the chunk there and returned normally: a typed or untyped parse, `countEvents`,
