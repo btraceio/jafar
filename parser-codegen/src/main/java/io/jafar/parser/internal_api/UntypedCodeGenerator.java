@@ -171,7 +171,14 @@ public final class UntypedCodeGenerator {
    *
    * @param eventType the event type
    * @param strategy the strategy the deserializer is generated for
-   * @return a structural key; equal keys mean interchangeable deserializers
+   * @return a structural key; equal keys mean interchangeable deserializers. {@code null} if no
+   *     deserializer can be generated for the type, because a type reachable from it inline has no
+   *     name, or a field has no name or a type the chunk's metadata does not declare. Metadata is
+   *     data from the recording: a damaged chunk can declare a field whose type id names no type,
+   *     or a name whose string index names no string, and the generator, which bakes names and
+   *     types into the class, has nothing to generate from. {@link #generate} must not be called
+   *     then; the caller decodes the type as the generic reader does, which reads past a missing
+   *     name and reports a missing type as the undecodable field it is
    */
   public static String cacheKey(MetadataClass eventType, UntypedStrategy strategy) {
     StringBuilder sb = new StringBuilder(256);
@@ -184,6 +191,9 @@ public final class UntypedCodeGenerator {
       if (!seen.add(type.getId())) {
         continue;
       }
+      if (type.getName() == null) {
+        return null;
+      }
       sb.append(type.getId()).append(' ');
       appendName(sb, type.getName());
       if (type.isSimpleType()) {
@@ -192,6 +202,9 @@ public final class UntypedCodeGenerator {
       sb.append('{');
       for (MetadataField field : type.getFields()) {
         MetadataClass fieldType = field.getType();
+        if (field.getName() == null || fieldType == null || fieldType.getName() == null) {
+          return null;
+        }
         appendName(sb, field.getName());
         sb.append(':').append(fieldType.getId()).append(' ');
         appendName(sb, fieldType.getName());
@@ -491,8 +504,9 @@ public final class UntypedCodeGenerator {
     }
 
     /**
-     * {@code holder = newArray(elementType, (int) readVarint()); for (i...) addToArray(holder,
-     * element)}. Leaves the stack unchanged; the result is in {@code locals.arrayHolder()}.
+     * {@code holder = newArray(elementType, arrayLength(stream, owner, field)); for (i...)
+     * addToArray(holder, element)}. Leaves the stack unchanged; the result is in {@code
+     * locals.arrayHolder()}.
      */
     private void readArray(
         MethodVisitor mv, MetadataClass owner, MetadataField field, Locals locals) {
@@ -500,9 +514,17 @@ public final class UntypedCodeGenerator {
       int holder = locals.arrayHolder();
       int index = locals.arrayIndex();
 
+      // len = GeneratedDeserializerSupport.arrayLength(stream, ownerName, fieldName): the length
+      // is checked against the data that is left before anything is sized from it
       mv.visitVarInsn(Opcodes.ALOAD, locals.stream);
-      mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, STREAM, "readVarint", "()J", false);
-      mv.visitInsn(Opcodes.L2I);
+      mv.visitLdcInsn(owner.getName());
+      mv.visitLdcInsn(field.getName());
+      mv.visitMethodInsn(
+          Opcodes.INVOKESTATIC,
+          SUPPORT,
+          "arrayLength",
+          "(L" + STREAM + ";Ljava/lang/String;Ljava/lang/String;)I",
+          false);
       mv.visitVarInsn(Opcodes.ISTORE, len);
 
       PrimitiveArray direct = field.hasConstantPool() ? null : PrimitiveArray.of(field.getType());

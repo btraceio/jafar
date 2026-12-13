@@ -107,4 +107,91 @@ public class TypeSkipperTest {
       assertEquals(0x7E, s.read() & 0xFF, "empty array must consume only the count varint");
     }
   }
+
+  /**
+   * Runs of varints, alone, around other instructions and as whole array elements, are skipped in
+   * one call each; a listener forces one call per instruction. Both must leave the stream at the
+   * same place, on complete data and on data cut anywhere.
+   */
+  @Test
+  void runsOfVarintsEndWhereSingleSkipsEnd() throws Exception {
+    int[][] programs = {
+      {6, 7, 6, 6},
+      {6, 2, 7, 7, 4, 6},
+      {1, 1, 6},
+      {1, 3, 6, 7, 6, 6},
+      {6, 1, 2, 7, 5, 6, 6},
+      {1, 4, 6, 1, 2, 7, 6, 7},
+      {1, 6, 7, 7, 7, 7, 7, 7, 6},
+      {5, 6, 6, 1, 2, 6, 3, 7},
+    };
+    java.util.Random random = new java.util.Random(11);
+    for (int[] program : programs) {
+      TypeSkipper skipper = skipperOf(program);
+      for (int round = 0; round < 400; round++) {
+        byte[] data = new byte[1 + random.nextInt(60)];
+        for (int i = 0; i < data.length; i++) {
+          // mostly small values: short varints, small array counts and string tags 0 to 5
+          data[i] = (byte) (random.nextInt(4) == 0 ? random.nextInt(256) : random.nextInt(6));
+        }
+        String single;
+        try (RecordingStream stream = streamOf(data)) {
+          single = outcome(stream, () -> skipper.skip(stream, (idx, from, to) -> {}));
+        }
+        try (RecordingStream stream = streamOf(data)) {
+          assertEquals(
+              single,
+              outcome(stream, () -> skipper.skip(stream)),
+              java.util.Arrays.toString(program) + " on " + java.util.Arrays.toString(data));
+        }
+      }
+    }
+  }
+
+  /**
+   * An array whose element is several varints is skipped as {@code count * parts} varints in one
+   * call. The comparison above cannot see a wrong factor, since both of its paths skip arrays the
+   * same way, so the end position is stated here.
+   */
+  @Test
+  void arrayOfVarintElementsSkipsEveryPartOfEveryElement() throws Exception {
+    // ARRAY, 3 instructions per element, (VARINT, CP_ENTRY, VARINT), then one VARINT
+    TypeSkipper skipper = skipperOf(new int[] {1, 3, 6, 7, 6, 6});
+    byte[] data = {
+      2, // two elements
+      1,
+      (byte) 0x80,
+      1,
+      3, // element 1: one, two and one byte
+      (byte) 0xff,
+      (byte) 0xff,
+      0,
+      4,
+      5, // element 2: three, one and one byte
+      (byte) 0x81,
+      0, // the varint after the array
+      9 // not part of the value
+    };
+    try (RecordingStream stream = streamOf(data)) {
+      skipper.skip(stream);
+      assertEquals(data.length - 1, stream.position());
+    }
+    try (RecordingStream stream = streamOf(data)) {
+      skipper.skip(stream, (idx, from, to) -> {});
+      assertEquals(data.length - 1, stream.position());
+    }
+  }
+
+  private interface Skip {
+    void run() throws IOException;
+  }
+
+  private static String outcome(RecordingStream stream, Skip skip) {
+    try {
+      skip.run();
+      return "position=" + stream.position();
+    } catch (IOException | RuntimeException e) {
+      return e.getClass().getName() + ": " + e.getMessage() + " position=" + stream.position();
+    }
+  }
 }

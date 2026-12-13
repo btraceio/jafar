@@ -97,4 +97,34 @@ class ByteArrayByteBufferTest {
     ByteArrayByteBuffer bufBE = new ByteArrayByteBuffer(data, 0, 8, ByteOrder.BIG_ENDIAN);
     assertEquals(0x0001020304050607L, bufBE.getLong());
   }
+
+  /**
+   * The indexed reads take an absolute offset, in the coordinates of {@code position()}, and leave
+   * the position alone, as {@link CustomByteBuffer} documents and its other implementations do.
+   * They used to add the offset to the current position.
+   */
+  @Test
+  void indexedReadsAreAbsoluteAndKeepThePosition() {
+    byte[] data = {10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21};
+    CustomByteBuffer wrapped = CustomByteBuffer.wrap(data);
+    ByteArrayByteBuffer buf = new ByteArrayByteBuffer(data);
+    for (int position : new int[] {0, 3}) {
+      buf.position(position);
+      wrapped.position(position);
+      for (int offset = 0; offset < data.length; offset++) {
+        assertEquals(data[offset], buf.get((long) offset), "get at " + offset);
+        if (offset + 4 <= data.length) {
+          assertEquals(wrapped.getInt(offset), buf.getInt(offset), "getInt at " + offset);
+        }
+        if (offset + 8 <= data.length) {
+          assertEquals(wrapped.getLong(offset), buf.getLong(offset), "getLong at " + offset);
+        }
+      }
+      assertEquals(position, buf.position());
+    }
+    assertThrows(IllegalArgumentException.class, () -> buf.get((long) data.length));
+    assertThrows(IllegalArgumentException.class, () -> buf.get(-1L));
+    assertThrows(IllegalArgumentException.class, () -> buf.getInt(data.length - 3));
+    assertThrows(IllegalArgumentException.class, () -> buf.getLong(data.length - 7));
+  }
 }

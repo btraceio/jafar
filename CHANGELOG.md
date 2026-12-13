@@ -51,6 +51,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that answered (`cache <file>` or `sidecar <file>`)
 
 ### Changed
+- **JFR parsing: constant pools are indexed and looked up faster.** Indexing a chunk's constant
+  pools skips a run of numeric fields, and an array of them, in one pass over the bytes instead of
+  one varint read per field; a lookup of an entry that is already decoded takes one hash probe
+  instead of two; and indexing an entry no longer does a compare-and-set, or allocates. On a
+  179 MB async-profiler recording (2.9 million events) an untyped parse that counts events went
+  from 746 to 519 ms and a typed parse reading every stack frame from 5.34 to 4.43 s; on a 1.78 GB
+  JDK recording (13 million events) the untyped count went from 1.32 to 0.83 s. Best of two or
+  three alternated runs on one shared machine; method, per-run figures and what was not measured
+  are in [the report](parser-core/bench/2026-12-13/REPORT.md). The work-budget counter
+  `varints.read` no longer counts varints that are skipped in bulk
+  ([work budgets](doc/plans/work-budgets.md))
 - **The OTLP reader parses 1.7 to 3.6 times faster and allocates 45 to 79% less.** `OtlpReader`
   decodes each varint once, builds no intermediate object per message, and keeps a sample's
   values, timestamps and attribute indices, and a stack's location indices, in lists over
@@ -82,6 +93,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recording index instead of `$XDG_CACHE_HOME/jafar/event-counts`, which was written in place
 
 ### Fixed
+- **The generated untyped JFR reader on a damaged recording.** The reader a parse uses whenever
+  `parser-codegen` is on the classpath did not refuse four kinds of damage the way the generic
+  reader does. An array length was used unchecked, so a corrupt one ended the parse with
+  `NegativeArraySizeException` or `OutOfMemoryError`; it is now refused with the generic reader's
+  `IOException` (`Type.field: implausible array length N`). Chunk metadata declaring a field whose
+  type id names no type, or a type or field whose name is missing, made the code generator throw
+  `NullPointerException`; such an event type is now decoded as the generic reader decodes it,
+  which reports the undeclared field type as an `IOException` and reads past a missing name. An
+  event whose type id the metadata does not declare still fails with `No metadata for event type
+  id N`, now as an `IOException` instead of an `IllegalStateException`. All of these reached the
+  caller wrapped in an `IOException`, with the unchecked exception or the error as its root
+  cause, which the parser's fuzz contract does not allow. The repository's fuzz test runs in
+  `parser-core`, without `parser-codegen`, so it had only ever exercised the generic reader; a
+  seeded mutation test now runs the generated one
 - **The OTLP reader refuses a file that is not a well-formed message.** It checked no length
   against the message or the file that holds the field. A file cut short inside a field the
   reader skips read as a complete, smaller profile; a field longer than its message took the
