@@ -58,7 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A parse that only counts the 2,914,799 events of a 179 MB async-profiler recording allocates
   210.7 B per event, was 362.9; on `tck-test.jfr` 312 B, was 565. A consumer that iterates every
   field of every event, and of the pool entries it refers to, allocates 0.7% more on `tck-test.jfr`
-  (an entry object per field visited) and was not slower in three alternated runs. **Behaviour change:** maps of events with up to ten fields were `HashMap`s and accepted
+  (an entry object per field visited) and is not faster: median parse 41.5 to 49.9 ms before, 49.8
+  to 55.8 ms after, over three alternated runs on a shared 4-vCPU machine. **Behaviour change:** maps of events with up to ten fields were `HashMap`s and accepted
   `put`/`remove`; they are now unmodifiable, as the maps of larger events already were, and
   iterate in field declaration order. `UntypedStrategy.FULL_ITERATION` still yields `HashMap`s
   throughout. The values, and `Map.equals` against the generic reader's maps, are unchanged.
