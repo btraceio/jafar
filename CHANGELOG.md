@@ -7,20 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [mcp/v0.32.1] - 2026-12-13
+
+The MCP server `jafar-mcp`: command-line fixes only. The embedded modules are the same code as in
+mcp/v0.32.0; nothing outside `jfr-mcp` changed.
+
 ### Changed
-- **`jafar-mcp` rejects arguments it does not know (mcp plane).** It used to ignore them and start
-  the HTTP server on port 3000, so a mistyped `-stdio` or an argument such as `--port 8080` left a
-  stdio client waiting on a server that never answered on stdout. Now it prints
-  `jafar-mcp: unknown argument: <arg>` and the usage to stderr and exits with code 2. The accepted
-  options are `--stdio`, `--attach`, `--version` and `--help`/`-h`; settings stay `-D` JVM
-  properties (`-Dmcp.port`, `-Dmcp.host`, ...).
+- **`jafar-mcp` rejects arguments it does not know.** It used to ignore them and start the HTTP
+  server on port 3000, so a mistyped `-stdio` or an argument such as `--port 8080` left a stdio
+  client waiting on a server that never answered on stdout. Now it prints `jafar-mcp: unknown
+  argument: <arg>` and the usage to stderr and exits with code 2. The accepted options are
+  `--stdio`, `--attach`, `--version` and `--help`/`-h`; settings stay `-D` JVM properties
+  (`-Dmcp.port`, `-Dmcp.host`, ...).
 
 ### Fixed
-- **`jafar-mcp --version` and `jafar-mcp --help` (`-h`) print and exit (mcp plane).** The server
-  ignored both and started the HTTP server on port 3000, so the command never returned.
-  `--version` prints `jafar-mcp <version>`, the version the MCP handshake reports as
-  `serverInfo.version`; `--help` lists the options and the `-Dmcp.port`/`-Dmcp.host` settings.
-  Neither loads the server or its dependencies.
+- **`jafar-mcp --version` and `jafar-mcp --help` (`-h`) print and exit.** The server ignored both
+  and started the HTTP server on port 3000, so the command never returned. `--version` prints
+  `jafar-mcp <version>`, the version the MCP handshake reports as `serverInfo.version`; `--help`
+  lists the options and the `-Dmcp.port`/`-Dmcp.host` settings. Neither loads the server or its
+  dependencies.
 
 ## [v0.31.0] - 2026-12-13
 
