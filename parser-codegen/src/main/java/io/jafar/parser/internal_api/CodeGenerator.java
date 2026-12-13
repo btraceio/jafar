@@ -1065,7 +1065,7 @@ final class CodeGenerator {
     mv.visitMethodInsn(
         Opcodes.INVOKEVIRTUAL,
         Type.getInternalName(MetadataClass.class),
-        "getDeserializer",
+        "getElementDeserializer",
         Type.getMethodDescriptor(Type.getType(Deserializer.class)),
         false); // [this, stream, deserializer]
     mv.visitVarInsn(Opcodes.ASTORE, deserializerIdx); // [this, stream]
