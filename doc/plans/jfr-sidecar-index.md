@@ -465,8 +465,12 @@ messages.
 
 **Extension as built (2026-12-13), P2 (a) and P4 (a).** `formatVersion` 2 with flag bit 0,
 *partial* (section 6). `RecordingIndex.Fingerprint` stops at an unfinished tail (the
-`isUnfinishedTail` rule of P1): the tail is neither counted nor digested, and the SHA-256 after
-each chunk is kept (`MessageDigest.clone()`), so the digest of any prefix is at hand.
+`isUnfinishedTail` rule of P1): the tail is neither counted nor digested. The digest of the first
+N chunks (`Fingerprint.prefixDigest`) is computed when asked for, by reading those N headers
+again, and is `null`, failing the check, when one of them is no longer the chunk the fingerprint
+saw. Keeping a digest per chunk (a `MessageDigest.clone()` each) cost the index build 2,408 bytes
+more than its allocation budget on tck-test.jfr (`allocationTest`, JDK 8 and 21), so it was
+dropped.
 
 - *Answering.* When the index is partial or the file has an unfinished tail, an index answers when
   its chunks are exactly the file's finished chunks: count, positions, sizes and header digest.
