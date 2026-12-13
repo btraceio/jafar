@@ -179,6 +179,25 @@ public final class PathFinder {
    */
   private static List<PathStep> findShortestPathById(
       HeapDumpImpl dump, HeapObject target, List<GcRootImpl> gcRoots) {
+    PathTree tree = dump.indexedPathTree(gcRoots);
+    if (tree == null) {
+      return findShortestPathByIdSearch(dump, target, gcRoots);
+    }
+    FAST_PATH_QUERIES.incrementAndGet();
+    int targetNode = dump.getAddressToId32().get(target.getId());
+    if (targetNode < 0 || tree.parent[targetNode] == PathTree.UNREACHED) {
+      return List.of();
+    }
+    return pathFrom(dump, target, targetNode, tree.parent, tree.startNames);
+  }
+
+  /**
+   * One BFS from the start objects to {@code target}, stopping there: what {@link
+   * #findShortestPathById} answers from the cached tree, for a dump that has none (another root
+   * list than the dump's own, or a tree that could not be built).
+   */
+  static List<PathStep> findShortestPathByIdSearch(
+      HeapDumpImpl dump, HeapObject target, List<GcRootImpl> gcRoots) {
     FAST_PATH_QUERIES.incrementAndGet();
     Long2IntOpenHashMap id32 = dump.getAddressToId32();
     int targetNode = id32.get(target.getId());
@@ -256,9 +275,18 @@ public final class PathFinder {
     if (!found) {
       return List.of();
     }
+    return pathFrom(dump, target, targetNode, parent, startNames);
+  }
 
+  /** The path to {@code targetNode} along {@code parent} (INDEXED mode, nodes are id32). */
+  private static List<PathStep> pathFrom(
+      HeapDumpImpl dump,
+      HeapObject target,
+      int targetNode,
+      int[] parent,
+      Int2ObjectOpenHashMap<String> startNames) {
     IntArrayList nodes = new IntArrayList();
-    for (int v = targetNode; v != start; v = parent[v]) {
+    for (int v = targetNode; v != PathTree.START; v = parent[v]) {
       nodes.add(v);
     }
     it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap address = dump.getId32ToAddress();
@@ -303,6 +331,83 @@ public final class PathFinder {
       }
       return true;
     }
+  }
+
+  /**
+   * INDEXED mode: the full BFS of {@link #findShortestPathByIdSearch} over id32 nodes (no stop at a
+   * target); see {@link PathTree}. Returns null where that search would have thrown — an object of
+   * a class with a shadowed field name that cannot be loaded — so that queries keep searching on
+   * their own and fail only if they reach it before their target, as before.
+   */
+  static PathTree buildIndexedPathTree(HeapDumpImpl dump, List<GcRootImpl> gcRoots) {
+    Long2IntOpenHashMap id32 = dump.getAddressToId32();
+    IndexedRefs refs = new IndexedRefs(dump, dump.strongRefsIndex());
+    final int n = refs.size();
+    final int unvisited = PathTree.UNREACHED;
+    final int start = PathTree.START;
+    int[] parent = new int[n];
+    Arrays.fill(parent, unvisited);
+    int[] queue = new int[n];
+    int tail = 0;
+    Int2ObjectOpenHashMap<String> startNames = new Int2ObjectOpenHashMap<>();
+    long[] rootIds = new long[gcRoots.size()];
+
+    for (int i = 0; i < rootIds.length; i++) {
+      long id = gcRoots.get(i).getObjectId();
+      rootIds[i] = id;
+      int v = id32.get(id);
+      if (v >= 0 && parent[v] == unvisited) {
+        parent[v] = start;
+        queue[tail++] = v;
+      }
+    }
+    for (HeapClass cls : dump.getClasses()) {
+      for (HeapField field : cls.getStaticFields()) {
+        if (!field.isObjectRef() || !(field.getStaticValue() instanceof Long refId)) continue;
+        int v = id32.get(refId.longValue());
+        if (v >= 0 && parent[v] == unvisited) {
+          parent[v] = start;
+          startNames.put(v, "static " + cls.getName() + "." + field.getName());
+          queue[tail++] = v;
+        }
+      }
+    }
+
+    for (int head = 0; head < tail; head++) {
+      int cur = queue[head];
+      HeapClassImpl cls = refs.classOf(cur);
+      if (cls != null
+          && cls.hasDuplicateInstanceFieldNames()
+          && refs.arrayLengthOf(cur) < 0
+          && !refs.isClassEntry(cur)) {
+        HeapObjectImpl obj = dump.getObjectByIdInternal(dump.getId32ToAddress().get(cur));
+        if (obj == null) {
+          return null;
+        }
+        int[] t = {tail};
+        visitOutboundEdges(
+            obj,
+            (fieldName, ref) -> {
+              int v = id32.get(ref.getId());
+              if (v >= 0 && parent[v] == unvisited) {
+                parent[v] = cur;
+                queue[t[0]++] = v;
+              }
+            });
+        tail = t[0];
+        continue;
+      }
+      int k = refs.strongRefs(cur);
+      int[] r = refs.refs();
+      for (int i = 0; i < k; i++) {
+        int v = r[i];
+        if (parent[v] == unvisited) {
+          parent[v] = cur;
+          queue[tail++] = v;
+        }
+      }
+    }
+    return new PathTree(parent, startNames, rootIds);
   }
 
   /** Full BFS over the dump's int graph; see {@link PathTree}. */

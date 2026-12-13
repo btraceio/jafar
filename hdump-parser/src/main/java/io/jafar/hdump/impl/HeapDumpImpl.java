@@ -2407,8 +2407,16 @@ public final class HeapDumpImpl implements HeapDump {
                           "Index building {}: {}%",
                           message, String.format(Locale.ROOT, "%.1f", progress * 100));
 
-          InboundIndexBuilder.buildInboundIndex(
-              path, indexDir, addressToId32, classesById, indexBuilderCallback);
+          // From the strong-reference index when it is available (it is built for the retained
+          // sizes that follow anyway): the same counts without a second scan of the dump.
+          StrongRefsIndex stored = strongRefsIndex();
+          int[] counts = stored != null ? InboundCounts.count(this, stored) : null;
+          if (counts != null) {
+            InboundIndexBuilder.writeInboundIndex(indexDir, counts);
+          } else {
+            InboundIndexBuilder.buildInboundIndex(
+                path, indexDir, addressToId32, classesById, indexBuilderCallback);
+          }
 
           long elapsedMs = System.currentTimeMillis() - startTime;
           LOG.info("Inbound index built in {} seconds", elapsedMs / 1000.0);
@@ -2422,6 +2430,14 @@ public final class HeapDumpImpl implements HeapDump {
         throw new RuntimeException("Failed to build inbound reference index", e);
       }
     }
+  }
+
+  /**
+   * Writes the inbound index into {@code dir} by scanning the dump, as before {@link
+   * InboundCounts}; for tests that hold the two to the same counts.
+   */
+  void scanInboundIndexInto(Path dir) throws IOException {
+    InboundIndexBuilder.buildInboundIndex(path, dir, addressToId32, classesById, (p, m) -> {});
   }
 
   /**
@@ -2774,6 +2790,44 @@ public final class HeapDumpImpl implements HeapDump {
   // the first path query and dropped by close(); answers every later query for these roots.
   private volatile PathFinder.PathTree pathTree;
 
+  // INDEXED mode: the same BFS tree over id32 nodes (4 bytes per object), built on the first path
+  // query and dropped by close(). Without it every query ran a BFS of its own over the whole
+  // reference graph. Guarded by pathGraphLock; indexedPathTreeFailed: a build met an object it
+  // could not load, so queries search on their own (and fail as they did, if they reach it).
+  private volatile PathFinder.PathTree indexedPathTree;
+  private volatile boolean indexedPathTreeFailed;
+
+  /**
+   * INDEXED mode: the BFS tree for {@code roots}, or null when queries must search on their own.
+   * Cached only for this dump's own GC roots, as {@link #pathTree}.
+   */
+  PathFinder.PathTree indexedPathTree(List<GcRootImpl> roots) {
+    PathFinder.PathTree t = indexedPathTree;
+    if (t != null && t.builtFrom(roots)) {
+      return t;
+    }
+    if (indexedPathTreeFailed || !sameRootIds(roots, gcRoots)) {
+      return null;
+    }
+    synchronized (pathGraphLock) {
+      t = indexedPathTree;
+      if (t == null && !indexedPathTreeFailed && !closed) {
+        t = PathFinder.buildIndexedPathTree(this, roots);
+        if (t == null) {
+          indexedPathTreeFailed = true;
+        } else if (!closed) {
+          indexedPathTree = t;
+        }
+      }
+    }
+    return t;
+  }
+
+  /** The cached INDEXED path tree if one has been built, without building it. */
+  PathFinder.PathTree cachedIndexedPathTree() {
+    return indexedPathTree;
+  }
+
   /** The cached path tree if one has been built, without building it. */
   PathFinder.PathTree cachedPathTree() {
     return pathTree;
@@ -2933,6 +2987,7 @@ public final class HeapDumpImpl implements HeapDump {
     synchronized (pathGraphLock) {
       pathGraph = null;
       pathTree = null;
+      indexedPathTree = null;
     }
 
     // Clear object caches to free memory

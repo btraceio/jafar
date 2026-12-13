@@ -38,6 +38,9 @@ final class IndexedRefs {
 
   private HeapClassImpl[] classes = new HeapClassImpl[16]; // by class id32
   private int[][] strongOffsets = new int[16][]; // by class id32
+  // By class id32: the object fields strongOffsets leaves out (referent/discovered of a Reference
+  // subclass), empty for any other class; null for an unknown class.
+  private int[][] nonStrongOffsets = new int[16][];
   private boolean[] resolved = new boolean[16];
 
   private int[] buf = new int[16];
@@ -148,6 +151,53 @@ final class IndexedRefs {
     return k;
   }
 
+  /**
+   * Fills {@link #refs()} with the id32 of the object fields of {@code id32} that {@link
+   * #strongRefs} leaves out — {@code referent} and {@code discovered} of a {@code Reference}
+   * instance — that name an object, in field order; returns how many (0 for anything that is not an
+   * instance of a Reference subclass). With {@link #strongRefs} decoding, the two together read
+   * every object field of an instance once.
+   */
+  int nonStrongRefs(int id32) {
+    byte flags = index.flagsOf(id32);
+    if ((flags & (IndexFormat.FLAG_IS_PRIMITIVE_ARRAY | IndexFormat.FLAG_IS_OBJECT_ARRAY)) != 0
+        || isClassEntry(id32)) {
+      return 0;
+    }
+    int classId = index.classIdOf(id32);
+    if (classId < 0) return 0;
+    ensureClass(classId);
+    int[] offs = nonStrongOffsets[classId];
+    if (offs == null || offs.length == 0) return 0;
+    if (buf.length < offs.length) buf = new int[Math.max(offs.length, buf.length * 2)];
+    long pos = index.fileOffsetOf(id32);
+    int k = 0;
+    for (int off : offs) {
+      k = add(reader.readIdAt(pos + off), k);
+    }
+    return k;
+  }
+
+  /** {@code refOffsets} minus {@code strongRefOffsets} (a subsequence of it), in order. */
+  private int[] nonStrong(HeapClassImpl cls) {
+    if (!cls.isReferenceSubclass()) return NONE;
+    int[] all = cls.refOffsets(idSize);
+    int[] strong = cls.strongRefOffsets(idSize);
+    int[] out = new int[all.length - strong.length];
+    int j = 0;
+    int k = 0;
+    for (int off : all) {
+      if (j < strong.length && strong[j] == off) {
+        j++;
+      } else {
+        out[k++] = off;
+      }
+    }
+    return out;
+  }
+
+  private static final int[] NONE = new int[0];
+
   private int add(long id, int k) {
     if (id != 0) {
       int t = addressToId32.get(id);
@@ -161,6 +211,7 @@ final class IndexedRefs {
       int n = Math.max(classId + 1, resolved.length * 2);
       classes = java.util.Arrays.copyOf(classes, n);
       strongOffsets = java.util.Arrays.copyOf(strongOffsets, n);
+      nonStrongOffsets = java.util.Arrays.copyOf(nonStrongOffsets, n);
       resolved = java.util.Arrays.copyOf(resolved, n);
     }
     if (!resolved[classId]) {
@@ -168,6 +219,7 @@ final class IndexedRefs {
       HeapClassImpl cls = address == -1 ? null : dump.getClassByIdInternal(address);
       classes[classId] = cls;
       strongOffsets[classId] = cls == null ? null : cls.strongRefOffsets(idSize);
+      nonStrongOffsets[classId] = cls == null ? null : nonStrong(cls);
       resolved[classId] = true;
     }
   }
