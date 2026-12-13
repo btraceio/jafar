@@ -74,6 +74,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   objects a parse allocates 2.20 GB, was 2.61 GB, and the open dump retains 1.77 GB, was 1.91 GB;
   on an 89 MB dump of 1.5 million objects 201 MB, was 244 MB, and 171 MB retained, was 182 MB.
   The parsed model is unchanged; method and figures in `hdump-parser/bench/2026-12-13/REPORT.md`.
+- **Heap dumps opened in INDEXED mode answer the first path and dominator queries 27–64% faster.**
+  Paths to GC roots are read from a tree built by one breadth-first pass on the first query and
+  kept until the dump is closed, instead of a breadth-first search per query (it falls back to
+  the per-query search when the roots are not the dump's own or an object cannot be loaded).
+  The inbound-reference counts are taken from the strong-reference index plus the `referent` and
+  `discovered` fields of `java.lang.ref.Reference` objects, instead of a second scan of the HPROF
+  file. On a 100,000-object generated dump, median of the first query on a freshly opened dump:
+  20 paths 1,414 → 508 ms, approximate retained sizes 1,130 → 785 ms, full dominator tree
+  1,375 → 994 ms, hybrid dominators 2,131 → 1,557 ms. Answers are unchanged; method and figures
+  in `hdump-parser/bench/2026-12-13/INDEXED-REPORT.md`.
 - **Go JFR parser: constant pools are indexed 2–3× faster.** Indexing a checkpoint skips every
   pool entry; the skip now runs a per-type plan compiled once (as Java's `TypeSkipper` does)
   instead of walking fields and comparing type names per value, reads varints without per-byte
