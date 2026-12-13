@@ -1,1 +1,3 @@
 Method <io.jafar.otlp.api.OtlpParser.parse(java.nio.file.Path)> calls method <io.jafar.otlp.internal.OtlpReader.read(java.nio.file.Path)> in (OtlpParser.java:32)
+Method <io.jafar.otlp.api.OtlpParser.parse([B)> calls method <io.jafar.otlp.internal.OtlpReader.parse([B)> in (OtlpParser.java:47)
+Method <io.jafar.otlp.api.OtlpParser.parse(java.io.InputStream)> calls method <io.jafar.otlp.internal.OtlpReader.parse([B)> in (OtlpParser.java:60)

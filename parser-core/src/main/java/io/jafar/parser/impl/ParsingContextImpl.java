@@ -8,6 +8,7 @@ import io.jafar.parser.internal_api.DeserializerFactory;
 import io.jafar.parser.internal_api.ParserContextFactory;
 import io.jafar.parser.internal_api.UntypedDeserializerCache;
 import io.jafar.parser.internal_api.UntypedEventStreamFactory;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.Iterator;
 import java.util.ServiceConfigurationError;
@@ -210,6 +211,21 @@ public final class ParsingContextImpl implements ParsingContext {
   @Override
   public UntypedJafarParser newUntypedParser(Path path, UntypedStrategy strategy) {
     return UntypedJafarParser.open(path, this, strategy);
+  }
+
+  @Override
+  public TypedJafarParser newTypedParser(ByteBuffer recording) {
+    return new TypedJafarParserImpl(recording, this);
+  }
+
+  @Override
+  public UntypedJafarParser newUntypedParser(ByteBuffer recording) {
+    return newUntypedParser(recording, UntypedStrategy.SPARSE_ACCESS);
+  }
+
+  @Override
+  public UntypedJafarParser newUntypedParser(ByteBuffer recording, UntypedStrategy strategy) {
+    return new UntypedJafarParserImpl(recording, this, strategy);
   }
 
   @Override

@@ -1,8 +1,11 @@
 package io.jafar.pprof.internal;
 
 import io.jafar.pprof.api.PprofProfile;
+import java.io.ByteArrayInputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PushbackInputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
@@ -112,6 +115,63 @@ public final class PprofReader {
     return new Parser(raw.data, 0, raw.length).parseProfile();
   }
 
+  /**
+   * Reads a pprof profile, gzip-compressed or not, from bytes held in memory. The bytes are not
+   * kept: every string and array of the result is a copy.
+   *
+   * @param data the array holding the profile
+   * @param offset where the profile starts
+   * @param length how many bytes it takes
+   * @return parsed profile
+   * @throws IOException if parsing fails
+   */
+  public static PprofProfile.Profile read(byte[] data, int offset, int length) throws IOException {
+    if (length >= 2 && data[offset] == (byte) 0x1F && data[offset + 1] == (byte) 0x8B) {
+      int hint = -1;
+      if (length >= 18) {
+        int at = offset + length - 4;
+        long isize =
+            (data[at] & 0xFFL)
+                | (data[at + 1] & 0xFFL) << 8
+                | (data[at + 2] & 0xFFL) << 16
+                | (data[at + 3] & 0xFFL) << 24;
+        hint = sizeHint(isize, length);
+      }
+      Buffer raw = gunzip(new ByteArrayInputStream(data, offset, length), hint);
+      return new Parser(raw.data, 0, raw.length).parseProfile();
+    }
+    return parseUncompressed(data, offset, length);
+  }
+
+  /**
+   * Reads a pprof profile, gzip-compressed or not, from a stream, to its end. The stream is not
+   * closed. A gzip stream is inflated as it is read, so its compressed bytes are never held whole.
+   *
+   * @param in the stream, positioned at the profile's first byte
+   * @return parsed profile
+   * @throws IOException if reading or parsing fails
+   */
+  public static PprofProfile.Profile read(InputStream in) throws IOException {
+    // gunzip closes what it reads from; the caller's stream stays open.
+    InputStream kept =
+        new FilterInputStream(in) {
+          @Override
+          public void close() {}
+        };
+    PushbackInputStream pushback = new PushbackInputStream(kept, 2);
+    byte[] magic = pushback.readNBytes(2);
+    pushback.unread(magic);
+    if (magic.length == 2 && magic[0] == (byte) 0x1F && magic[1] == (byte) 0x8B) {
+      Buffer raw = gunzip(pushback, -1);
+      return new Parser(raw.data, 0, raw.length).parseProfile();
+    }
+    byte[] data = pushback.readNBytes((1 << 30) + 1);
+    if (data.length > 1 << 30) {
+      throw new IOException("Profile exceeds 1 GiB");
+    }
+    return parseUncompressed(data, 0, data.length);
+  }
+
   private static boolean isGzip(Path path) throws IOException {
     try (InputStream is = Files.newInputStream(path)) {
       byte[] magic = is.readNBytes(2);
@@ -131,7 +191,12 @@ public final class PprofReader {
       throw new IOException("Profile exceeds 1 GiB");
     }
     byte[] data = Files.readAllBytes(path);
-    Parser parser = new Parser(data, 0, data.length);
+    return parseUncompressed(data, 0, data.length);
+  }
+
+  private static PprofProfile.Profile parseUncompressed(byte[] data, int offset, int length)
+      throws IOException {
+    Parser parser = new Parser(data, offset, offset + length);
     PprofProfile.Profile profile;
     try {
       profile = parser.parseProfile();
@@ -164,10 +229,16 @@ public final class PprofReader {
    */
   private static Buffer gunzip(Path path) throws IOException {
     int hint = uncompressedSizeHint(path);
+    try (InputStream is = Files.newInputStream(path)) {
+      return gunzip(is, hint);
+    }
+  }
+
+  /** Inflates {@code is} to its end; {@code hint} sizes the buffer when positive. */
+  private static Buffer gunzip(InputStream is, int hint) throws IOException {
     byte[] buf = hint > 0 ? new byte[hint] : new byte[1 << 16];
     int len = 0;
-    try (InputStream is = Files.newInputStream(path);
-        GZIPInputStream gzis = new GZIPInputStream(is, 65536)) {
+    try (GZIPInputStream gzis = new GZIPInputStream(is, 65536)) {
       while (true) {
         if (len == buf.length) {
           // Doubling overflows int at 2^30 (<< 1 turns negative); refuse rather than throw
@@ -205,12 +276,17 @@ public final class PprofReader {
         return -1;
       }
       long isize = b.getInt(0) & 0xFFFFFFFFL;
-      if (isize == 0) {
-        return 0; // exactly 4 GB, or wrapped: unknown, use default chunk
-      }
-      long cap = Math.min(1L << 30, Math.max(1L << 16, 64 * size));
-      return (int) Math.min(isize, cap);
+      return sizeHint(isize, size);
     }
+  }
+
+  /** The ISIZE trailer as a buffer size, capped as {@link #uncompressedSizeHint} describes. */
+  private static int sizeHint(long isize, long compressedSize) {
+    if (isize == 0) {
+      return 0; // exactly 4 GB, or wrapped: unknown, use default chunk
+    }
+    long cap = Math.min(1L << 30, Math.max(1L << 16, 64 * compressedSize));
+    return (int) Math.min(isize, cap);
   }
 
   // ---- growable long scratch / staging store ----

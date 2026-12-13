@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Profiles can be parsed from memory, for servers that receive them over the network.** All
+  additions; nothing existing changes.
+  - JFR: `ParsingContext.newTypedParser(ByteBuffer)`, `newUntypedParser(ByteBuffer)` and
+    `newUntypedParser(ByteBuffer, UntypedStrategy)` parse the bytes between the buffer's position
+    and limit, heap or direct, in place: no temporary file, no mapping that stays until a garbage
+    collection, no copy. The caller's position, limit and byte order are left as given. The buffer
+    must not change while the parser or values obtained from it are in use. Compressed input is
+    refused with the format named, as for a file; `buildIndex()` on such a parser throws
+    `UnsupportedOperationException` (an index is of a file). The three are default methods that
+    throw `UnsupportedOperationException`, so an existing implementation of `ParsingContext`
+    keeps compiling; contexts from `ParsingContext.create()` implement them.
+  - pprof: `PprofParser.parse(byte[])` and `parse(InputStream)`, gzipped or not, as `parse(Path)`
+    detects it. The stream is read to its end and not closed; a gzipped stream is inflated as it
+    is read, so the compressed bytes are never held whole.
+  - OTLP profiles: `OtlpParser.parse(byte[])` and `parse(InputStream)` (read to its end, not
+    closed).
 - **Recording index (phases 1 and 2 of [the sidecar index design](doc/plans/jfr-sidecar-index.md)).**
   `UntypedJafarParser.buildIndex()` builds per-chunk statistics of a recording in one pass over
   the event headers: each chunk's position and timing, and per event type the count, the real

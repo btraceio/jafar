@@ -49,6 +49,17 @@ final class CompressionDetector {
         read += n;
       }
     }
+    return detect(magic, read);
+  }
+
+  /**
+   * The compression format the first bytes of a recording announce.
+   *
+   * @param magic the recording's first bytes
+   * @param read how many of them are valid, at most four are looked at
+   * @return detected format
+   */
+  static Format detect(byte[] magic, int read) {
     if (read < 2) return Format.NONE;
 
     // LZ4 frame magic: 0x184D2204 stored little-endian → bytes: 04 22 4D 18

@@ -1,1 +1,3 @@
 Method <io.jafar.pprof.api.PprofParser.parse(java.nio.file.Path)> calls method <io.jafar.pprof.internal.PprofReader.read(java.nio.file.Path)> in (PprofParser.java:32)
+Method <io.jafar.pprof.api.PprofParser.parse([B)> calls method <io.jafar.pprof.internal.PprofReader.read([B, int, int)> in (PprofParser.java:47)
+Method <io.jafar.pprof.api.PprofParser.parse(java.io.InputStream)> calls method <io.jafar.pprof.internal.PprofReader.read(java.io.InputStream)> in (PprofParser.java:61)

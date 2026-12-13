@@ -23,6 +23,7 @@ import io.jafar.parser.internal_api.metadata.MetadataEvent;
 import io.jafar.parser.internal_api.metadata.MetadataField;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -86,8 +87,11 @@ public final class TypedJafarParserImpl implements TypedJafarParser {
   /** Streaming chunk parser for processing JFR data. */
   private final StreamingChunkParser parser;
 
-  /** Path to the JFR recording file. */
+  /** Path to the JFR recording file; {@code null} for a recording held in memory. */
   private final Path recording;
+
+  /** The recording held in memory; {@code null} for a file. */
+  private final ByteBuffer buffer;
 
   /**
    * Event classes to their registered handlers. An entry is created on first registration and never
@@ -130,6 +134,22 @@ public final class TypedJafarParserImpl implements TypedJafarParser {
    * @param parsingContext the parsing context to use
    */
   public TypedJafarParserImpl(Path recording, ParsingContextImpl parsingContext) {
+    this(recording, null, parsingContext);
+  }
+
+  /**
+   * Constructs a new TypedJafarParserImpl for a recording held in memory.
+   *
+   * @param buffer the recording: the bytes between the buffer's position and limit
+   * @param parsingContext the parsing context to use
+   */
+  public TypedJafarParserImpl(ByteBuffer buffer, ParsingContextImpl parsingContext) {
+    this(null, java.util.Objects.requireNonNull(buffer, "buffer").slice(), parsingContext);
+  }
+
+  private TypedJafarParserImpl(
+      Path recording, ByteBuffer buffer, ParsingContextImpl parsingContext) {
+    this.buffer = buffer;
     this.parser =
         new StreamingChunkParser(
             parsingContext.typedContextFactory(), parsingContext.parallelism());
@@ -148,6 +168,7 @@ public final class TypedJafarParserImpl implements TypedJafarParser {
   private TypedJafarParserImpl(TypedJafarParserImpl other, ChunkParserListener listener) {
     this.parser = other.parser;
     this.recording = other.recording;
+    this.buffer = other.buffer;
     this.handlerMap = other.handlerMap;
     this.owners = other.owners;
     this.owners.incrementAndGet();
@@ -309,8 +330,7 @@ public final class TypedJafarParserImpl implements TypedJafarParser {
       throw new IOException(e.getMessage(), e);
     }
     // parse JFR and run handlers
-    parser.parse(
-        recording,
+    ChunkParserListener listener =
         new ChunkParserListener() {
           // One abort state for the whole parse, shared by every chunk thread; see
           // Control#abort(). ControlImpl itself stays per thread for the stream position.
@@ -494,7 +514,12 @@ public final class TypedJafarParserImpl implements TypedJafarParser {
                 || parserListener.onEvent(context, typeId, eventStartPos, rawSize, payloadSize);
           }
           ;
-        });
+        };
+    if (buffer != null) {
+      parser.parse(buffer, listener);
+    } else {
+      parser.parse(recording, listener);
+    }
   }
 
   @Override
