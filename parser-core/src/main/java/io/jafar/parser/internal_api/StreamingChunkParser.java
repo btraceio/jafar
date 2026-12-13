@@ -253,7 +253,30 @@ public final class StreamingChunkParser implements AutoCloseable {
                   + " is smaller than its header "
                   + headerSize);
         }
-        byte[] chunkData = readChunk(inputStream, headerBytes, headerSize, totalSize, chunkCounter);
+        byte[] chunkData;
+        if (parsedHeader.markedUnfinished()) {
+          // A stream cannot say how many bytes are left before reading them: read what there is,
+          // then decide as the file path does with the length known.
+          chunkData =
+              readChunkOrRest(inputStream, headerBytes, headerSize, totalSize, chunkCounter);
+          long left = chunkData.length;
+          if (left == totalSize && (parsedHeader.metaOffset == 0 || parsedHeader.cpOffset == 0)) {
+            int next = inputStream.read();
+            if (next != -1) {
+              left = Long.MAX_VALUE; // another chunk follows: not the tail
+            }
+          }
+          if (parsedHeader.isUnfinishedTail(left)) {
+            reportUnfinished(parsedHeader, left);
+            listener.onUnfinishedChunk(recordingContext, parsedHeader);
+            return;
+          }
+          if (chunkData.length < totalSize) {
+            throw endOfStream(chunkCounter, chunkData.length, totalSize);
+          }
+        } else {
+          chunkData = readChunk(inputStream, headerBytes, headerSize, totalSize, chunkCounter);
+        }
 
         RecordingStream chunkStream =
             new RecordingStream(
@@ -286,6 +309,31 @@ public final class StreamingChunkParser implements AutoCloseable {
   private static byte[] readChunk(
       InputStream in, byte[] header, int headerSize, int totalSize, int chunkCounter)
       throws IOException {
+    byte[] chunk = readChunkOrRest(in, header, headerSize, totalSize, chunkCounter);
+    if (chunk.length < totalSize) {
+      throw endOfStream(chunkCounter, chunk.length, totalSize);
+    }
+    return chunk;
+  }
+
+  private static IOException endOfStream(int chunkCounter, int filled, int totalSize) {
+    return new IOException(
+        "Unexpected end of stream while reading chunk "
+            + chunkCounter
+            + ": "
+            + filled
+            + " of its declared "
+            + totalSize
+            + " byte(s)");
+  }
+
+  /**
+   * Like {@link #readChunk}, but a stream that ends early gives the bytes read so far, a shorter
+   * array, instead of an error.
+   */
+  private static byte[] readChunkOrRest(
+      InputStream in, byte[] header, int headerSize, int totalSize, int chunkCounter)
+      throws IOException {
     byte[] chunk = new byte[Math.min(totalSize, headerSize + CHUNK_READ_STEP)];
     System.arraycopy(header, 0, chunk, 0, headerSize);
     int filled = headerSize;
@@ -297,14 +345,7 @@ public final class StreamingChunkParser implements AutoCloseable {
       int got = readFully(in, chunk, filled, chunk.length - filled);
       filled += got;
       if (filled < chunk.length) {
-        throw new IOException(
-            "Unexpected end of stream while reading chunk "
-                + chunkCounter
-                + ": "
-                + filled
-                + " of its declared "
-                + totalSize
-                + " byte(s)");
+        return java.util.Arrays.copyOf(chunk, filled);
       }
     }
     return chunk;
@@ -534,6 +575,12 @@ public final class StreamingChunkParser implements AutoCloseable {
         ChunkHeader header = new ChunkHeader(stream, chunkCounter);
         long headerSize = (stream.position() - header.offset);
         long left = stream.available() + headerSize;
+        if (header.isUnfinishedTail(left)) {
+          // The producer is still writing this chunk; every chunk before it is complete.
+          reportUnfinished(header, left);
+          listener.onUnfinishedChunk(stream.getContext(), header);
+          break;
+        }
         if (header.size > left) {
           // Without this the slice below fails on the buffer's own bounds, and a recording cut off
           // mid-chunk is indistinguishable from a parser bug.
@@ -578,6 +625,23 @@ public final class StreamingChunkParser implements AutoCloseable {
     } finally {
       listener.onRecordingEnd(stream.getContext());
     }
+  }
+
+  /**
+   * Says, once per parse, that the recording's last chunk is unfinished and is not read: a scan of
+   * a recording that is still being written reads its finished chunks only.
+   */
+  private static void reportUnfinished(ChunkHeader header, long left) {
+    log.warn(
+        "Chunk {} at offset {} is still being written (declares {} byte(s), {} left; duration {},"
+            + " file state {}); reading the {} finished chunk(s) before it",
+        header.order,
+        header.offset,
+        header.size,
+        left,
+        header.duration,
+        header.fileState,
+        header.order - 1);
   }
 
   private boolean readMetadata(

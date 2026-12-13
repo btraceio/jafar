@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A recording that is still being written can be read.** Its finished chunks are parsed and its
+  unfinished last chunk is skipped with a warning, where the whole parse used to fail ("declares
+  size 1073741824 but only N byte(s) are left" on an async-profiler file during profiling). A
+  chunk is unfinished when its header has no duration or a non-zero file-state byte (the marks
+  async-profiler's placeholder header and the JVM leave until the chunk is finished) and it either
+  runs past the end of the file or has a payload but no metadata or constant-pool offset and
+  ends at the end of the file. Java: `ChunkParserListener.onUnfinishedChunk`, `ChunkHeader.fileState`,
+  `markedUnfinished()`, `isUnfinishedTail(long)`, on the file and `InputStream` paths; Go:
+  `Parser.UnfinishedChunk()`, `ChunkHeader.FileState()`, `MarkedUnfinished()`. An unfinished
+  chunk followed by another chunk, and a finished chunk cut off, are still errors.
 - **Profiles can be parsed from memory, for servers that receive them over the network.** All
   additions; nothing existing changes.
   - JFR: `ParsingContext.newTypedParser(ByteBuffer)`, `newUntypedParser(ByteBuffer)` and

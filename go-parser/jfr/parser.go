@@ -191,7 +191,16 @@ func FailOnError(err error) error { return err }
 type Parser struct {
 	data []byte
 	name string
+	// unfinished is the unfinished last chunk the latest walk stopped at.
+	unfinished *ChunkHeader
 }
+
+// UnfinishedChunk returns the header of the recording's last chunk if the
+// latest Parse, ParseWith, ChunkHeaders or CountEvents stopped at it because it
+// is still being written, or nil. Such a walk reads every chunk before it and
+// nothing of it: a recording that is still being written gives its finished
+// chunks. An unfinished chunk with another chunk after it is an error.
+func (p *Parser) UnfinishedChunk() *ChunkHeader { return p.unfinished }
 
 // Open reads the JFR recording at path into memory and returns a parser for it.
 func Open(path string) (*Parser, error) {
@@ -249,6 +258,7 @@ func (p *Parser) ChunkHeaders() ([]*ChunkHeader, error) {
 func (p *Parser) forEachChunk(fn func(*ChunkHeader, []byte) error) error {
 	offset := 0
 	index := 1
+	p.unfinished = nil
 	for offset < len(p.data) {
 		if err := checkMagic(p.data[offset:], p.name, offset); err != nil {
 			return err
@@ -261,6 +271,11 @@ func (p *Parser) forEachChunk(fn func(*ChunkHeader, []byte) error) error {
 		header, err := readChunkHeader(r, index, int64(offset))
 		if err != nil {
 			return fmt.Errorf("%s: %w", p.name, err)
+		}
+		if header.isUnfinishedTail(int64(len(p.data) - offset)) {
+			// The producer is still writing this chunk; every chunk before it is complete.
+			p.unfinished = header
+			return nil
 		}
 		if !header.CompressedInts() {
 			return fmt.Errorf("%s: chunk %d does not use the compressed integer encoding (features 0x%x); only varint encoded chunks are supported",

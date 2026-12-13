@@ -58,6 +58,14 @@ public final class ChunkHeader {
   public final boolean compressed;
 
   /**
+   * The file-state byte, the first byte of the features word (offset 64). The JVM keeps it non-zero
+   * while it writes the chunk (255 while it rewrites the header) and sets it to 0 when the chunk is
+   * finished; the JDK's own reader decides "finished" by it ({@code
+   * jdk.jfr.internal.consumer.ChunkHeader.refresh()}, JDK 21).
+   */
+  public final int fileState;
+
+  /**
    * Constructs a new ChunkHeader from the recording stream.
    *
    * @param recording the recording stream to read from
@@ -134,7 +142,41 @@ public final class ChunkHeader {
     duration = recording.readLong();
     startTicks = recording.readLong();
     frequency = recording.readLong();
-    compressed = recording.readInt() != 0;
+    int features = recording.readInt();
+    compressed = features != 0;
+    fileState = features >>> 24;
+  }
+
+  /**
+   * Whether the header carries a producer's mark of a chunk still being written: no duration yet
+   * (async-profiler's placeholder header, {@code flightRecorder.cpp} {@code writeHeader}, writes 0
+   * until {@code finishChunk} patches it), or a non-zero {@linkplain #fileState file state} (the
+   * JVM's). The mark alone decides nothing: {@link #isUnfinishedTail} also asks for the evidence in
+   * the layout.
+   *
+   * @return whether the chunk is marked as unfinished
+   */
+  public boolean markedUnfinished() {
+    return duration == 0 || fileState != 0;
+  }
+
+  /**
+   * Whether this is an unfinished last chunk that a reader skips instead of rejecting: it is
+   * {@linkplain #markedUnfinished() marked unfinished}, and either declares more bytes than are
+   * left ({@code left}, counted from the chunk's first byte; async-profiler declares 1 GiB until it
+   * finishes the chunk) or has a payload but no metadata or constant-pool offset yet and ends
+   * exactly at the end of the data. A header-only chunk is the empty chunk the parser already
+   * passes over. An unfinished chunk with another chunk after it is not a tail, and stays an error.
+   *
+   * @param left the bytes from this chunk's first byte to the end of the recording
+   * @return whether the chunk is an unfinished tail
+   */
+  public boolean isUnfinishedTail(long left) {
+    if (!markedUnfinished()) {
+      return false;
+    }
+    // A header-only chunk (size == SIZE) keeps the empty-chunk path: no payload, nothing to skip.
+    return size > left || (size > SIZE && (metaOffset == 0 || cpOffset == 0) && size == left);
   }
 
   /**
@@ -184,6 +226,8 @@ public final class ChunkHeader {
         + frequency
         + ", compressed="
         + compressed
+        + ", fileState="
+        + fileState
         + '}';
   }
 }

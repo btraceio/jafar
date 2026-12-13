@@ -49,6 +49,33 @@ type ChunkHeader struct {
 // integers; see jdk.jfr.internal.consumer.ChunkHeader.
 const featureCompressedInts int32 = 1
 
+// FileState is the first byte of the features word (offset 64). The JVM keeps
+// it non-zero while it writes the chunk (255 while it rewrites the header) and
+// sets it to 0 when the chunk is finished; the JDK's own reader decides
+// "finished" by it (jdk.jfr.internal.consumer.ChunkHeader.refresh, JDK 21).
+func (h *ChunkHeader) FileState() int { return int(uint32(h.Features) >> 24) }
+
+// MarkedUnfinished reports whether the header carries a producer's mark of a
+// chunk still being written: no duration yet (async-profiler's placeholder
+// header writes 0 until it finishes the chunk) or a non-zero FileState (the
+// JVM's). The mark alone decides nothing; see isUnfinishedTail.
+func (h *ChunkHeader) MarkedUnfinished() bool { return h.Duration == 0 || h.FileState() != 0 }
+
+// isUnfinishedTail reports whether this is an unfinished last chunk that a
+// reader skips instead of rejecting: it is MarkedUnfinished, and either
+// declares more bytes than the left ones (counted from the chunk's first byte;
+// async-profiler declares 1 GiB until it finishes the chunk) or has a payload
+// but no metadata or constant pool offset yet and ends exactly at the end of
+// the data. An
+// unfinished chunk with another chunk after it is not a tail. Same rule as the
+// Java parser's ChunkHeader.isUnfinishedTail.
+func (h *ChunkHeader) isUnfinishedTail(left int64) bool {
+	if !h.MarkedUnfinished() {
+		return false
+	}
+	return h.Size > left || (h.Size > chunkHeaderSize && (h.MetadataOffset == 0 || h.ConstantPoolOffset == 0) && h.Size == left)
+}
+
 // CompressedInts reports whether the chunk encodes integers as varints.
 func (h *ChunkHeader) CompressedInts() bool { return h.Features&featureCompressedInts != 0 }
 

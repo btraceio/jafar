@@ -444,6 +444,17 @@ the parser reads the finished chunks of a recording whose last chunk is unfinish
 of its own, with its parity statement or Go port), then the extension with format version 2, then
 the constant-pool-set measurement.
 
+**P1 as built (2026-12-13).** Both parsers apply one rule (`ChunkHeader.isUnfinishedTail` in Java,
+the same method in Go). A chunk is *marked* unfinished when its duration is 0 (async-profiler's
+placeholder) or its file-state byte, the first byte of the features word, is non-zero (the JVM's;
+the JDK's reader treats a non-zero state as not finished, `jdk.jfr.internal.consumer.ChunkHeader
+.refresh()` in JDK 21). A marked chunk is skipped only as the tail: when it declares more bytes than
+are left, or has a payload, a zero metadata or constant-pool offset, and ends exactly at the end
+of the data (a header-only chunk keeps each parser's old handling).
+The parse reads every chunk before it. An unfinished chunk followed by another chunk, and a
+finished chunk cut off (duration and file state say finished), stay errors with their old
+messages.
+
 | # | Question | Options | Recommendation |
 |---|---|---|---|
 | P1 | Should a recording with an unfinished trailing chunk be read? | (a) No, unchanged: the parse fails, and extension serves only files that grew and finished (concatenation, an async-profiler session that ended). (b) Yes: the parser reads the finished chunks and stops at an unfinished last chunk (placeholder size past EOF, or zero offsets, or duration 0), saying so; the index covers the finished prefix and is extended as chunks finish. | (b), as a separate parser task first: without it a live async-profiler file cannot be queried at all, and the extension's main case is that file. It is a parser behaviour change, so it needs the Go parity statement or a Go port, and "unfinished" must mean the last chunk only: an unfinished chunk in the middle stays an error. |
