@@ -6,6 +6,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   merge_group:
+  # Dispatched by release.yml on the plugin catalog PR it opens: a PR opened with
+  # GITHUB_TOKEN starts no pull_request run, and MCP E2E is a required check. The
+  # job skips on a dispatch, which satisfies the required check, as on an
+  # unlabelled PR; it runs when the PR is in the merge queue.
+  workflow_dispatch:
 
 concurrency:
   group: pr-e2e-${{ github.event.pull_request.number || github.ref }}

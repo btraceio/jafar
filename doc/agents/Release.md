@@ -59,8 +59,9 @@ then the rest (RELEASING.md, "Several planes on one commit"). The tag pushes tri
 workflow,
 which:
 - publishes **only that plane's artifacts** to Maven Central (Sonatype)
-- moves **only that plane's entries** in `jfr-shell-plugins.json` (committed to `main`, never a
-  downgrade) and in [btraceio/jbang-catalog](https://github.com/btraceio/jbang-catalog) (its
+- moves **only that plane's entries** in `jfr-shell-plugins.json` (never a downgrade; through a
+  pull request it opens, `release-catalog/<plane>-<version>`, because `main` takes changes only
+  through the merge queue) and in [btraceio/jbang-catalog](https://github.com/btraceio/jbang-catalog) (its
   aliases exist for shell/mcp/core planes; the LLM plugins have no jbang aliases — they install
   from the shell's plugin catalog)
 - on a core release, tags `go-parser/vX.Y.Z` (validated first: a Go module version is immutable
@@ -113,8 +114,15 @@ publication and `verifyRelocationPom`; the relocation POMs already released stay
 
 ## Post-release
 
-Nothing to do: main reports each plane's `<newest tag's next minor>-SNAPSHOT` automatically the moment the
-tag exists; the catalog commits are automatic. `release.yml`'s `update-jbang-catalog` waits about
+main reports each plane's `<newest tag's next minor>-SNAPSHOT` automatically the moment the
+tag exists, and the jbang-catalog commits are automatic. One step is left on a release that moves
+plugin entries (shell, llm-anthropic, llm-openai): `update-plugin-catalog` opens the PR
+`release-catalog/<plane>-<version>` with the `jfr-shell-plugins.json` change and dispatches
+`pr-tests.yml` and `pr-e2e.yml` on it (a PR opened with `GITHUB_TOKEN` starts no `pull_request`
+run). Add it to the merge queue once Maven Central serves the released plugins:
+`PluginRegistry` reads the file from main at run time. Opening the PR needs the repository setting
+"Allow GitHub Actions to create and approve pull requests"; without it the job fails and names the
+branch to open the PR from. `release.yml`'s `update-jbang-catalog` waits about
 10 minutes for Maven Central; when Central lags past that, the scheduled sync workflow
 (`sync-jbang-catalog.yml`) retries each plane on its own: the shell's files by the newest
 `vX.Y.Z` release, the mcp's by `mcp/vX.Y.Z`, core's `jafar-tools-latest` wrapper by
