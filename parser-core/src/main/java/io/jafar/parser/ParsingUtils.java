@@ -229,10 +229,7 @@ public final class ParsingUtils {
         }
       case 4:
         {
-          int size = charCount(stream);
-          for (int i = 0; i < size; i++) {
-            stream.readVarint();
-          }
+          stream.skipVarints(charCount(stream));
           break;
         }
       case 2:

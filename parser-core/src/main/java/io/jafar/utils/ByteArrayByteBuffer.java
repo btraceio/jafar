@@ -193,10 +193,12 @@ public final class ByteArrayByteBuffer implements CustomByteBuffer {
 
   @Override
   public long getLong(long offset) {
-    if (pos + offset + 8 > limit) {
+    // offset is absolute, in the coordinates of position(), as the interface says: it used to be
+    // added to the current position
+    if (offset < 0 || offset + 8 > limit) {
       throw new IllegalArgumentException("Out of bounds access");
     }
-    int base = this.pos + (int) offset;
+    int base = (int) offset;
     long value;
     if (order == ByteOrder.BIG_ENDIAN) {
       value =
@@ -224,10 +226,10 @@ public final class ByteArrayByteBuffer implements CustomByteBuffer {
 
   @Override
   public int getInt(long offset) {
-    if (pos + offset + 4 > limit) {
+    if (offset < 0 || offset + 4 > limit) {
       throw new IllegalArgumentException("Out of bounds access");
     }
-    int base = this.pos + (int) offset;
+    int base = (int) offset;
     int value;
     if (order == ByteOrder.BIG_ENDIAN) {
       value =
@@ -247,10 +249,10 @@ public final class ByteArrayByteBuffer implements CustomByteBuffer {
 
   @Override
   public byte get(long offset) {
-    if (pos + offset >= limit) {
+    if (offset < 0 || offset >= limit) {
       throw new IllegalArgumentException("Out of bounds access");
     }
-    return arr[this.pos + (int) offset];
+    return arr[(int) offset];
   }
 
   @Override

@@ -3,7 +3,9 @@ package io.jafar.parser.impl;
 import io.jafar.parser.api.Control;
 import io.jafar.parser.api.Internal;
 import io.jafar.parser.api.ParserContext;
+import io.jafar.parser.internal_api.RecordingStream;
 import io.jafar.parser.internal_api.metadata.MetadataClass;
+import java.io.IOException;
 
 /**
  * Entry points for the untyped deserializers that {@code parser-codegen} generates at run time.
@@ -44,6 +46,27 @@ public final class GeneratedDeserializerSupport {
    */
   public static long normalize(Control.ChunkInfo chunkInfo, int kind, long value) {
     return TemporalNormalizer.normalizeKind(kind, value, chunkInfo);
+  }
+
+  /**
+   * Reads the length of an array field and refuses one that cannot be honest, with the check and
+   * the message of the generic path ({@link io.jafar.parser.ParsingUtils#arrayLength}): the length
+   * comes from the recording and sizes the array, so an unchecked one is a {@code
+   * NegativeArraySizeException} or an {@code OutOfMemoryError} waiting for a damaged file.
+   *
+   * @param stream the recording stream, positioned at the array length
+   * @param ownerName the name of the type declaring the field
+   * @param fieldName the name of the array field
+   * @return the array length
+   * @throws IOException if the length is negative or exceeds the remaining data
+   */
+  public static int arrayLength(RecordingStream stream, String ownerName, String fieldName)
+      throws IOException {
+    long length = stream.readVarint();
+    if (length < 0 || length > stream.available()) {
+      throw new IOException(ownerName + "." + fieldName + ": implausible array length " + length);
+    }
+    return (int) length;
   }
 
   /**

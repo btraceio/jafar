@@ -1,7 +1,9 @@
 package io.jafar.parser.internal_api;
 
 import io.jafar.utils.CustomByteBuffer;
+import io.jafar.utils.SplicedMappedByteBuffer;
 import java.io.IOException;
+import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,12 +38,20 @@ public abstract class RecordingStreamReader {
 
     protected long remaining;
 
+    /**
+     * Whether {@link #skipVarints} reads by index. Not over a {@link SplicedMappedByteBuffer}: an
+     * indexed read there divides to find its splice on every byte, where a relative read only
+     * checks for the end of the current one.
+     */
+    private final boolean indexedSkip;
+
     BufferBackedRecordingStreamReader(CustomByteBuffer buffer, long length, int alignementOffset) {
       this.buffer = buffer;
       this.length = length;
       this.nativeOrder = buffer.isNativeOrder();
       this.alignementOffset = alignementOffset;
       this.remaining = length;
+      this.indexedSkip = !(buffer instanceof SplicedMappedByteBuffer);
     }
 
     @Override
@@ -162,6 +172,49 @@ public abstract class RecordingStreamReader {
       byte b8 = buffer.get();
       remaining--;
       return ret | ((b8 & 0xFFL) << 56);
+    }
+
+    /**
+     * Skips {@code n} varints by looking only for the byte that ends each one, with absolute reads
+     * and a single position update at the end. Skipping constant-pool entries while a checkpoint is
+     * indexed is mostly this, and one {@link #readVarint()} per value there pays for a relative
+     * read with its position update per byte, and for assembling a value nobody uses.
+     *
+     * <p>Where the data ends inside a varint, the position is left at the end of the data and a
+     * {@link BufferUnderflowException} is thrown, as from {@link #readVarint()}.
+     */
+    @Override
+    public void skipVarints(long n) {
+      if (!indexedSkip) {
+        super.skipVarints(n);
+        return;
+      }
+      final long start = buffer.position();
+      long pos = start;
+      try {
+        for (; n > 0; n--) {
+          // bytes 1 to 8 end the varint when their top bit is clear; the ninth always ends it
+          for (int i = 0; i < 8; i++) {
+            byte b = buffer.get(pos);
+            pos++;
+            if (b >= 0) {
+              break;
+            }
+            if (i == 7) {
+              buffer.get(pos);
+              pos++;
+            }
+          }
+        }
+      } catch (RuntimeException e) {
+        // pos is the first byte that could not be read: where the relative reads would have stopped
+        remaining -= pos - start;
+        buffer.position(pos);
+        // an absolute read past the end reports an index, a relative one an underflow
+        throw e instanceof IndexOutOfBoundsException ? new BufferUnderflowException() : e;
+      }
+      remaining -= pos - start;
+      buffer.position(pos);
     }
 
     @Override
@@ -319,6 +372,18 @@ public abstract class RecordingStreamReader {
    * @return the varint value read
    */
   public abstract long readVarint();
+
+  /**
+   * Skips {@code n} variable-length integers. The result is that of {@code n} calls of {@link
+   * #readVarint()} with the values discarded, including where it fails when the data ends first.
+   *
+   * @param n how many varints to skip
+   */
+  public void skipVarints(long n) {
+    for (; n > 0; n--) {
+      readVarint();
+    }
+  }
 
   /**
    * Closes the reader and releases any associated resources.

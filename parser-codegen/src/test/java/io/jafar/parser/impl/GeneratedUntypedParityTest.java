@@ -35,6 +35,7 @@ import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
@@ -262,6 +263,114 @@ public class GeneratedUntypedParityTest {
         strategy + ": " + problems.size() + " of " + generic.size() + " event types differ");
   }
 
+  /**
+   * A type that declares two fields of one name: the generic reader's {@code HashMap} keeps the
+   * value of the later field, so the generated reader must not put such a type into an array-backed
+   * map, which would keep both and answer with the earlier one.
+   */
+  @ParameterizedTest(name = "duplicate field names {0}")
+  @EnumSource(UntypedStrategy.class)
+  void duplicateFieldNamesKeepTheLaterValueAsTheGenericReaderDoes(
+      UntypedStrategy strategy, @TempDir Path dir) throws Exception {
+    AtomicReference<ParserContext> chunkContext = new AtomicReference<>();
+    AtomicReference<MetadataClass> found = new AtomicReference<>();
+    parse(
+        writeDuplicatesRecording(dir.resolve("duplicates.jfr")),
+        strategy,
+        new ChunkParserListener() {
+          @Override
+          public boolean onMetadata(ParserContext context, MetadataEvent metadata) {
+            for (MetadataClass c : metadata.getClasses()) {
+              if (c.getName().equals("test.Duplicates")) {
+                chunkContext.set(context);
+                found.set(c);
+              }
+            }
+            return true;
+          }
+        });
+    MetadataClass type = found.get();
+    assertNotNull(type, "test.Duplicates missing from the recording's metadata");
+    long named = type.getFields().stream().filter(f -> f.getName().equals("dupA")).count();
+    assertEquals(2, named, "the fixture must declare two fields named dupA");
+
+    Path payload = Files.write(dir.resolve("payload.bin"), encodePayload(type));
+    RecordingStream genericStream =
+        new RecordingStream(RecordingStreamReader.mapped(payload), chunkContext.get());
+    MapValueBuilder builder = new MapValueBuilder(chunkContext.get());
+    builder.reset();
+    builder.onComplexValueStart(null, null, type);
+    new GenericValueReader(builder).readValue(genericStream, type);
+    builder.onComplexValueEnd(null, null, type);
+
+    Map<String, Object> generated =
+        UntypedCodeGenerator.generate(type, strategy)
+            .deserialize(
+                new RecordingStream(RecordingStreamReader.mapped(payload), chunkContext.get()),
+                chunkContext.get());
+
+    // encodePayload writes -300 for the long and 1 for the byte declared after it.
+    assertEquals(Byte.valueOf((byte) 1), builder.getRoot().get("dupA"));
+    assertEquals(Byte.valueOf((byte) 1), generated.get("dupA"));
+    assertEquals(builder.getRoot().size(), generated.size());
+    assertEquals(
+        render(builder.getRoot(), Integer.MAX_VALUE), render(generated, Integer.MAX_VALUE));
+  }
+
+  /**
+   * What the strategies differ in: array-backed maps by default, hash maps for {@link
+   * UntypedStrategy#FULL_ITERATION}. Holds for the event and for a nested structure.
+   */
+  @Test
+  void theStrategySelectsTheMapRepresentation() throws Exception {
+    Map<UntypedStrategy, Set<String>> eventMaps = new EnumMap<>(UntypedStrategy.class);
+    Map<UntypedStrategy, Set<String>> nestedMaps = new EnumMap<>(UntypedStrategy.class);
+    for (UntypedStrategy strategy : UntypedStrategy.values()) {
+      Set<String> events = ConcurrentHashMap.newKeySet();
+      Set<String> nested = ConcurrentHashMap.newKeySet();
+      parseGenerated(
+          TCK_RECORDING,
+          strategy,
+          (type, value) -> {
+            events.add(value.getClass().getName());
+            for (Object field : value.values()) {
+              if (field instanceof Map) {
+                nested.add(field.getClass().getName());
+              }
+            }
+          });
+      eventMaps.put(strategy, events);
+      nestedMaps.put(strategy, nested);
+    }
+    Set<String> flat = Collections.singleton(LazyEventMap.class.getName());
+    Set<String> hashed = Collections.singleton(java.util.HashMap.class.getName());
+    assertEquals(flat, eventMaps.get(UntypedStrategy.SPARSE_ACCESS));
+    assertEquals(flat, nestedMaps.get(UntypedStrategy.SPARSE_ACCESS));
+    assertEquals(flat, eventMaps.get(UntypedStrategy.AUTO));
+    assertEquals(flat, nestedMaps.get(UntypedStrategy.AUTO));
+    assertEquals(hashed, eventMaps.get(UntypedStrategy.FULL_ITERATION));
+    assertEquals(hashed, nestedMaps.get(UntypedStrategy.FULL_ITERATION));
+  }
+
+  /**
+   * The shapes recording with {@code test.Duplicates}' second field renamed to the first one's
+   * name, in the metadata string table: the JMC writer refuses to declare two fields of one name.
+   */
+  private static Path writeDuplicatesRecording(Path target) throws Exception {
+    byte[] bytes = Files.readAllBytes(writeShapesRecording(target));
+    byte[] from = "dupB".getBytes(StandardCharsets.ISO_8859_1);
+    int at = -1;
+    for (int i = 0; i + from.length <= bytes.length; i++) {
+      if (Arrays.equals(Arrays.copyOfRange(bytes, i, i + from.length), from)) {
+        assertEquals(-1, at, "the name must occur once in the recording");
+        at = i;
+      }
+    }
+    assertTrue(at >= 0, "the name is not in the recording as plain bytes");
+    bytes[at + 3] = 'A';
+    return Files.write(target, bytes);
+  }
+
   private static Path writeShapesRecording(Path target) throws Exception {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     try (Recording recording = Recordings.newRecording(out)) {
@@ -285,6 +394,10 @@ public class GeneratedUntypedParityTest {
                   .addField("doubles", Types.Builtin.DOUBLE, TypedFieldBuilder::asArray)
                   .addField("booleans", Types.Builtin.BOOLEAN, TypedFieldBuilder::asArray)
                   .addField("strings", Types.Builtin.STRING, TypedFieldBuilder::asArray));
+      // Metadata only, like the arrays. writeDuplicatesRecording renames the second field.
+      recording.registerEventType(
+          "test.Duplicates",
+          b -> b.addField("dupA", Types.Builtin.LONG).addField("dupB", Types.Builtin.BYTE));
       for (int n = 0; n < 5; n++) {
         final int k = n;
         recording.writeEvent(

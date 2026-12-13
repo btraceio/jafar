@@ -152,4 +152,99 @@ class RecordingStreamReaderVarintTest {
         new BufferedRecordingStreamReader(CustomByteBuffer.map(file(bytes), 7)),
         bytes.length);
   }
+
+  // ---- skipVarints: the stream ends where reading the same varints ends ----
+
+  /** A fresh reader over the given bytes; the four kinds the tests above read with. */
+  private interface Readers {
+    RecordingStreamReader open(byte[] bytes) throws IOException;
+  }
+
+  /** Position and remaining after an action, or the exception class with both. */
+  private static String after(RecordingStreamReader reader, Runnable action) {
+    String failure = "";
+    try {
+      action.run();
+    } catch (RuntimeException e) {
+      failure = e.getClass().getName() + " ";
+    }
+    return failure + "position=" + reader.position() + " remaining=" + reader.remaining();
+  }
+
+  /**
+   * @param rounds how many readers of the whole data to open, and of cut data half as many again. A
+   *     spliced reader maps one region per 7 bytes and a mapping lasts until its buffer is
+   *     collected, so its rounds are kept few: at 200 this test alone left over 64,000 regions
+   *     mapped and the test JVM died on the kernel's limit ({@code vm.max_map_count}, 65,530).
+   */
+  private static void assertSkipsAsItReads(String what, Readers readers, int rounds)
+      throws IOException {
+    List<Encoded> varints = varints();
+    byte[] bytes = bytes(varints);
+    Random random = new Random(7);
+    // whole data: skip a run from a random start, then the next varint must read right
+    for (int round = 0; round < rounds; round++) {
+      int from = random.nextInt(varints.size());
+      int count = random.nextInt(Math.min(40, varints.size() - from) + 1);
+      long offset = 0;
+      for (int i = 0; i < from; i++) {
+        offset += varints.get(i).length;
+      }
+      long skipped = 0;
+      for (int i = from; i < from + count; i++) {
+        skipped += varints.get(i).length;
+      }
+      RecordingStreamReader reader = readers.open(bytes);
+      try {
+        reader.position(offset);
+        reader.skipVarints(count);
+        assertEquals(offset + skipped, reader.position(), what + ": position, round " + round);
+        assertEquals(
+            bytes.length - offset - skipped, reader.remaining(), what + ": remaining, " + round);
+        if (from + count < varints.size()) {
+          assertEquals(
+              varints.get(from + count).value, reader.readVarint(), what + ": next, " + round);
+        }
+      } finally {
+        reader.close();
+      }
+    }
+    // data cut anywhere, and more varints asked for than there are: skipping stops, fails and
+    // leaves the reader exactly as reading one varint at a time does
+    for (int round = 0; round < rounds + rounds / 2; round++) {
+      byte[] cut = java.util.Arrays.copyOf(bytes, random.nextInt(Math.min(bytes.length, 400)));
+      int count = 1 + random.nextInt(120);
+      RecordingStreamReader read = readers.open(cut);
+      RecordingStreamReader skip = readers.open(cut);
+      try {
+        String expected =
+            after(
+                read,
+                () -> {
+                  for (int i = 0; i < count; i++) {
+                    read.readVarint();
+                  }
+                });
+        assertEquals(
+            expected,
+            after(skip, () -> skip.skipVarints(count)),
+            what + ": " + count + " varints of " + cut.length + " bytes");
+      } finally {
+        read.close();
+        skip.close();
+      }
+    }
+  }
+
+  @Test
+  void skippingEndsWhereReadingEnds() throws IOException {
+    assertSkipsAsItReads(
+        "wrap", b -> new BufferedRecordingStreamReader(CustomByteBuffer.wrap(b)), 200);
+    assertSkipsAsItReads(
+        "byte array", b -> new BufferedRecordingStreamReader(new ByteArrayByteBuffer(b)), 200);
+    assertSkipsAsItReads(
+        "mapped", b -> new RecordingStreamReader.MappedRecordingStreamReader(file(b)), 200);
+    assertSkipsAsItReads(
+        "spliced", b -> new BufferedRecordingStreamReader(CustomByteBuffer.map(file(b), 7)), 10);
+  }
 }

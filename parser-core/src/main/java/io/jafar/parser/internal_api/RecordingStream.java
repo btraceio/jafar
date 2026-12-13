@@ -364,6 +364,20 @@ public final class RecordingStream implements AutoCloseable {
   }
 
   /**
+   * Skips {@code n} variable-length integers: what {@code n} calls of {@link #readVarint()} do to
+   * the stream, without decoding the values.
+   *
+   * @param n how many varints to skip
+   */
+  public void skipVarints(long n) {
+    try {
+      reader.skipVarints(n);
+    } catch (RuntimeException e) {
+      throw translate(e, "read of a varint");
+    }
+  }
+
+  /**
    * Reads a boolean value from the stream.
    *
    * @return the boolean value

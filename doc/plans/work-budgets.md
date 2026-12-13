@@ -68,7 +68,7 @@ list lives once, in `io.jafar.testsupport.work.WorkProbes` (R7); this table mirr
 | `chunks.read` | E `StreamingChunkParser.readConstantPool(RecordingStream, ChunkHeader, ChunkParserListener)` | chunks whose metadata was accepted: their constant pools and events are read. `chunks.started - chunks.read` is the chunks a time range (or a listener) skipped |
 | `events.read` | C `ChunkParserListener.onEvent` in `StreamingChunkParser.processChunk` | event records (type id above 1) handed to the parser listener |
 | `events.decoded` | C `GenericValueReader.readValue(RecordingStream, MetadataClass)` in `EventStream.onEvent`; C `UntypedEventDeserializer.deserialize` in `EventStreamGenerated.onEvent`; C `MetadataClass.read(RecordingStream)` in `TypedJafarParserImpl$*.onEvent` | events whose payload was decoded, by the generic untyped reader, the generated untyped reader, or the typed parser. `events.read - events.decoded` is the events skipped without decoding |
-| `varints.read` | E `RecordingStream.readVarint()` | every varint read, from event headers, payloads, metadata and constant pools; the generated deserializers call it too |
+| `varints.read` | E `RecordingStream.readVarint()` | every varint decoded, from event headers, payloads, metadata and constant pools; the generated deserializers call it too. Varints passed over without decoding by `RecordingStream.skipVarints(long)` (the skip interpreter's runs of numeric fields, arrays of them, and the characters of a UTF-16 string) are not counted: one call covers any number of them |
 | `values.skipped` | E `TypeSkipper.skip(RecordingStream, TypeSkipper.Listener)` | values skipped by the skip interpreter: the fields before a header's start time, and every constant-pool entry while indexing (`skip(RecordingStream)` delegates here, so each skip counts once) |
 | `constants.indexed` | C `MetadataClass.skipDirect(RecordingStream)` in `CheckpointEvent.readConstantPools` | constant-pool entries located while the checkpoints are read |
 | `constants.decoded` | E `MutableConstantPool.decodeAsMap(long, long)`; C `MetadataClass.readPooled(RecordingStream)` in `MutableConstantPool.get(long)` | constant-pool entries decoded into a value, which happens lazily, on first use |
@@ -208,6 +208,11 @@ found no method readVarint()I of io/jafar/parser/internal_api/RecordingStream") 
   skipped a field by reading it byte by byte instead of as one varint would move `varints.read` only
   if it stops calling `readVarint`; a change confined to how generated code uses the stream's bytes is
   not counted. There is no bytes-read counter (section 3).
+- **Varints skipped in bulk.** `RecordingStream.skipVarints(long)` passes over a run of varints in
+  one call and no probe counts it, so `varints.read` fell when the skip interpreter started using it
+  (constant-pool indexing no longer contributes its numeric fields) and would not rise if a skip
+  scanned more bytes than it has to. `values.skipped` and `constants.indexed` still count the values
+  and entries skipped.
 - **Work in caches shared across chunks**, such as deserializer generation. Left out on purpose
   (section 6).
 - **Paths no cell exercises**: the `InputStream` parse, `JafarRecordedEvent`, the shells, hdump,

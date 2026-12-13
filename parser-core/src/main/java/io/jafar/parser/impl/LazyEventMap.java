@@ -3,29 +3,26 @@ package io.jafar.parser.impl;
 import java.util.AbstractMap;
 import java.util.AbstractSet;
 import java.util.Arrays;
-import java.util.HashMap;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Iterator;
-import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 /**
- * Lazy Map implementation for JFR events (Tier 2 optimization with ultra-lazy allocation).
+ * An unmodifiable event map over two parallel arrays: field names and field values, in metadata
+ * order.
  *
- * <p>This map defers ALL allocations until fields are actually accessed. Arrays are only created
- * when the map is first used, making count-only workloads allocation-free.
+ * <p>Generated untyped deserializers return it for events and nested structures. The names array is
+ * one constant per generated class, shared by every map of that type, so an event costs this object
+ * and one values array instead of a {@code HashMap}, its table and a node per field.
  *
- * <p>Expected benefits:
- *
- * <ul>
- *   <li>Count-only (no access): Zero allocations (arrays never created)
- *   <li>Sparse access (1-3 fields): 70-80% allocation reduction (no HashMap.Node allocations)
- *   <li>Full iteration: ~10% overhead (one-time HashMap materialization cost)
- * </ul>
- *
- * <p>This optimization targets the common use case where handlers only access a few fields per
- * event (e.g., filtering by timestamp, checking event type), and also handles count-only scenarios
- * efficiently.
+ * <p>{@link #get(Object)} is a linear search, which is cheaper than hashing for the field counts of
+ * JFR types. Iteration walks the arrays; no hash table is built. Like every {@link AbstractMap}
+ * that does not override {@code put}, the map rejects modification with {@link
+ * UnsupportedOperationException}.
  */
 public final class LazyEventMap extends AbstractMap<String, Object> {
   // Reference to the ArrayPool to extract arrays on demand
@@ -35,7 +32,6 @@ public final class LazyEventMap extends AbstractMap<String, Object> {
   // Cached arrays (created on first access)
   private String[] keys;
   private Object[] values;
-  private Map<String, Object> materializedMap;
 
   public LazyEventMap(LazyMapValueBuilder.ArrayPool pool, int size) {
     this.pool = pool;
@@ -72,35 +68,36 @@ public final class LazyEventMap extends AbstractMap<String, Object> {
 
   @Override
   public Object get(Object key) {
-    if (materializedMap != null) {
-      return materializedMap.get(key);
-    }
-
-    ensureArrays();
-
-    // Linear search for sparse access (fast for small field counts)
-    for (int i = 0; i < size; i++) {
-      if (Objects.equals(keys[i], key)) {
-        return values[i];
-      }
-    }
-    return null;
+    int i = indexOf(key);
+    return i < 0 ? null : values[i];
   }
 
   @Override
   public boolean containsKey(Object key) {
-    if (materializedMap != null) {
-      return materializedMap.containsKey(key);
-    }
+    return indexOf(key) >= 0;
+  }
 
+  /**
+   * Linear search: the maps are small, and the keys of a generated deserializer are interned
+   * constants, so a caller's literal usually matches by identity.
+   */
+  private int indexOf(Object key) {
     ensureArrays();
-
-    for (int i = 0; i < size; i++) {
-      if (Objects.equals(keys[i], key)) {
-        return true;
+    String[] k = keys;
+    int n = size;
+    for (int i = 0; i < n; i++) {
+      if (k[i] == key) {
+        return i;
       }
     }
-    return false;
+    if (key != null) {
+      for (int i = 0; i < n; i++) {
+        if (key.equals(k[i])) {
+          return i;
+        }
+      }
+    }
+    return -1;
   }
 
   @Override
@@ -109,21 +106,58 @@ public final class LazyEventMap extends AbstractMap<String, Object> {
   }
 
   @Override
+  public boolean isEmpty() {
+    return size == 0;
+  }
+
+  /**
+   * A view over the arrays, in field order. No hash table is built; iterating creates one entry
+   * object per field.
+   */
+  @Override
   public Set<Entry<String, Object>> entrySet() {
-    // Full iteration triggers materialization
-    materialize();
-    return materializedMap.entrySet();
+    ensureArrays();
+    return new AbstractSet<Entry<String, Object>>() {
+      @Override
+      public Iterator<Entry<String, Object>> iterator() {
+        return new Iterator<Entry<String, Object>>() {
+          private int next;
+
+          @Override
+          public boolean hasNext() {
+            return next < size;
+          }
+
+          @Override
+          public Entry<String, Object> next() {
+            if (next >= size) {
+              throw new NoSuchElementException();
+            }
+            int i = next++;
+            return new SimpleImmutableEntry<>(keys[i], values[i]);
+          }
+        };
+      }
+
+      @Override
+      public int size() {
+        return size;
+      }
+    };
+  }
+
+  @Override
+  public void forEach(BiConsumer<? super String, ? super Object> action) {
+    Objects.requireNonNull(action);
+    ensureArrays();
+    for (int i = 0; i < size; i++) {
+      action.accept(keys[i], values[i]);
+    }
   }
 
   @Override
   public Set<String> keySet() {
-    if (materializedMap != null) {
-      return materializedMap.keySet();
-    }
-
     ensureArrays();
-
-    // Return a set view without materializing the HashMap
     return new AbstractSet<String>() {
       @Override
       public Iterator<String> iterator() {
@@ -142,13 +176,9 @@ public final class LazyEventMap extends AbstractMap<String, Object> {
     };
   }
 
-  private void materialize() {
-    if (materializedMap == null) {
-      ensureArrays();
-      materializedMap = new HashMap<>(size);
-      for (int i = 0; i < size; i++) {
-        materializedMap.put(keys[i], values[i]);
-      }
-    }
+  @Override
+  public Collection<Object> values() {
+    ensureArrays();
+    return Collections.unmodifiableList(Arrays.asList(values).subList(0, size));
   }
 }

@@ -300,12 +300,27 @@ public final class TypeSkipper {
   private final int[] instructions;
 
   /**
+   * For each index, how many instructions from it on are varints ({@link Instructions#VARINT} or
+   * {@link Instructions#CP_ENTRY}) without a break; 0 where the instruction is not one. A run is
+   * skipped with one call. The slot after an {@link Instructions#ARRAY} holds a count, not an
+   * instruction, and is never used as a start; a run never reaches over it, because the {@code
+   * ARRAY} before it ends any run.
+   */
+  private final int[] varintRun;
+
+  /**
    * Constructs a new TypeSkipper with the specified instructions.
    *
    * @param instructions the array of skipping instructions
    */
   public TypeSkipper(int[] instructions) {
     this.instructions = instructions;
+    this.varintRun = new int[instructions.length];
+    for (int i = instructions.length - 1; i >= 0; i--) {
+      if (instructions[i] == Instructions.VARINT || instructions[i] == Instructions.CP_ENTRY) {
+        varintRun[i] = 1 + (i + 1 < instructions.length ? varintRun[i + 1] : 0);
+      }
+    }
   }
 
   /**
@@ -327,6 +342,19 @@ public final class TypeSkipper {
    */
   public void skip(RecordingStream stream, Listener listener) throws IOException {
     int i = 0;
+    if (listener == Listener.NOOP) {
+      // nobody is told about single instructions, so a run of varints is skipped in one call
+      while (i < instructions.length) {
+        int run = varintRun[i];
+        if (run > 0) {
+          stream.skipVarints(run);
+          i += run;
+        } else {
+          i = skipOne(i, stream);
+        }
+      }
+      return;
+    }
     while (i < instructions.length) {
       long from = stream.position();
       int next = skipOne(i, stream);
@@ -357,6 +385,11 @@ public final class TypeSkipper {
       throw new IOException("Implausible array length " + declared);
     }
     int count = (int) declared;
+    if (end > first && varintRun[first] >= end - first) {
+      // every part of an element is a varint: the whole array is count * parts of them
+      stream.skipVarints((long) count * (end - first));
+      return end;
+    }
     for (int j = 0; j < count; j++) {
       for (int k = first; k < end; ) {
         k = skipOne(k, stream);

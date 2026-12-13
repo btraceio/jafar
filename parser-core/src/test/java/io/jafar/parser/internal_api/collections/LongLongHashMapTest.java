@@ -121,4 +121,27 @@ public class LongLongHashMapTest {
     assertEquals(Long.MAX_VALUE, map.get(Long.MAX_VALUE));
     assertEquals(Long.MIN_VALUE, map.get(Long.MAX_VALUE - 1));
   }
+
+  /**
+   * The constant-pool index relies on this: when a recording repeats an entry id, the first offset
+   * recorded for it is the one kept.
+   */
+  @Test
+  public void testPutIfAbsentKeepsTheFirstValue() {
+    LongLongHashMap map = new LongLongHashMap(4);
+    assertTrue(map.putIfAbsent(1L, 100L));
+    assertFalse(map.putIfAbsent(1L, 200L));
+    assertEquals(100L, map.get(1L));
+    assertEquals(1, map.size());
+    // across a rehash: the capacity of 4 is passed several times over
+    for (long key = 2; key < 200; key++) {
+      assertTrue(map.putIfAbsent(key, key * 10));
+    }
+    for (long key = 2; key < 200; key++) {
+      assertFalse(map.putIfAbsent(key, -1L));
+      assertEquals(key * 10, map.get(key));
+    }
+    assertEquals(100L, map.get(1L));
+    assertEquals(199, map.size());
+  }
 }
