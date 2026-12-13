@@ -117,10 +117,10 @@ public class AdversarialOutcomeTest {
   }
 
   /**
-   * Lying chunk size field (+4 bytes): chunk 1's events run past its boundary (observed WARN "Event
-   * size 70 at position 405 exceeds chunk boundary, stopping") and the NEXT chunk header is misread
-   * — {@code ChunkHeader.<init>} rejects the garbage magic 20001. Delivered {@code IOException};
-   * legal escape, not pinned.
+   * Lying chunk size field (+4 bytes): chunk 1's events run past its boundary (which fails that
+   * chunk's own parse since broken event framing became an error) and the NEXT chunk header is
+   * misread — {@code ChunkHeader.<init>} rejects the garbage magic 20001. Delivered {@code
+   * IOException}; legal escape, not pinned.
    */
   @Test
   void badChunkOffsetsFailOnTheNextChunkHeader() {

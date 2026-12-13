@@ -385,6 +385,11 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   `OnError` that returns nil. Neither delivers the bad event, even partially.
   Pinned by `TestUndecodableEventIsReportedAndSkipped` here and
   `EventDecodeFailureTest` in `parser-core`.
+* **Broken event framing ends a chunk quietly by default.** An event whose size runs past its
+  chunk, or whose size or type varint is cut off by the end of the chunk, is reported through
+  `Options.OnError` and, when that is nil, ends the chunk with the events read so far. The Java
+  parsers fail the parse with an `IOException` naming the chunk and the position
+  (`BrokenEventFramingTest` in `parser-core`); pass `jfr.FailOnError` for the same here.
 * **Both reject a malformed recording with an error that names the defect; the checks are the
   same, the strictness is not.** The size, count, offset, nesting-depth and undeclared-type checks
   in `forEachChunk`, `readChunkHeader`, `readElement`, `readCheckpoints` and `readValue` have

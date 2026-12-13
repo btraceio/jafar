@@ -347,30 +347,47 @@ public final class StreamingChunkParser implements AutoCloseable {
       while (chunkStream.position() < chunkHeader.size) {
         long eventStartPos = chunkStream.position();
         chunkStream.mark(); // max 2 varints ahead
-        int eventSize;
+        // A chunk whose event framing is broken is not read to its end, so it fails: ending it
+        // here quietly (as this loop did, with a warning in the log) returned a part of the
+        // recording as if it were all of it.
+        long declaredSize;
         try {
-          eventSize = (int) chunkStream.readVarint();
+          declaredSize = chunkStream.readVarint();
         } catch (UncheckedIOException e) {
-          log.warn(
-              "Buffer underflow reading event size at position {}, stopping chunk", eventStartPos);
-          break;
+          throw new IOException(
+              "Chunk "
+                  + chunkCounter
+                  + ": the size of the event at position "
+                  + eventStartPos
+                  + " cannot be read; the chunk is damaged or cut short",
+              e.getCause());
         }
+        if (declaredSize > chunkHeader.size - eventStartPos) {
+          throw new IOException(
+              "Chunk "
+                  + chunkCounter
+                  + ": the event at position "
+                  + eventStartPos
+                  + " has size "
+                  + declaredSize
+                  + " and runs past the end of the chunk ("
+                  + chunkHeader.size
+                  + " bytes)");
+        }
+        // within the chunk, so within an int; zero or less is padding, read on from the next byte
+        int eventSize = (int) declaredSize;
         if (eventSize > 0) {
-          if (eventStartPos + eventSize > chunkHeader.size) {
-            log.warn(
-                "Event size {} at position {} exceeds chunk boundary, stopping",
-                eventSize,
-                eventStartPos);
-            break;
-          }
           long eventType;
           try {
             eventType = chunkStream.readVarint();
           } catch (UncheckedIOException e) {
-            log.warn(
-                "Buffer underflow reading event type at position {}, stopping chunk",
-                chunkStream.position());
-            break;
+            throw new IOException(
+                "Chunk "
+                    + chunkCounter
+                    + ": the type of the event at position "
+                    + eventStartPos
+                    + " cannot be read; the chunk is damaged or cut short",
+                e.getCause());
           }
           if (eventType > 1) { // skip metadata and checkpoint events
             long currentPos = chunkStream.position();

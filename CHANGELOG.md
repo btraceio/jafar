@@ -93,6 +93,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recording index instead of `$XDG_CACHE_HOME/jafar/event-counts`, which was written in place
 
 ### Fixed
+- **A JFR chunk whose event framing is broken fails the parse.** When an event's size ran past the
+  end of its chunk, or the chunk ended inside an event's size or type, the chunk parser logged a
+  warning, ended the chunk there and returned normally: a typed or untyped parse, `countEvents`,
+  the index builder and every shell query delivered the events read so far as if they were the
+  whole recording (on one damaged recording, 24 of 80 `jdk.CPULoad` events and exit status 0). It
+  is now an `IOException` naming the chunk and the position, for example `Chunk 1: the event at
+  position 3127 has size 5 and runs past the end of the chunk (3128 bytes)`. A zero event size is
+  still read over as padding. The Go parser is unchanged: it reports the same conditions through
+  `Options.OnError` and ignores them when that is nil
 - **The generated untyped JFR reader on a damaged recording.** The reader a parse uses whenever
   `parser-codegen` is on the classpath did not refuse four kinds of damage the way the generic
   reader does. An array length was used unchecked, so a corrupt one ended the parse with
