@@ -206,6 +206,11 @@ chunks    per chunk: order u4 | offset u8 | size u8 | startNanos u8 | durationNa
 trailer   CRC-32 of everything above u4
 ```
 
+Format version 2 (2026-12-13, section 16.4) adds the flag bit 0, *partial*: the index covers the
+finished chunks of a recording still being written, and `recordingSize` is the end of its last
+finished chunk. Other flag bits are refused. A version-1 file is refused as another format version
+and rebuilt.
+
 At the measured density this is about 3.4 KB per chunk, 0.06% of the file (section 3.3).
 
 Location (decision O2): by default `$XDG_CACHE_HOME/jafar/jfr-index/<digest>.jfri`, else
@@ -238,6 +243,8 @@ constant-pool offsets, and the parser refuses it (`StreamingChunkParser.java:299
 with no duration cannot be pruned (`ChunkPruning.java:50-52`). Rule: never write an index when any
 chunk has `duration == 0` or the chunk sizes do not add up to the file size. A file that grows
 changes size and mtime and misses. Extending an index by the chunks appended since is phase 4.
+Amended by phase 4 (section 16.4, "Extension as built"): a recording whose last chunk is
+unfinished gets a partial index of its finished chunks, and a grown file's index is extended.
 
 ### 7.3 Concurrency
 
@@ -454,6 +461,41 @@ of the data (a header-only chunk keeps each parser's old handling).
 The parse reads every chunk before it. An unfinished chunk followed by another chunk, and a
 finished chunk cut off (duration and file state say finished), stay errors with their old
 messages.
+
+**Extension as built (2026-12-13), P2 (a) and P4 (a).** `formatVersion` 2 with flag bit 0,
+*partial* (section 6). `RecordingIndex.Fingerprint` stops at an unfinished tail (the
+`isUnfinishedTail` rule of P1): the tail is neither counted nor digested, and the SHA-256 after
+each chunk is kept (`MessageDigest.clone()`), so the digest of any prefix is at hand.
+
+- *Answering.* When the index is partial or the file has an unfinished tail, an index answers when
+  its chunks are exactly the file's finished chunks: count, positions, sizes and header digest.
+  Size and mtime are not compared, since the unfinished chunk changes both. A complete index of
+  chunks that are now followed by an unfinished chunk therefore still answers: the parse reads
+  exactly those chunks (P1). A partial index of a file that has since finished does not.
+- *Extending.* `RecordingIndex.isPrefixOf(fingerprint)`: same builder, fewer chunks than the
+  file's finished chunks, and the same positions, sizes and prefix digest.
+  `UntypedJafarParser.buildIndex(RecordingIndex prefix)` checks it against the fingerprint taken
+  before the parse; when it holds, `onChunkStart` returns `false` for chunks 1 to N (they end as
+  skipped and no event of theirs is visited) and their `ChunkStats` come from the prefix.
+  Otherwise the whole file is read. A live file's fingerprints before and after the parse must
+  agree on the finished chunks only.
+- *Store.* `RecordingIndexStore` returns `EXTENDABLE`, with the stored index, where it returned
+  `STALE` and the prefix check passes. `IndexedCounts` (the counting pass) and the `index` command
+  extend from it and store the result; a partial index is stored like a complete one.
+- *Tests.* `IndexExtensionTest` (parser-core): the extended index equals a full build for "A" grown
+  to "A B" and "A B A" (tck-test.jfr's chunks); a prefix whose first chunk claims twice its events
+  keeps that claim, chunk 1 ends skipped, and the events visited are exactly chunk 2's; a changed
+  chunk header, another first chunk, an equal chunk count and a shrunk file are not extended; a
+  partial index of a file ending in async-profiler's placeholder survives the codec, answers while
+  the placeholder grows and the mtime moves, and is extended when a chunk finishes and when the
+  recording finishes. `RecordingIndexStoreTest`: `EXTENDABLE` from the store, the `index`
+  command and the counting pass extend and store, a partial index is stored and extended. Each of
+  the four mechanisms (reuse, the prefix check before reuse, the skip of reused chunks, the live
+  comparison) was reverted once and a named test failed.
+- *Not done.* The work-counter budget cell of 16.5 (the listener check above stands in for it);
+  a Jazzer seed with a placeholder chunk; a parse racing a writer that finishes a chunk mid-parse
+  (the before/after comparison then fails the build with "changed while it was being indexed", by
+  reasoning, not by a test). Go has no recording index, so there is nothing to port.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|

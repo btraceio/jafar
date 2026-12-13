@@ -51,7 +51,12 @@ public final class IndexedCounts {
       if (index.isPresent()) {
         LOG.debug("Event counts of {} answered by the index in {}", recording, lookup.origin());
       } else {
-        index = buildAndStore(recording, context, store);
+        index =
+            buildAndStore(
+                recording,
+                context,
+                store,
+                lookup.status() == RecordingIndexStore.Status.EXTENDABLE ? lookup.index() : null);
       }
       if (index.isPresent()) {
         return select(index.get().counts(), types);
@@ -93,21 +98,39 @@ public final class IndexedCounts {
    * @throws Exception if the recording cannot be read
    */
   public static RecordingIndex build(Path recording, ParsingContext context) throws Exception {
+    return build(recording, context, null);
+  }
+
+  /**
+   * {@link #build(Path, ParsingContext)}, reusing the chunks of {@code prefix} when it is an index
+   * of the recording's first chunks ({@link RecordingIndex#isPrefixOf}): only the chunks after them
+   * are read.
+   *
+   * @param recording the recording
+   * @param context the parsing context
+   * @param prefix an earlier index of the recording, or {@code null}
+   * @return the index
+   * @throws Exception if the recording cannot be read
+   */
+  public static RecordingIndex build(Path recording, ParsingContext context, RecordingIndex prefix)
+      throws Exception {
     try (UntypedJafarParser parser = context.newUntypedParser(recording)) {
-      return parser.buildIndex();
+      return parser.buildIndex(prefix);
     }
   }
 
   /**
-   * Builds {@code recording}'s index in one header pass and stores it (when it describes a finished
-   * recording; see {@link RecordingIndexStore#save}). Empty when the pass could not give an index,
-   * for instance because the file changed under it; the caller then counts without one.
+   * Builds {@code recording}'s index in one header pass and stores it (when it describes the file;
+   * see {@link RecordingIndexStore#save}), reading only the chunks after {@code prefix}'s when it
+   * is an earlier index of the recording's first chunks. Empty when the pass could not give an
+   * index, for instance because the file changed under it; the caller then counts without one.
    */
   private static Optional<RecordingIndex> buildAndStore(
-      Path recording, ParsingContext context, RecordingIndexStore store) throws Exception {
+      Path recording, ParsingContext context, RecordingIndexStore store, RecordingIndex prefix)
+      throws Exception {
     RecordingIndex index;
     try (UntypedJafarParser parser = context.newUntypedParser(recording)) {
-      index = parser.buildIndex();
+      index = parser.buildIndex(prefix);
     } catch (IOException e) {
       LOG.debug("No recording index built for {}: {}", recording, e.getMessage());
       return Optional.empty();

@@ -254,6 +254,17 @@ recording with the Jafar parser). Counting passes that read every event header a
 without a filter, the summaries, `ask`'s inventory) build and store the index on the way, so
 `index` is only needed to build it ahead of time, or to write a sidecar.
 
+**Recordings that grow.** A recording still being written (an async-profiler file during
+profiling, or a JVM chunk before its first metadata) is read up to its unfinished last chunk, and
+its index is *partial*: it covers the finished chunks, says so in its summary
+(`partial (the recording is still being written)`), and keeps answering while only the unfinished
+chunk grows, whatever the size and modification time. When more chunks are finished, or chunks
+are appended to a finished recording, `index status` shows `EXTENDABLE (covers the first N of M
+finished chunks)`: the stored index no longer answers, and `index` or the next counting pass
+reads only the new chunks and stores the extended index. The earlier chunks are trusted on their
+headers (position, size and the SHA-256 of their 68 header bytes), not reread. Index files written
+before format version 2 are read as `CORRUPT` and rebuilt once.
+
 Settings (Java system properties: `java -D<name>=<value> -jar ...`, or `JAVA_TOOL_OPTIONS` for an
 installed launcher):
 

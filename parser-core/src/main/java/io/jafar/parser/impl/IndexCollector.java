@@ -33,6 +33,31 @@ final class IndexCollector {
   /** Chunks that ended without their events being read, by order. */
   private final Map<Integer, Boolean> skipped = new ConcurrentHashMap<>();
 
+  /**
+   * The index whose chunks this parse reuses instead of reading: chunks 1 to its chunk count are
+   * skipped in {@code onChunkStart} and their statistics taken from it. {@code null} for a full
+   * build.
+   */
+  private final RecordingIndex prefix;
+
+  IndexCollector() {
+    this(null);
+  }
+
+  /**
+   * A collector that reuses {@code prefix}'s chunks, for extending an index of a file that grew.
+   *
+   * @param prefix the index of the file's first chunks, or {@code null}
+   */
+  IndexCollector(RecordingIndex prefix) {
+    this.prefix = prefix;
+  }
+
+  /** How many leading chunks come from {@link #prefix} instead of the parse. */
+  private int reused() {
+    return prefix == null ? 0 : prefix.chunks().size();
+  }
+
   /** One event type's numbers in one chunk. Confined to the chunk's thread. */
   static final class TypeStats {
     final String name;
@@ -150,6 +175,13 @@ final class IndexCollector {
 
       @Override
       public boolean onChunkStart(ParserContext context, int chunkIndex, ChunkHeader header) {
+        if (chunkIndex <= reused()) {
+          // Taken from the prefix index: nothing of this chunk past its header is read
+          if (delegate != null) {
+            delegate.onChunkStart(context, chunkIndex, header);
+          }
+          return false;
+        }
         context.put(Chunk.class, new Chunk(IndexCollector.this, header));
         return delegate == null || delegate.onChunkStart(context, chunkIndex, header);
       }
@@ -209,13 +241,20 @@ final class IndexCollector {
               + " were not read (the parse was aborted or a listener skipped them)");
     }
     int count = fingerprint.chunkCount();
-    if (finished.size() != count) {
+    int reused = reused();
+    if (finished.size() != count - reused) {
       throw new IOException(
-          "no index: " + finished.size() + " chunk(s) parsed, " + count + " in the file");
+          "no index: "
+              + finished.size()
+              + " chunk(s) parsed, "
+              + (count - reused)
+              + " in the file after the "
+              + reused
+              + " reused");
     }
     List<ChunkStats> chunks = new ArrayList<>(count);
     for (int i = 0; i < count; i++) {
-      ChunkStats chunk = finished.get(i + 1);
+      ChunkStats chunk = i < reused ? prefix.chunks().get(i) : finished.get(i + 1);
       if (chunk == null
           || chunk.offset() != fingerprint.chunkOffset(i)
           || chunk.size() != fingerprint.chunkSize(i)) {
@@ -223,11 +262,15 @@ final class IndexCollector {
       }
       chunks.add(chunk);
     }
+    boolean partial = fingerprint.hasUnfinishedTail();
+    long covered =
+        count == 0 ? 0 : fingerprint.chunkOffset(count - 1) + fingerprint.chunkSize(count - 1);
     return new RecordingIndex(
-        fingerprint.size(),
+        partial ? covered : fingerprint.size(),
         fingerprint.mtimeMillis(),
         fingerprint.chunkHeaderDigest(),
         RecordingIndex.currentBuilder(),
-        chunks);
+        chunks,
+        partial);
   }
 }

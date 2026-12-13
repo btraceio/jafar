@@ -145,16 +145,105 @@ class RecordingIndexStoreTest {
     assertNotNull(System.getProperty(RecordingIndexStore.DIR_PROPERTY), "set by build.gradle");
   }
 
+  /**
+   * An appended chunk: the index no longer answers, but it is the file's first chunks, so the
+   * lookup offers it for extension (format version 2) and the {@code index} command extends it.
+   */
   @Test
-  void anAppendedChunkIsStale() throws Exception {
+  void anAppendedChunkMakesTheIndexExtendable() throws Exception {
     RecordingIndex index = saved();
     byte[] original = Files.readAllBytes(recording);
     try (OutputStream out = Files.newOutputStream(recording, StandardOpenOption.APPEND)) {
       out.write(original, 0, (int) index.chunks().get(0).size());
     }
     Files.setLastModifiedTime(recording, mtime);
-    assertMiss(Status.STALE, "appended chunk");
+    RecordingIndexStore.Lookup lookup = store.lookup(recording);
+    assertEquals(Status.EXTENDABLE, lookup.status(), lookup.toString());
+    assertEquals(index, lookup.index());
+    assertEquals("covers the first 2 of 3 finished chunks", lookup.detail());
+    assertTrue(lookup.valid().isEmpty());
+    assertTrue(store.find(recording).isEmpty());
+
+    IndexCommands.BuildOutcome outcome = IndexCommands.build(recording, false, store);
+    assertTrue(outcome.ok(), outcome.toString());
+    assertEquals("built", outcome.action());
+    assertEquals("EXTENDABLE, covers the first 2 of 3 finished chunks", outcome.detail());
+    assertEquals(build(recording), outcome.index());
+    assertEquals(Status.VALID, store.lookup(recording).status());
     assertCountsAreTheScans();
+  }
+
+  /** Counting events extends an extendable index and stores the result. */
+  @Test
+  void countingExtendsAnExtendableIndex() throws Exception {
+    RecordingIndex index = saved();
+    byte[] original = Files.readAllBytes(recording);
+    try (OutputStream out = Files.newOutputStream(recording, StandardOpenOption.APPEND)) {
+      out.write(original, 0, (int) index.chunks().get(0).size());
+    }
+    assertEquals(Status.EXTENDABLE, store.lookup(recording).status());
+    assertCountsAreTheScans();
+    RecordingIndexStore.Lookup after = store.lookup(recording);
+    assertEquals(Status.VALID, after.status(), after.toString());
+    assertEquals(build(recording), after.index());
+  }
+
+  /**
+   * A recording still being written (it ends in async-profiler's placeholder chunk): its partial
+   * index is stored and answers while the unfinished chunk grows, is offered for extension when a
+   * chunk finishes, and the extension is stored.
+   */
+  @Test
+  void aPartialIndexOfARecordingBeingWrittenIsStoredAndExtended() throws Exception {
+    byte[] original = Files.readAllBytes(recording);
+    int first = (int) ByteBuffer.wrap(original).getLong(8);
+    Files.write(recording, concat(original, placeholder(0)));
+    RecordingIndex live = build(recording);
+    assertTrue(live.isPartial());
+    assertTrue(store.save(recording, live));
+    assertEquals(Status.VALID, store.lookup(recording).status());
+
+    Files.write(recording, concat(original, placeholder(4096)));
+    RecordingIndexStore.Lookup growing = store.lookup(recording);
+    assertEquals(Status.VALID, growing.status(), growing.toString());
+    assertEquals(live, growing.index());
+
+    Files.write(recording, concat(original, Arrays.copyOf(original, first), placeholder(10)));
+    RecordingIndexStore.Lookup grown = store.lookup(recording);
+    assertEquals(Status.EXTENDABLE, grown.status(), grown.toString());
+    IndexCommands.BuildOutcome outcome = IndexCommands.build(recording, false, store);
+    assertTrue(outcome.ok(), outcome.toString());
+    assertTrue(outcome.index().isPartial());
+    assertEquals(3, outcome.index().chunks().size());
+    assertEquals(Status.VALID, store.lookup(recording).status());
+  }
+
+  private static byte[] concat(byte[]... parts) {
+    int n = 0;
+    for (byte[] part : parts) {
+      n += part.length;
+    }
+    byte[] out = new byte[n];
+    int at = 0;
+    for (byte[] part : parts) {
+      System.arraycopy(part, 0, out, at, part.length);
+      at += part.length;
+    }
+    return out;
+  }
+
+  /** async-profiler's placeholder chunk (v4.1 {@code writeHeader}) and {@code payload} bytes. */
+  private static byte[] placeholder(int payload) {
+    byte[] chunk = new byte[68 + payload];
+    ByteBuffer h = ByteBuffer.wrap(chunk);
+    h.put(new byte[] {'F', 'L', 'R', 0});
+    h.putShort(4, (short) 2);
+    h.putLong(8, 1024L * 1024 * 1024);
+    h.putLong(32, 1_700_000_000_000_000_000L);
+    h.putLong(48, 1L);
+    h.putLong(56, 1_000_000_000L);
+    h.putInt(64, 1);
+    return chunk;
   }
 
   @Test

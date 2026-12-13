@@ -91,6 +91,9 @@ public final class IndexCommands {
         m.put("eventTypes", index.counts().size());
         m.put("events", totalEvents(index));
         m.put("builder", index.builder());
+        if (index.isPartial()) {
+          m.put("partial", true);
+        }
       }
       if ("built".equals(action)) {
         m.put("buildMillis", millis);
@@ -128,7 +131,11 @@ public final class IndexCommands {
     } else {
       long start = System.nanoTime();
       try {
-        index = IndexedCounts.build(recording, ParsingContext.create());
+        index =
+            IndexedCounts.build(
+                recording,
+                ParsingContext.create(),
+                cached.status() == Status.EXTENDABLE ? cached.index() : null);
       } catch (Exception e) {
         return new BuildOutcome(false, "failed", null, null, null, 0, "cannot build: " + e);
       }
@@ -201,10 +208,11 @@ public final class IndexCommands {
   static String summary(RecordingIndex index) {
     return String.format(
         Locale.ROOT,
-        "%d chunks, %d event types, %d events",
+        "%d chunks, %d event types, %d events%s",
         index.chunks().size(),
         index.counts().size(),
-        totalEvents(index));
+        totalEvents(index),
+        index.isPartial() ? ", partial (the recording is still being written)" : "");
   }
 
   private static long totalEvents(RecordingIndex index) {

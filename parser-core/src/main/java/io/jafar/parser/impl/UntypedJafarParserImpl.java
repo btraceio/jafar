@@ -252,13 +252,20 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
 
   @Override
   public RecordingIndex buildIndex() throws IOException {
+    return buildIndex(null);
+  }
+
+  @Override
+  public RecordingIndex buildIndex(RecordingIndex prefix) throws IOException {
     if (path == null) {
       // An index answers for a file whose size, modification time and chunk headers it recorded.
       throw new UnsupportedOperationException(
           "A recording held in memory has no file to build an index for");
     }
     RecordingIndex.Fingerprint before = RecordingIndex.fingerprint(path);
-    IndexCollector collector = new IndexCollector();
+    // A prefix that is not this file's first chunks is not trusted: the whole file is read
+    IndexCollector collector =
+        new IndexCollector(prefix != null && prefix.isPrefixOf(before) ? prefix : null);
     HandlerRegistration<?> registration =
         addHeaderHandler(
             new HeaderHandler(type -> true, (type, size, startTime, ctl) -> {}, true, collector));
@@ -268,7 +275,11 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
       registration.close();
     }
     RecordingIndex.Fingerprint after = RecordingIndex.fingerprint(path);
-    if (!before.equals(after)) {
+    // A recording still being written grows in its unfinished chunk during the parse; the index
+    // covers only the finished chunks, which must not have changed
+    boolean unchanged =
+        before.hasUnfinishedTail() ? before.sameFinishedChunks(after) : before.equals(after);
+    if (!unchanged) {
       throw new IOException("no index: " + path + " changed while it was being indexed");
     }
     return collector.result(before);

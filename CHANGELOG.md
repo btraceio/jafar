@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `markedUnfinished()`, `isUnfinishedTail(long)`, on the file and `InputStream` paths; Go:
   `Parser.UnfinishedChunk()`, `ChunkHeader.FileState()`, `MarkedUnfinished()`. An unfinished
   chunk followed by another chunk, and a finished chunk cut off, are still errors.
+- **Recording indexes follow recordings that grow (index format version 2).** The index of a
+  recording still being written covers its finished chunks (`RecordingIndex.isPartial()`, flag
+  bit 0 of the file) and keeps answering while only the unfinished last chunk grows. When chunks
+  are finished or appended, the stored index is extended by the new chunks instead of rebuilt:
+  `UntypedJafarParser.buildIndex(RecordingIndex prefix)` (a default method that throws
+  `UnsupportedOperationException`, like `buildIndex()`), `RecordingIndex.isPrefixOf(Fingerprint)`,
+  and the `EXTENDABLE` status of `RecordingIndexStore`, which `index`, `index status` and the
+  counting passes use. The earlier chunks are trusted on their chunk headers, not reread. Index
+  files of format version 1 are refused as `CORRUPT` and rebuilt once.
 - **Profiles can be parsed from memory, for servers that receive them over the network.** All
   additions; nothing existing changes.
   - JFR: `ParsingContext.newTypedParser(ByteBuffer)`, `newUntypedParser(ByteBuffer)` and

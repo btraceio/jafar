@@ -1227,7 +1227,10 @@ with events in it, the number of events, the smallest and largest `startTime` (t
 never the chunk's header bounds: an event can start long before its chunk) and the bytes they take.
 The shells and jafar-mcp keep one per recording in the user cache directory and use it while it
 still describes the file: same size, modification time and chunk headers, built by the running
-Jafar version. Commands and settings: [Usage](Usage.md#the-recording-index).
+Jafar version. For a recording still being written, the index covers its finished chunks and
+answers while only the unfinished last chunk grows; an index of a recording that has since grown
+is extended by the new chunks instead of rebuilt. Commands and settings:
+[Usage](Usage.md#the-recording-index).
 
 What a valid index does to a query on `events/`:
 
