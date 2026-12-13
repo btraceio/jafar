@@ -67,6 +67,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generator (249,443 to 255,300 B/op build time, 736,880 to 742,677 B/op runtime) at a throughput
   within the error of the old one. **Visible difference:** two frames with the same content are
   now the same object (`==`), across traces of one chunk; the values they return are unchanged.
+- **The pprof reader parses 10 to 30% faster and allocates 25 to 58% less.** It reads the file
+  once instead of opening it two or three times, no longer doubles a decompression buffer that
+  the gzip trailer had sized exactly (which copied the whole profile once more), and reads the
+  string table first so that every record is built once. A 5 KB gzip profile parses in 52 µs
+  instead of 70 and allocates 75 KB instead of 179 KB; a 150,000-sample profile parses in 21.0 ms
+  instead of 29.9 uncompressed and 56.2 ms instead of 63.2 as gzip, where decompression is 38 ms of
+  it. Profiles read, and the error for a file that cannot be, are the same (differential test
+  against the previous reader). Figures and method:
+  [pprof-parser/bench/2026-12-13/REPORT.md](pprof-parser/bench/2026-12-13/REPORT.md)
 - **The OTLP reader parses 1.7 to 3.6 times faster and allocates 45 to 79% less.** `OtlpReader`
   decodes each varint once, builds no intermediate object per message, and keeps a sample's
   values, timestamps and attribute indices, and a stack's location indices, in lists over

@@ -61,6 +61,13 @@ test {
     // the gate; the fixture is built by the test, so there is no fixture file to declare.
     systemProperty 'jafar.alloc.budgets', allocationBudgetsFile.absolutePath
     inputs.file allocationBudgetsFile
+    // PprofReaderDifferentialTest reads the real profiles kept with the shell's tests.
+    def realProfiles = rootProject.file('pprof-shell/src/test/resources/real')
+    systemProperty 'jafar.pprof.real', realProfiles.absolutePath
+    inputs.dir realProfiles
+    // The differential test compares exception messages; without this flag HotSpot drops the
+    // message of an exception thrown often from compiled code.
+    jvmArgs '-XX:-OmitStackTraceInFastThrow'
 }
 
 // JMH benchmark task
@@ -75,6 +82,20 @@ tasks.register('jmh', JavaExec) {
     if (project.hasProperty('jmhArgs')) {
         setArgs(Arrays.asList(project.jmhArgs.split(' ')))
     }
+}
+
+// Parse benchmark: PprofReader, or with -Preader=reference the reader it replaced. Results and
+// how to read them: pprof-parser/bench/2026-12-13/REPORT.md.
+tasks.register('bench', JavaExec) {
+    group = 'verification'
+    description = 'Times the pprof reader on real and built profiles'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.jafar.pprof.internal.PprofParseBench'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    jvmArgs '-Xms2g', '-Xmx2g', '-XX:+UseSerialGC'
+    args rootProject.file('pprof-shell/src/test/resources/real').absolutePath,
+        layout.buildDirectory.dir('bench').get().asFile.absolutePath,
+        (findProperty('reader') ?: 'new')
 }
 
 javadoc {
