@@ -7,50 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.31.0] - 2026-12-13
+
+The shell plane: `jafar-shell` (the app), `jfr-shell-jdk` and `jfr-shell-jafar`. The app embeds
+the updated shell-core and the core plane's parser 0.31.0 (`parser-core`, `parser-codegen`,
+`tools`, whose changes are listed under core/v0.31.0); the jar's `Embedded-Modules` manifest
+attribute names each embedded module and version.
+
 ### Added
-- **A recording that is still being written can be read.** Its finished chunks are parsed and its
-  unfinished last chunk is skipped with a warning, where the whole parse used to fail ("declares
-  size 1073741824 but only N byte(s) are left" on an async-profiler file during profiling). A
-  chunk is unfinished when its header has no duration or a non-zero file-state byte (the marks
-  async-profiler's placeholder header and the JVM leave until the chunk is finished) and it either
-  runs past the end of the file or has a payload but no metadata or constant-pool offset and
-  ends at the end of the file. Java: `ChunkParserListener.onUnfinishedChunk`, `ChunkHeader.fileState`,
-  `markedUnfinished()`, `isUnfinishedTail(long)`, on the file and `InputStream` paths; Go:
-  `Parser.UnfinishedChunk()`, `ChunkHeader.FileState()`, `MarkedUnfinished()`. An unfinished
-  chunk followed by another chunk, and a finished chunk cut off, are still errors.
-- **Recording indexes follow recordings that grow (index format version 2).** The index of a
-  recording still being written covers its finished chunks (`RecordingIndex.isPartial()`, flag
-  bit 0 of the file) and keeps answering while only the unfinished last chunk grows. When chunks
-  are finished or appended, the stored index is extended by the new chunks instead of rebuilt:
-  `UntypedJafarParser.buildIndex(RecordingIndex prefix)` (a default method that throws
-  `UnsupportedOperationException`, like `buildIndex()`), `RecordingIndex.isPrefixOf(Fingerprint)`,
-  and the `EXTENDABLE` status of `RecordingIndexStore`, which `index`, `index status` and the
-  counting passes use. The earlier chunks are trusted on their chunk headers, not reread. Index
-  files of format version 1 are refused as `CORRUPT` and rebuilt once.
-- **Profiles can be parsed from memory, for servers that receive them over the network.** All
-  additions; nothing existing changes.
-  - JFR: `ParsingContext.newTypedParser(ByteBuffer)`, `newUntypedParser(ByteBuffer)` and
-    `newUntypedParser(ByteBuffer, UntypedStrategy)` parse the bytes between the buffer's position
-    and limit, heap or direct, in place: no temporary file, no mapping that stays until a garbage
-    collection, no copy. The caller's position, limit and byte order are left as given. The buffer
-    must not change while the parser or values obtained from it are in use. Compressed input is
-    refused with the format named, as for a file; `buildIndex()` on such a parser throws
-    `UnsupportedOperationException` (an index is of a file). The three are default methods that
-    throw `UnsupportedOperationException`, so an existing implementation of `ParsingContext`
-    keeps compiling; contexts from `ParsingContext.create()` implement them.
+- **Stored recording indexes are extended, not rebuilt, as a recording grows (core/v0.31.0's
+  index format version 2).** `RecordingIndexStore` reports `EXTENDABLE` when chunks were finished
+  or appended since the index was built, and `index`, `index status` and the counting passes then
+  index only the new chunks. The index of a recording still being written covers its finished
+  chunks; `index` says ", partial (the recording is still being written)" and its JSON output has
+  `"partial": true`. Index files of format version 1 are rebuilt once.
+- **pprof and OTLP profiles can be parsed from memory, for servers that receive them over the
+  network.** All additions; nothing existing changes.
   - pprof: `PprofParser.parse(byte[])` and `parse(InputStream)`, gzipped or not, as `parse(Path)`
     detects it. The stream is read to its end and not closed; a gzipped stream is inflated as it
     is read, so the compressed bytes are never held whole.
   - OTLP profiles: `OtlpParser.parse(byte[])` and `parse(InputStream)` (read to its end, not
     closed).
-- **Recording index (phases 1 and 2 of [the sidecar index design](doc/plans/jfr-sidecar-index.md)).**
-  `UntypedJafarParser.buildIndex()` builds per-chunk statistics of a recording in one pass over
-  the event headers: each chunk's position and timing, and per event type the count, the real
-  smallest and largest `startTime` (the events' own, never the chunk's bounds) and the bytes.
-  `RecordingIndex` writes and reads them in a checksummed binary format, and
-  `withIndex(RecordingIndex)` makes a parse skip the chunks that hold no event its type-filtered
-  handlers want, by type and by both bounds of a start-time range. The shells and jafar-mcp keep
-  one index per recording under `$XDG_CACHE_HOME/jafar/jfr-index` (else
+- **The shells and jafar-mcp use a recording index (core/v0.31.0's `RecordingIndex`, phases 1
+  and 2 of [the sidecar index design](doc/plans/jfr-sidecar-index.md)).** They keep one index per
+  recording under `$XDG_CACHE_HOME/jafar/jfr-index` (else
   `~/.cache/jafar/jfr-index`; `-Djafar.index.dir` overrides it), never beside the recording; it
   answers only while the file's size, modification time and chunk headers, and the Jafar build,
   are those it was built for, and only from a directory and file the user owns that nobody else can
@@ -59,11 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer from a valid index and build it when there is none; every JfrPath query on named types
   skips chunks by it. Results are the same as without an index (differential tests on every JFR
   fixture in the repository, both untyped readers). `-Djafar.index=false` turns it off. The
-  `index` commands and the `jfr_open` argument are phase 3, below. The index
-  reader accepts only what the writer produces: a type with one start time known and the other
-  not is refused by the reader itself, and so is a type name or builder string in a non-canonical
-  modified UTF-8 form (a raw zero byte or an overlong encoding), which it used to accept and then
-  write back as different bytes; both found by fuzzing the decoder past the index's checksum
+  `index` commands and the `jfr_open` argument are phase 3, below.
 - **Recording index, phase 3.** `jfr-shell index [--sidecar] <recording>` builds a recording's
   index (or keeps a valid one) in the user cache and says what it did; `jfr-shell index status
   <recording>` shows which index a query would use, why the cache or the sidecar does not answer,
@@ -103,6 +79,126 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   20 paths 1,414 → 508 ms, approximate retained sizes 1,130 → 785 ms, full dominator tree
   1,375 → 994 ms, hybrid dominators 2,131 → 1,557 ms. Answers are unchanged; method and figures
   in `hdump-parser/bench/2026-12-13/INDEXED-REPORT.md`.
+- **The pprof reader parses 10 to 30% faster and allocates 25 to 58% less.** It reads the file
+  once instead of opening it two or three times, no longer doubles a decompression buffer that
+  the gzip trailer had sized exactly (which copied the whole profile once more), and reads the
+  string table first so that every record is built once. A 5 KB gzip profile parses in 52 µs
+  instead of 70 and allocates 75 KB instead of 179 KB; a 150,000-sample profile parses in 21.0 ms
+  instead of 29.9 uncompressed and 56.2 ms instead of 63.2 as gzip, where decompression is 38 ms of
+  it. Profiles read, and the error for a file that cannot be, are the same (differential test
+  against the previous reader). Figures and method:
+  [pprof-parser/bench/2026-12-13/REPORT.md](pprof-parser/bench/2026-12-13/REPORT.md)
+- **The OTLP reader parses 1.7 to 3.6 times faster and allocates 45 to 79% less.** `OtlpReader`
+  decodes each varint once, builds no intermediate object per message, and keeps a sample's
+  values, timestamps and attribute indices, and a stack's location indices, in lists over
+  primitive arrays instead of boxed ones. On a 150,000-sample profile a parse went from 41.5 to
+  11.6 ms and from 139.8 to 29.0 MB allocated, and the parsed profile holds 25.2 MB instead of
+  57.5 MB; a 21 KB `jfrconv` file went from 51.8 to 28.4 µs. A query's pass over the samples no
+  longer allocates. The `OtlpProfile` API and every value read are unchanged, as is what a
+  malformed file does: the previous reader is kept in the tests and both are compared on the real
+  fixtures and 20,000 mutations of them. Method and all figures:
+  [otlp-parser/bench/2026-12-12/REPORT.md](otlp-parser/bench/2026-12-12/REPORT.md)
+- **Compare weighs JFR samples by their weight fields (decision D6,
+  [sample weights](doc/plans/sample-weights.md)).** `jfr-shell compare`, `jafar-shell compare`,
+  `jfr_compare` and `profile_compare`:
+  - read async-profiler's `profiler.WallClockSample` as a wall-clock sampler, with its `samples`
+    field (the samples folded into one event) as weight and count, and pick it when a recording has
+    no other execution sample type. `ap-wall.jfr` (296 events) gives 945 samples, the count and
+    frame counts of its `jfrconv` pprof conversion;
+  - take `jdk.ObjectAllocationSample`'s `weight` (bytes) and `datadog.ExecutionSample`'s `weight`
+    as the weight, each event one observation. `jdk.ObjectAllocationSample` is now an
+    `ALLOC_BYTES` sampler; in a recording of two threads, one with 62.0% of the bytes allocated,
+    its share moved from 80.7% (events) to 61.9%. java-profiler writes 1 as every
+    `datadog.ExecutionSample` weight (1.34.0 to 1.53.0, read in its source), so its shares do not
+    change;
+  - read `datadog.MethodSample`'s `weight` as weight and count: from java-profiler 1.46.0 on it is
+    1 plus the skipped wall-clock samples of a blocked thread, the samples folded into one event.
+    Recordings from before 1.46.0 hold only weights of 1;
+  - drop the allocated-class frame (`byte[]`, `java.lang.String`) async-profiler puts at the leaf
+    of its pprof and agent-OTLP allocation stacks, so the allocating method is the leaf, as in its
+    JFR. A JFR allocation recording and its pprof conversion now agree frame for frame.
+
+  A JFR side weighed by a field names it in the text output
+- **`EventCountCache` is gone.** `ask`'s per-type event counts persist across sessions through the
+  recording index instead of `$XDG_CACHE_HOME/jafar/event-counts`, which was written in place
+
+### Fixed
+- **The OTLP reader refuses a file that is not a well-formed message.** It checked no length
+  against the message or the file that holds the field. A file cut short inside a field the
+  reader skips read as a complete, smaller profile; a field longer than its message took the
+  bytes that follow it as its own; a string length past the end of the file failed with
+  `StringIndexOutOfBoundsException`, and a length near 2^31 with
+  `ArrayIndexOutOfBoundsException`, instead of the `IOException` the API declares. All of these
+  now fail with `IOException: Malformed protobuf: field of N bytes at offset X extends past the end
+  of its message at offset Y` (or `field ends at offset X, past the end of its message at offset
+  Y` for a number that crosses the end). Every cut of the eight real fixtures other than between
+  two top-level fields is refused (92,318 cuts); a well-formed file reads as before. The checks
+  cost no measurable parse time
+- **Development builds are versioned after the newest release, not before it.** A build that is
+  not on a release tag was `<newest tag>-SNAPSHOT`, so main kept publishing `0.30.0-SNAPSHOT`
+  after `0.30.0` was released, and Maven orders `X.Y.Z-SNAPSHOT` before `X.Y.Z`. It is now the
+  minor after the plane's newest tag: `0.31.0-SNAPSHOT` after `v0.30.0`
+  (`gradle/version-from-tag.gradle`, `scripts/derive-version.sh`). The JBang `-latest` wrappers
+  follow (`scripts/jbang-catalog.sh`), and a wrapper still naming the former form reads as behind,
+  so the scheduled catalog sync moves it
+- **A `startTime` comparison's chunk-skipping bound was up to 256 ns too narrow.** The filter
+  compares `startTime` and its literal as doubles, which are 256 ns apart at today's epoch
+  nanoseconds, so `[startTime<=t]` accepts events a little after `t`; the bound handed to the
+  parser stopped at `t`. Time pruning's 1 s margin hid it; the index, which skips by the exact
+  bound, does not, so the bound is now one double step wider beyond 2^53
+- **`-q`/`--quiet` suppresses the banner (#355).** `jafar-shell` and `jfr-shell` both documented
+  `-q, --quiet  Suppress banner (interactive mode)` and neither read the option, so the banner
+  printed anyway. Both prompts now start without it when the flag is given
+
+## [core/v0.31.0] - 2026-12-13
+
+The core plane: `jafar-parser` (`parser-core`, `parser-codegen`), `jafar-tools` and
+`jafar-gradle-plugin`, with the Go module tagged `go-parser/v0.31.0` at the same commit.
+
+### Added
+- **A recording that is still being written can be read.** Its finished chunks are parsed and its
+  unfinished last chunk is skipped with a warning, where the whole parse used to fail ("declares
+  size 1073741824 but only N byte(s) are left" on an async-profiler file during profiling). A
+  chunk is unfinished when its header has no duration or a non-zero file-state byte (the marks
+  async-profiler's placeholder header and the JVM leave until the chunk is finished) and it either
+  runs past the end of the file or has a payload but no metadata or constant-pool offset and
+  ends at the end of the file. Java: `ChunkParserListener.onUnfinishedChunk`, `ChunkHeader.fileState`,
+  `markedUnfinished()`, `isUnfinishedTail(long)`, on the file and `InputStream` paths; Go:
+  `Parser.UnfinishedChunk()`, `ChunkHeader.FileState()`, `MarkedUnfinished()`. An unfinished
+  chunk followed by another chunk, and a finished chunk cut off, are still errors.
+- **Recording indexes follow recordings that grow (index format version 2).** The index of a
+  recording still being written covers its finished chunks (`RecordingIndex.isPartial()`, flag
+  bit 0 of the file) and keeps answering while only the unfinished last chunk grows. When chunks
+  are finished or appended, the stored index is extended by the new chunks instead of rebuilt:
+  `UntypedJafarParser.buildIndex(RecordingIndex prefix)` (a default method that throws
+  `UnsupportedOperationException`, like `buildIndex()`), `RecordingIndex.isPrefixOf(Fingerprint)`
+  (the shells extend their stored indexes with it; see v0.31.0). The earlier chunks are trusted
+  on their chunk headers, not reread. Index files of format version 1 are refused as `CORRUPT`
+  and rebuilt once.
+- **JFR recordings can be parsed from memory, for servers that receive them over the network.**
+  All additions; nothing existing changes.
+  - JFR: `ParsingContext.newTypedParser(ByteBuffer)`, `newUntypedParser(ByteBuffer)` and
+    `newUntypedParser(ByteBuffer, UntypedStrategy)` parse the bytes between the buffer's position
+    and limit, heap or direct, in place: no temporary file, no mapping that stays until a garbage
+    collection, no copy. The caller's position, limit and byte order are left as given. The buffer
+    must not change while the parser or values obtained from it are in use. Compressed input is
+    refused with the format named, as for a file; `buildIndex()` on such a parser throws
+    `UnsupportedOperationException` (an index is of a file). The three are default methods that
+    throw `UnsupportedOperationException`, so an existing implementation of `ParsingContext`
+    keeps compiling; contexts from `ParsingContext.create()` implement them.
+- **Recording index (phases 1 and 2 of [the sidecar index design](doc/plans/jfr-sidecar-index.md)).**
+  `UntypedJafarParser.buildIndex()` builds per-chunk statistics of a recording in one pass over
+  the event headers: each chunk's position and timing, and per event type the count, the real
+  smallest and largest `startTime` (the events' own, never the chunk's bounds) and the bytes.
+  `RecordingIndex` writes and reads them in a checksummed binary format, and
+  `withIndex(RecordingIndex)` makes a parse skip the chunks that hold no event its type-filtered
+  handlers want, by type and by both bounds of a start-time range. The index
+  reader accepts only what the writer produces: a type with one start time known and the other
+  not is refused by the reader itself, and so is a type name or builder string in a non-canonical
+  modified UTF-8 form (a raw zero byte or an overlong encoding), which it used to accept and then
+  write back as different bytes; both found by fuzzing the decoder past the index's checksum
+
+### Changed
 - **Go JFR parser: constant pools are indexed 2–3× faster.** Indexing a checkpoint skips every
   pool entry; the skip now runs a per-type plan compiled once (as Java's `TypeSkipper` does)
   instead of walking fields and comparing type names per value, reads varints without per-byte
@@ -151,48 +247,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are in [the report](parser-core/bench/2026-12-13/REPORT.md). The work-budget counter
   `varints.read` no longer counts varints that are skipped in bulk
   ([work budgets](doc/plans/work-budgets.md))
-- **The pprof reader parses 10 to 30% faster and allocates 25 to 58% less.** It reads the file
-  once instead of opening it two or three times, no longer doubles a decompression buffer that
-  the gzip trailer had sized exactly (which copied the whole profile once more), and reads the
-  string table first so that every record is built once. A 5 KB gzip profile parses in 52 µs
-  instead of 70 and allocates 75 KB instead of 179 KB; a 150,000-sample profile parses in 21.0 ms
-  instead of 29.9 uncompressed and 56.2 ms instead of 63.2 as gzip, where decompression is 38 ms of
-  it. Profiles read, and the error for a file that cannot be, are the same (differential test
-  against the previous reader). Figures and method:
-  [pprof-parser/bench/2026-12-13/REPORT.md](pprof-parser/bench/2026-12-13/REPORT.md)
-- **The OTLP reader parses 1.7 to 3.6 times faster and allocates 45 to 79% less.** `OtlpReader`
-  decodes each varint once, builds no intermediate object per message, and keeps a sample's
-  values, timestamps and attribute indices, and a stack's location indices, in lists over
-  primitive arrays instead of boxed ones. On a 150,000-sample profile a parse went from 41.5 to
-  11.6 ms and from 139.8 to 29.0 MB allocated, and the parsed profile holds 25.2 MB instead of
-  57.5 MB; a 21 KB `jfrconv` file went from 51.8 to 28.4 µs. A query's pass over the samples no
-  longer allocates. The `OtlpProfile` API and every value read are unchanged, as is what a
-  malformed file does: the previous reader is kept in the tests and both are compared on the real
-  fixtures and 20,000 mutations of them. Method and all figures:
-  [otlp-parser/bench/2026-12-12/REPORT.md](otlp-parser/bench/2026-12-12/REPORT.md)
-- **Compare weighs JFR samples by their weight fields (decision D6,
-  [sample weights](doc/plans/sample-weights.md)).** `jfr-shell compare`, `jafar-shell compare`,
-  `jfr_compare` and `profile_compare`:
-  - read async-profiler's `profiler.WallClockSample` as a wall-clock sampler, with its `samples`
-    field (the samples folded into one event) as weight and count, and pick it when a recording has
-    no other execution sample type. `ap-wall.jfr` (296 events) gives 945 samples, the count and
-    frame counts of its `jfrconv` pprof conversion;
-  - take `jdk.ObjectAllocationSample`'s `weight` (bytes) and `datadog.ExecutionSample`'s `weight`
-    as the weight, each event one observation. `jdk.ObjectAllocationSample` is now an
-    `ALLOC_BYTES` sampler; in a recording of two threads, one with 62.0% of the bytes allocated,
-    its share moved from 80.7% (events) to 61.9%. java-profiler writes 1 as every
-    `datadog.ExecutionSample` weight (1.34.0 to 1.53.0, read in its source), so its shares do not
-    change;
-  - read `datadog.MethodSample`'s `weight` as weight and count: from java-profiler 1.46.0 on it is
-    1 plus the skipped wall-clock samples of a blocked thread, the samples folded into one event.
-    Recordings from before 1.46.0 hold only weights of 1;
-  - drop the allocated-class frame (`byte[]`, `java.lang.String`) async-profiler puts at the leaf
-    of its pprof and agent-OTLP allocation stacks, so the allocating method is the leaf, as in its
-    JFR. A JFR allocation recording and its pprof conversion now agree frame for frame.
-
-  A JFR side weighed by a field names it in the text output
-- **`EventCountCache` is gone.** `ask`'s per-type event counts persist across sessions through the
-  recording index instead of `$XDG_CACHE_HOME/jafar/event-counts`, which was written in place
 
 ### Fixed
 - **Strings of recordings larger than 2 GiB could be read wrong when chunks were parsed in
@@ -229,29 +283,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cause, which the parser's fuzz contract does not allow. The repository's fuzz test runs in
   `parser-core`, without `parser-codegen`, so it had only ever exercised the generic reader; a
   seeded mutation test now runs the generated one
-- **The OTLP reader refuses a file that is not a well-formed message.** It checked no length
-  against the message or the file that holds the field. A file cut short inside a field the
-  reader skips read as a complete, smaller profile; a field longer than its message took the
-  bytes that follow it as its own; a string length past the end of the file failed with
-  `StringIndexOutOfBoundsException`, and a length near 2^31 with
-  `ArrayIndexOutOfBoundsException`, instead of the `IOException` the API declares. All of these
-  now fail with `IOException: Malformed protobuf: field of N bytes at offset X extends past the end
-  of its message at offset Y` (or `field ends at offset X, past the end of its message at offset
-  Y` for a number that crosses the end). Every cut of the eight real fixtures other than between
-  two top-level fields is refused (92,318 cuts); a well-formed file reads as before. The checks
-  cost no measurable parse time
-- **Development builds are versioned after the newest release, not before it.** A build that is
-  not on a release tag was `<newest tag>-SNAPSHOT`, so main kept publishing `0.30.0-SNAPSHOT`
-  after `0.30.0` was released, and Maven orders `X.Y.Z-SNAPSHOT` before `X.Y.Z`. It is now the
-  minor after the plane's newest tag: `0.31.0-SNAPSHOT` after `v0.30.0`
-  (`gradle/version-from-tag.gradle`, `scripts/derive-version.sh`). The JBang `-latest` wrappers
-  follow (`scripts/jbang-catalog.sh`), and a wrapper still naming the former form reads as behind,
-  so the scheduled catalog sync moves it
-- **A `startTime` comparison's chunk-skipping bound was up to 256 ns too narrow.** The filter
-  compares `startTime` and its literal as doubles, which are 256 ns apart at today's epoch
-  nanoseconds, so `[startTime<=t]` accepts events a little after `t`; the bound handed to the
-  parser stopped at `t`. Time pruning's 1 s margin hid it; the index, which skips by the exact
-  bound, does not, so the bound is now one double step wider beyond 2^53
 - **Disable runtime bytecode generation in GraalVM `native-image` JVMs (#361).** Both the untyped
   and typed parsers now detect GraalVM `native-image` build-time (including `-J-javaagent`
   `premain()`) and runtime JVMs and skip `parser-codegen` `ServiceLoader` discovery altogether:
@@ -260,9 +291,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `IllegalStateException` if a handled event type lacks one). Embedding applications can also force
   this explicitly with `-Djafar.codegen=false` (in addition to the existing untyped-only
   `-Djafar.untyped.generated=false`).
-- **`-q`/`--quiet` suppresses the banner (#355).** `jafar-shell` and `jfr-shell` both documented
-  `-q, --quiet  Suppress banner (interactive mode)` and neither read the option, so the banner
-  printed anyway. Both prompts now start without it when the flag is given
+
+## [mcp/v0.32.0] - 2026-12-13
+
+The MCP server `jafar-mcp`. It embeds the updated shell-core and the core plane's parser 0.31.0,
+whose changes are listed under v0.31.0 and core/v0.31.0; the jar's `Embedded-Modules` manifest
+attribute names each embedded module and version. What the tools see:
+
+### Added
+- **Recording index.** `jfr_list_types` with `scan`, the analyses and compare answer per-type counts
+  from a valid index of the recording and build it when there is none; JfrPath queries on named
+  types skip chunks by it. `jfr_open` takes `index: true` to build it on open and reports the
+  outcome in an `index` object. A recording that is still being written can be opened: its
+  finished chunks are read, and its index is extended as it grows (see v0.31.0 and core/v0.31.0)
+
+### Changed
+- **`jfr_compare` and `profile_compare` weigh JFR samples by their weight fields** (decision D6;
+  see v0.31.0)
+- **Faster, leaner parsing** of JFR, heap dumps, pprof and OTLP profiles (see v0.31.0 and
+  core/v0.31.0)
 
 ## [mcp/v0.31.0] - 2026-12-01
 
