@@ -43,6 +43,7 @@ release, announced in the changelog.
 ```bash
 jafar-mcp --stdio          # STDIO mode (Claude Desktop / Claude Code)
 jafar-mcp                  # HTTP  mode on port 3000
+jafar-mcp --version        # print "jafar-mcp <version>" and exit
 JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jafar-mcp  # Custom port (a JVM property, not an argument)
 ```
 

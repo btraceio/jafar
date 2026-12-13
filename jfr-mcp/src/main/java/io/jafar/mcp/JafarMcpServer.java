@@ -279,6 +279,10 @@ public final class JafarMcpServer {
     // The jar's Main-Class is io.jafar.mcp.Main, which handles --attach before this class is even
     // loaded. This covers callers that invoke JafarMcpServer.main directly: correct, but they pay
     // for loading the server first.
+    if (Main.versionRequested(args)) {
+      System.out.println(Main.versionLine());
+      return;
+    }
     if (io.jafar.mcp.bridge.BridgeMain.requested(args)) {
       System.exit(io.jafar.mcp.bridge.BridgeMain.run());
     }
