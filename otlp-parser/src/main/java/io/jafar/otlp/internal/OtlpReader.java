@@ -47,8 +47,11 @@ import java.util.function.UnaryOperator;
  * follow them in the file. Repeated numbers are collected in scratch arrays that live as long as
  * the reader, so a sample costs its record and its lists and nothing else.
  *
- * <p>What a malformed file does is unchanged from the reader this one replaces, error text
- * included; {@code OtlpReaderDifferentialTest} holds the two equal.
+ * <p>A file that is not a well-formed message fails with an {@link IOException}, never with an
+ * unchecked exception and never by reading as something shorter: a length-delimited field must lie
+ * inside the message that holds it ({@link #length}), and every message and packed field must end
+ * where its length says ({@link #endOf}). The reader this one replaced checked neither; {@code
+ * OtlpReaderDifferentialTest} holds the two equal on every input this one accepts.
  */
 public final class OtlpReader {
 
@@ -205,9 +208,8 @@ public final class OtlpReader {
   private long varint() throws IOException {
     final byte[] b = buf;
     int p = pos;
-    // One and two bytes are nearly every tag, length and index. A cursor outside the file takes
-    // the general path, which fails on it.
-    if (p >= 0 && p + 1 < b.length) {
+    // One and two bytes are nearly every tag, length and index.
+    if (p + 1 < b.length) {
       byte x0 = b[p];
       if (x0 >= 0) {
         pos = p + 1;
@@ -242,13 +244,41 @@ public final class OtlpReader {
     return result;
   }
 
-  /** Reads a varint length and checks that it fits in a non-negative {@code int}. */
-  private int length() throws IOException {
+  /**
+   * Reads the length of a length-delimited field and checks that the field lies inside the message
+   * that holds it, which ends at {@code end}. Without the check a wrong length reads the bytes of
+   * whatever follows as this field, or lets a file that was cut short read as a complete one.
+   */
+  private int length(int end) throws IOException {
     long raw = varint();
     if (raw < 0 || raw > Integer.MAX_VALUE) {
       throw new IOException("Protobuf field length out of range: " + raw);
     }
+    if (raw > end - pos) {
+      throw new IOException(
+          "Malformed protobuf: field of "
+              + raw
+              + " bytes at offset "
+              + pos
+              + " extends past the end of its message at offset "
+              + end);
+    }
     return (int) raw;
+  }
+
+  /**
+   * Checks that the fields of a message, or the elements of a packed field, ended where it does. A
+   * varint or a fixed-size value is read without knowing the message's end, so one that crosses it
+   * shows only here.
+   */
+  private void endOf(int end) throws IOException {
+    if (pos != end) {
+      throw new IOException(
+          "Malformed protobuf: field ends at offset "
+              + pos
+              + ", past the end of its message at offset "
+              + end);
+    }
   }
 
   /** Reads a little-endian 64-bit fixed value. */
@@ -259,19 +289,11 @@ public final class OtlpReader {
       throw new IOException("Truncated protobuf: fixed64 extends past buffer end");
     }
     pos = p + 8;
-    if (p >= 0) {
-      return (long) LONG_LE.get(b, p);
-    }
-    // A length that overflowed the cursor: fail on the byte access, as the byte-wise read does.
-    long result = 0;
-    for (int i = 0; i < 8; i++) {
-      result |= (long) (b[p + i] & 0xFF) << (8 * i);
-    }
-    return result;
+    return (long) LONG_LE.get(b, p);
   }
 
-  /** Skips a field of the given wire type. */
-  private void skip(int wireType) throws IOException {
+  /** Skips a field of the given wire type in a message that ends at {@code end}. */
+  private void skip(int wireType, int end) throws IOException {
     switch (wireType) {
       case ProtoUtil.WIRE_VARINT -> varint();
       case ProtoUtil.WIRE_I64 -> {
@@ -281,7 +303,7 @@ public final class OtlpReader {
         pos += 8;
       }
       case ProtoUtil.WIRE_LEN -> {
-        int len = length();
+        int len = length(end);
         pos += len;
       }
       case ProtoUtil.WIRE_I32 -> {
@@ -299,14 +321,15 @@ public final class OtlpReader {
     ints[intCount++] = value;
   }
 
-  private void addPackedInts() throws IOException {
-    int len = length();
+  private void addPackedInts(int end) throws IOException {
+    int len = length(end);
     int packEnd = pos + len;
     // The scratch grows as elements arrive, never from the length the file declares: that
     // length is not checked against the file, and a wrong one must not size an array.
     while (pos < packEnd) {
       addInt((int) varint());
     }
+    endOf(packEnd);
   }
 
   private void addLongA(long value) {
@@ -566,7 +589,7 @@ public final class OtlpReader {
       int wireType = (int) (tag & 7);
 
       if (wireType == ProtoUtil.WIRE_LEN) {
-        int len = length();
+        int len = length(end);
         int msgEnd = pos + len;
         switch (fieldNumber) {
           case PROFILES_DATA_RESOURCE_PROFILES -> parseResourceProfiles(msgEnd);
@@ -575,9 +598,10 @@ public final class OtlpReader {
         }
         pos = msgEnd;
       } else {
-        skip(wireType);
+        skip(wireType, end);
       }
     }
+    endOf(end);
     return buildProfilesData();
   }
 
@@ -588,16 +612,17 @@ public final class OtlpReader {
       int wireType = (int) (tag & 7);
 
       if (wireType == ProtoUtil.WIRE_LEN) {
-        int len = length();
+        int len = length(end);
         int msgEnd = pos + len;
         if (fieldNumber == RESOURCE_PROFILES_SCOPE_PROFILES) {
           parseScopeProfiles(msgEnd);
         }
         pos = msgEnd;
       } else {
-        skip(wireType);
+        skip(wireType, end);
       }
     }
+    endOf(end);
   }
 
   private void parseScopeProfiles(int end) throws IOException {
@@ -607,16 +632,17 @@ public final class OtlpReader {
       int wireType = (int) (tag & 7);
 
       if (wireType == ProtoUtil.WIRE_LEN) {
-        int len = length();
+        int len = length(end);
         int msgEnd = pos + len;
         if (fieldNumber == SCOPE_PROFILES_PROFILES) {
           profiles.add(parseProfile(msgEnd));
         }
         pos = msgEnd;
       } else {
-        skip(wireType);
+        skip(wireType, end);
       }
     }
+    endOf(end);
   }
 
   private PendingProfile parseProfile(int end) throws IOException {
@@ -631,7 +657,7 @@ public final class OtlpReader {
           if (fieldNumber == PROFILE_TIME_UNIX_NANO) {
             throw olderLayout("Profile field 3 is packed (v1.7.0 location_indices)");
           }
-          int len = length();
+          int len = length(end);
           int msgEnd = pos + len;
           switch (fieldNumber) {
             case PROFILE_SAMPLE_TYPE -> {
@@ -673,6 +699,7 @@ public final class OtlpReader {
             throw new IOException("Unknown wire type " + wireType + " at offset " + (pos - 1));
       }
     }
+    endOf(end);
     return profile;
   }
 
@@ -689,9 +716,10 @@ public final class OtlpReader {
         if (fieldNumber == VALUE_TYPE_TYPE_STRINDEX) typeStrindex = (int) value;
         else if (fieldNumber == VALUE_TYPE_UNIT_STRINDEX) unitStrindex = (int) value;
       } else {
-        skip(wireType);
+        skip(wireType, end);
       }
     }
+    endOf(end);
     return ((long) typeStrindex << 32) | (unitStrindex & 0xFFFFFFFFL);
   }
 
@@ -710,16 +738,16 @@ public final class OtlpReader {
           if (wireType == ProtoUtil.WIRE_VARINT) {
             stackIndex = (int) varint();
           } else {
-            skip(wireType);
+            skip(wireType, end);
           }
         }
         case SAMPLE_ATTRIBUTE_INDICES -> {
           if (wireType == ProtoUtil.WIRE_VARINT) {
             addInt((int) varint());
           } else if (wireType == ProtoUtil.WIRE_LEN) {
-            addPackedInts(); // packed int32
+            addPackedInts(end); // packed int32
           } else {
-            skip(wireType);
+            skip(wireType, end);
           }
         }
         case SAMPLE_VALUES -> {
@@ -727,13 +755,14 @@ public final class OtlpReader {
             addLongA(varint());
           } else if (wireType == ProtoUtil.WIRE_LEN) {
             // packed int64
-            int len = length();
+            int len = length(end);
             int packEnd = pos + len;
             while (pos < packEnd) {
               addLongA(varint());
             }
+            endOf(packEnd);
           } else {
-            skip(wireType);
+            skip(wireType, end);
           }
         }
         case SAMPLE_TIMESTAMPS_UNIX_NANO -> {
@@ -741,13 +770,14 @@ public final class OtlpReader {
             addLongB(fixed64());
           } else if (wireType == ProtoUtil.WIRE_LEN) {
             // packed fixed64
-            int len = length();
+            int len = length(end);
             int packEnd = pos + len;
             while (pos < packEnd) {
               addLongB(fixed64());
             }
+            endOf(packEnd);
           } else {
-            skip(wireType);
+            skip(wireType, end);
           }
         }
         case SAMPLE_LINK_INDEX -> {
@@ -755,11 +785,12 @@ public final class OtlpReader {
             throw olderLayout(
                 "Sample field 3 is packed (v1.7.0 value, or v1.8.0/v1.9.0 attribute_indices)");
           }
-          skip(wireType);
+          skip(wireType, end);
         }
-        default -> skip(wireType);
+        default -> skip(wireType, end);
       }
     }
+    endOf(end);
     return new OtlpProfile.Sample(
         stackIndex,
         intList(ints, intCount),
@@ -786,7 +817,7 @@ public final class OtlpReader {
       int wireType = (int) (tag & 7);
 
       if (wireType == ProtoUtil.WIRE_LEN) {
-        int len = length();
+        int len = length(end);
         int msgEnd = pos + len;
         switch (fieldNumber) {
           case DICT_MAPPING_TABLE -> parseMapping(msgEnd);
@@ -799,9 +830,10 @@ public final class OtlpReader {
         }
         pos = msgEnd;
       } else {
-        skip(wireType);
+        skip(wireType, end);
       }
     }
+    endOf(end);
   }
 
   private OtlpProfile.Stack parseStack(int end) throws IOException {
@@ -815,14 +847,15 @@ public final class OtlpReader {
         if (wireType == ProtoUtil.WIRE_VARINT) {
           addInt((int) varint());
         } else if (wireType == ProtoUtil.WIRE_LEN) {
-          addPackedInts(); // packed int32
+          addPackedInts(end); // packed int32
         } else {
-          skip(wireType);
+          skip(wireType, end);
         }
       } else {
-        skip(wireType);
+        skip(wireType, end);
       }
     }
+    endOf(end);
     return new OtlpProfile.Stack(intList(ints, intCount));
   }
 
@@ -843,19 +876,19 @@ public final class OtlpReader {
           if (wireType == ProtoUtil.WIRE_VARINT) {
             mappingIndex = (int) varint();
           } else {
-            skip(wireType);
+            skip(wireType, end);
           }
         }
         case LOCATION_ADDRESS -> {
           if (wireType == ProtoUtil.WIRE_VARINT) {
             address = varint();
           } else {
-            skip(wireType);
+            skip(wireType, end);
           }
         }
         case LOCATION_LINES -> {
           if (wireType == ProtoUtil.WIRE_LEN) {
-            int len = length();
+            int len = length(end);
             int lineEnd = pos + len;
             OtlpProfile.Line line = parseLine(lineEnd);
             if (firstLine == null) {
@@ -869,21 +902,22 @@ public final class OtlpReader {
             }
             pos = lineEnd;
           } else {
-            skip(wireType);
+            skip(wireType, end);
           }
         }
         case LOCATION_ATTRIBUTE_INDICES -> {
           if (wireType == ProtoUtil.WIRE_VARINT) {
             addInt((int) varint());
           } else if (wireType == ProtoUtil.WIRE_LEN) {
-            addPackedInts();
+            addPackedInts(end);
           } else {
-            skip(wireType);
+            skip(wireType, end);
           }
         }
-        default -> skip(wireType);
+        default -> skip(wireType, end);
       }
     }
+    endOf(end);
     List<OtlpProfile.Line> lineList =
         lines != null ? List.copyOf(lines) : firstLine != null ? List.of(firstLine) : List.of();
     return new OtlpProfile.Location(mappingIndex, address, lineList, intList(ints, intCount));
@@ -906,9 +940,10 @@ public final class OtlpReader {
           default -> {} // skip
         }
       } else {
-        skip(wireType);
+        skip(wireType, end);
       }
     }
+    endOf(end);
     return new OtlpProfile.Line(functionIndex, line, column);
   }
 
@@ -931,9 +966,10 @@ public final class OtlpReader {
           default -> {} // skip
         }
       } else {
-        skip(wireType);
+        skip(wireType, end);
       }
     }
+    endOf(end);
     int n = functionLongs;
     if (n == functions.length) functions = Arrays.copyOf(functions, n * 2);
     long[] f = functions;
@@ -963,9 +999,10 @@ public final class OtlpReader {
           default -> {} // skip
         }
       } else {
-        skip(wireType);
+        skip(wireType, end);
       }
     }
+    endOf(end);
     int n = mappingLongs;
     if (n == mappings.length) mappings = Arrays.copyOf(mappings, n * 2);
     long[] m = mappings;
@@ -990,30 +1027,31 @@ public final class OtlpReader {
           if (wireType == ProtoUtil.WIRE_VARINT) {
             keyStrindex = (int) varint();
           } else {
-            skip(wireType);
+            skip(wireType, end);
           }
         }
         case KVU_VALUE -> {
           if (wireType == ProtoUtil.WIRE_LEN) {
-            int len = length();
+            int len = length(end);
             int valueEnd = pos + len;
             // AnyValue — extract string_value if present (field 1 of AnyValue)
             value = parseAnyValueAsString(valueEnd);
             pos = valueEnd;
           } else {
-            skip(wireType);
+            skip(wireType, end);
           }
         }
         case KVU_UNIT_STRINDEX -> {
           if (wireType == ProtoUtil.WIRE_VARINT) {
             unitStrindex = (int) varint();
           } else {
-            skip(wireType);
+            skip(wireType, end);
           }
         }
-        default -> skip(wireType);
+        default -> skip(wireType, end);
       }
     }
+    endOf(end);
     int n = attributeLongs;
     if (n == attributes.length) attributes = Arrays.copyOf(attributes, n * 2);
     attributes[n] = keyStrindex;
@@ -1029,7 +1067,7 @@ public final class OtlpReader {
       int wireType = (int) (tag & 7);
 
       if (wireType == ProtoUtil.WIRE_LEN) {
-        int len = length();
+        int len = length(end);
         if (fieldNumber == ANY_VALUE_STRING_VALUE) {
           return new String(buf, pos, len, StandardCharsets.UTF_8);
         }
@@ -1046,9 +1084,10 @@ public final class OtlpReader {
         // double_value (field 3): encoded as fixed64 IEEE 754
         return String.valueOf(Double.longBitsToDouble(fixed64()));
       } else {
-        skip(wireType);
+        skip(wireType, end);
       }
     }
+    endOf(end);
     return "";
   }
 

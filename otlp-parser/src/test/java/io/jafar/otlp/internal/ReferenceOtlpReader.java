@@ -11,9 +11,11 @@ import java.util.List;
  * The OTLP reader as it was before it was rewritten for speed (two decodes per varint, a raw object
  * per message, boxed lists), kept unchanged as the oracle of {@link OtlpReaderDifferentialTest}.
  *
- * <p>It is the specification of what a file reads as, and of how a malformed one fails, error text
- * included. A change that means to alter either (a stricter length check, say) changes this class
- * in the same commit, so the difference the test then reports is exactly the intended one.
+ * <p>It is the specification of what a well-formed file reads as. It is not one of what a malformed
+ * file does: it checks no length against the message or the file that holds the field, so it reads
+ * a file cut short as a complete one, reads the bytes after a message as part of it, and fails with
+ * unchecked exceptions. {@link OtlpReader} refuses those inputs; the differential test states the
+ * relation between the two exactly.
  */
 final class ReferenceOtlpReader {
 

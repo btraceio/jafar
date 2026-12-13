@@ -82,6 +82,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recording index instead of `$XDG_CACHE_HOME/jafar/event-counts`, which was written in place
 
 ### Fixed
+- **The OTLP reader refuses a file that is not a well-formed message.** It checked no length
+  against the message or the file that holds the field. A file cut short inside a field the
+  reader skips read as a complete, smaller profile; a field longer than its message took the
+  bytes that follow it as its own; a string length past the end of the file failed with
+  `StringIndexOutOfBoundsException`, and a length near 2^31 with
+  `ArrayIndexOutOfBoundsException`, instead of the `IOException` the API declares. All of these
+  now fail with `IOException: Malformed protobuf: field of N bytes at offset X extends past the end
+  of its message at offset Y` (or `field ends at offset X, past the end of its message at offset
+  Y` for a number that crosses the end). Every cut of the eight real fixtures other than between
+  two top-level fields is refused (92,318 cuts); a well-formed file reads as before. The checks
+  cost no measurable parse time
 - **Development builds are versioned after the newest release, not before it.** A build that is
   not on a release tag was `<newest tag>-SNAPSHOT`, so main kept publishing `0.30.0-SNAPSHOT`
   after `0.30.0` was released, and Maven orders `X.Y.Z-SNAPSHOT` before `X.Y.Z`. It is now the
