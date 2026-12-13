@@ -34,6 +34,18 @@ func (c *chunkParser) temporalKind(owner *ClassType, fieldName string) int {
 	return owner.temporal[fieldName]
 }
 
+// fieldTemporal is temporalKind for a field of owner, kept on the field so
+// that decoding a value of it does not look the field up by name.
+func (c *chunkParser) fieldTemporal(owner *ClassType, f *Field) int {
+	if c.info == nil {
+		return temporalNone
+	}
+	if f.temporal == 0 {
+		f.temporal = int8(c.temporalKind(owner, f.Name) + 1)
+	}
+	return int(f.temporal) - 1
+}
+
 // applyTemporal converts value according to a kind from temporalKind.
 func (c *chunkParser) applyTemporal(kind int, value int64) int64 {
 	switch kind {

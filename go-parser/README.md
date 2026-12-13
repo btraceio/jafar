@@ -239,6 +239,12 @@ Measured on the benchmark corpus `./get_resources.sh` downloads, on a GitHub
 | `test-ap.jfr` | 171 MiB | 2 914 799 | 2.27 s, 1.26 GB, 11.7 M allocs | 1.94 s, **45 MB**, 3.0 M allocs |
 | `test-jfr.jfr` | 1.65 GiB | 12 972 157 | 15.98 s, 5.89 GB, 67.9 M allocs | 14.74 s, **486 MB**, 28.6 M allocs |
 
+These figures predate the skip plans of
+[`bench/2026-12-13/REPORT.md`](bench/2026-12-13/REPORT.md), which index constant pools 2–3×
+faster; on a shared 4-vCPU machine that change took decoding every event of `test-ap.jfr` from
+1.83 s to 1.13 s, and with `ReuseValues` from 1.44 s to 0.64 s. They have not been re-measured on
+the runner.
+
 Per-event cost stays flat as the recording grows — 663, 778 and 1232 ns/event
 respectively — and `ReuseValues` removes 92–96% of the bytes at every size. That
 is the property that matters.

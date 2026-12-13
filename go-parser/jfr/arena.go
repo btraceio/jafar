@@ -40,15 +40,10 @@ func (a *valueArena) reset() {
 
 // arenaFor returns the arena of an event type, creating it on first use.
 func (c *chunkParser) arenaFor(ct *ClassType) *valueArena {
-	a := c.arenas[ct]
-	if a == nil {
-		a = &valueArena{}
-		if c.arenas == nil {
-			c.arenas = make(map[*ClassType]*valueArena)
-		}
-		c.arenas[ct] = a
+	if ct.arena == nil {
+		ct.arena = &valueArena{}
 	}
-	return a
+	return ct.arena
 }
 
 // newMap returns the map for the next complex value of the event being decoded.

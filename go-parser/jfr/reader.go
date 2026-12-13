@@ -132,10 +132,65 @@ func (r *reader) readFloat64() float64 {
 // readVarint decodes the JFR variable length integer encoding: up to eight
 // groups of seven bits, little-endian, each continued while the high bit is
 // set, followed by a ninth byte contributing a full eight bits.
+// skipVarints skips n varints. It is n calls of readVarint with the values
+// discarded, failures included.
+func (r *reader) skipVarints(n int) {
+	r.skipVarints64(int64(n))
+}
+
+func (r *reader) skipVarints64(n int64) {
+	data := r.data
+	pos := r.pos
+	for ; n > 0 && r.err == nil; n-- {
+		if pos+9 > len(data) {
+			// Near the end: the checked path, which fails as readVarint does.
+			r.pos = pos
+			r.readVarint()
+			pos = r.pos
+			continue
+		}
+		// At most 9 bytes; the ninth is the last whatever its high bit.
+		end := pos + 8
+		for pos < end && data[pos]&0x80 != 0 {
+			pos++
+		}
+		pos++
+	}
+	if r.err == nil {
+		r.pos = pos
+	}
+}
+
 func (r *reader) readVarint() int64 {
 	if r.err != nil {
 		return 0
 	}
+	if data, pos := r.data, r.pos; pos+9 <= len(data) {
+		// All nine bytes a varint can take are there: no bounds to check.
+		b := data[pos]
+		if b < 0x80 {
+			r.pos = pos + 1
+			return int64(b)
+		}
+		ret := int64(b & 0x7f)
+		for shift := uint(7); shift < 56; shift += 7 {
+			pos++
+			b = data[pos]
+			ret |= int64(b&0x7f) << shift
+			if b < 0x80 {
+				r.pos = pos + 1
+				return ret
+			}
+		}
+		r.pos = pos + 2
+		return ret | int64(data[pos+1])<<56
+	}
+	return r.readVarintChecked()
+}
+
+// readVarintChecked is readVarint near the end of the data, where every byte
+// is checked.
+func (r *reader) readVarintChecked() int64 {
 	var ret int64
 	for shift := uint(0); shift < 56; shift += 7 {
 		if !r.ensure(1) {

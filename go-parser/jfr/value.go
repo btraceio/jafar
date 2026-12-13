@@ -206,7 +206,7 @@ func (c *chunkParser) readValue(r *reader, ct *ClassType, depth int) (any, error
 		return nil, fmt.Errorf("type %s: value nesting exceeds %d levels", ct.Name, maxValueDepth)
 	}
 	if ct.primitive {
-		return c.readPrimitive(r, nil, ct, "")
+		return c.readPrimitive(r, temporalNone, ct)
 	}
 	m := c.newMap(len(ct.Fields))
 	for _, f := range ct.Fields {
@@ -243,7 +243,7 @@ func (c *chunkParser) readField(r *reader, into map[string]any, owner *ClassType
 		// Elements are stored unboxed; resolve the field's tick
 		// normalisation once for the whole array.
 		ints := sized[int64](arr, int(n))
-		temporal := c.temporalKind(owner, f.Name)
+		temporal := c.fieldTemporal(owner, f)
 		isInt := f.Type.Name == "int"
 		for i := range ints {
 			v := r.readVarint()
@@ -319,14 +319,14 @@ func (c *chunkParser) readFieldValue(r *reader, owner *ClassType, f *Field, dept
 		return nil, fmt.Errorf("%s.%s: field type could not be resolved from the chunk metadata", owner.Name, f.Name)
 	}
 	if f.Type.primitive {
-		return c.readPrimitive(r, owner, f.Type, f.Name)
+		return c.readPrimitive(r, c.fieldTemporal(owner, f), f.Type)
 	}
 	return c.readValue(r, f.Type, depth+1)
 }
 
-// readPrimitive decodes a scalar value. owner and fieldName drive the tick
-// normalisation of @Timestamp / @Timespan annotated fields.
-func (c *chunkParser) readPrimitive(r *reader, owner *ClassType, ct *ClassType, fieldName string) (any, error) {
+// readPrimitive decodes a scalar value. temporal, from temporalKind, is the
+// tick normalisation of a @Timestamp / @Timespan annotated int or long field.
+func (c *chunkParser) readPrimitive(r *reader, temporal int, ct *ClassType) (any, error) {
 	switch ct.Name {
 	case "short":
 		return int16(r.readVarint()), r.err
@@ -336,10 +336,10 @@ func (c *chunkParser) readPrimitive(r *reader, owner *ClassType, ct *ClassType, 
 		// JFR encodes int fields as a varint carrying the 32 bit two's
 		// complement value; truncate before sign extending.
 		v := int64(int32(r.readVarint()))
-		return c.normalize(owner, fieldName, v), r.err
+		return c.applyTemporal(temporal, v), r.err
 	case "long":
 		v := r.readVarint()
-		return c.normalize(owner, fieldName, v), r.err
+		return c.applyTemporal(temporal, v), r.err
 	case "byte":
 		return r.readByte(), r.err
 	case "boolean":
