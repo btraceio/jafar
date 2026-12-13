@@ -100,8 +100,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whole recording (on one damaged recording, 24 of 80 `jdk.CPULoad` events and exit status 0). It
   is now an `IOException` naming the chunk and the position, for example `Chunk 1: the event at
   position 3127 has size 5 and runs past the end of the chunk (3128 bytes)`. A zero event size is
-  still read over as padding. The Go parser is unchanged: it reports the same conditions through
-  `Options.OnError` and ignores them when that is nil
+  still read over as padding. The Go parser fails the same way: it reported these conditions
+  through `Options.OnError` and, without one or with one returning nil, ended the chunk quietly;
+  they are now fatal there too, whatever `OnError` is
 - **The generated untyped JFR reader on a damaged recording.** The reader a parse uses whenever
   `parser-codegen` is on the classpath did not refuse four kinds of damage the way the generic
   reader does. An array length was used unchecked, so a corrupt one ended the parse with
