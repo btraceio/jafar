@@ -153,6 +153,29 @@ class PprofReaderDifferentialTest {
     assertTrue(refused > FILE_MUTATIONS / 2, "too few mutated files refused: " + refused);
   }
 
+  /**
+   * The gzip trailer gives the size of the last member only, so for two members the decompression
+   * buffer it sized fills before the content ends and has to grow, on both paths.
+   */
+  @Test
+  void contentLargerThanTheSizeHintIsReadWhole() throws Exception {
+    for (int first = 0; first < files.size() - 1; first++) {
+      byte[] a = files.get(first);
+      byte[] b = files.get((first + 1) % (files.size() - 1));
+      if (a[0] != (byte) 0x1F || b[0] != (byte) 0x1F) {
+        continue;
+      }
+      byte[] both = Arrays.copyOf(a, a.length + b.length);
+      System.arraycopy(b, 0, both, a.length, b.length);
+      Path file = tempDir.resolve("two-members.pb.gz");
+      Files.write(file, both);
+      String expected = outcome(() -> ReferencePprofReader.read(file));
+      assertTrue(expected.startsWith("read "), expected);
+      assertEquals(expected, outcome(() -> PprofReader.read(file)), "members " + first);
+      assertEquals(expected, outcome(() -> PprofReader.read(file, 0)), "members " + first);
+    }
+  }
+
   @Test
   void uncompressedFileOverTheLimitIsRefused() throws Exception {
     Path file = tempDir.resolve("plain.pprof");
