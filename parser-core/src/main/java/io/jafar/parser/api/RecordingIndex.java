@@ -437,7 +437,12 @@ public final class RecordingIndex {
     private final long[] sizes;
     private final boolean complete;
     private final boolean unfinishedTail;
-    private final byte[][] prefixDigests;
+
+    /**
+     * The file, for {@link #prefixDigest}: a prefix digest is computed when asked for, by reading
+     * the headers again, so that building an index, which never asks, keeps no per-chunk digest.
+     */
+    private final Path recording;
 
     private Fingerprint(
         long size,
@@ -447,7 +452,7 @@ public final class RecordingIndex {
         long[] sizes,
         boolean complete,
         boolean unfinishedTail,
-        byte[][] prefixDigests) {
+        Path recording) {
       this.size = size;
       this.mtimeMillis = mtimeMillis;
       this.digest = digest;
@@ -455,7 +460,7 @@ public final class RecordingIndex {
       this.sizes = sizes;
       this.complete = complete;
       this.unfinishedTail = unfinishedTail;
-      this.prefixDigests = prefixDigests;
+      this.recording = recording;
     }
 
     static Fingerprint of(Path recording) throws IOException {
@@ -468,7 +473,6 @@ public final class RecordingIndex {
       long mtime = java.nio.file.Files.getLastModifiedTime(recording).toMillis();
       long[] offsets = new long[16];
       long[] sizes = new long[16];
-      byte[][] prefixes = new byte[16][];
       int count = 0;
       boolean complete = true;
       boolean tail = false;
@@ -512,11 +516,9 @@ public final class RecordingIndex {
           if (count == offsets.length) {
             offsets = Arrays.copyOf(offsets, count * 2);
             sizes = Arrays.copyOf(sizes, count * 2);
-            prefixes = Arrays.copyOf(prefixes, count * 2);
           }
           offsets[count] = position;
           sizes[count] = chunkSize;
-          prefixes[count] = digestSoFar(sha);
           count++;
           position += chunkSize;
         }
@@ -532,7 +534,7 @@ public final class RecordingIndex {
           Arrays.copyOf(sizes, count),
           complete,
           tail,
-          Arrays.copyOf(prefixes, count));
+          recording);
     }
 
     /**
@@ -549,15 +551,6 @@ public final class RecordingIndex {
       }
       boolean noOffsets = header.getLong(16) == 0 || header.getLong(24) == 0;
       return chunkSize > left || (chunkSize > HEADER_SIZE && noOffsets && chunkSize == left);
-    }
-
-    /** The digest of what {@code sha} has seen so far, leaving {@code sha} as it is. */
-    private static byte[] digestSoFar(java.security.MessageDigest sha) throws IOException {
-      try {
-        return ((java.security.MessageDigest) sha.clone()).digest();
-      } catch (CloneNotSupportedException e) {
-        throw new IOException("SHA-256 cannot be cloned", e);
-      }
     }
 
     /**
@@ -637,13 +630,42 @@ public final class RecordingIndex {
 
     /**
      * The SHA-256 of the headers of the first {@code n} chunks, as {@link #chunkHeaderDigest()} of
-     * a file holding only them would be.
+     * a file holding only them would be. Computed when called, by reading those headers from the
+     * file again; {@code null} when that fails or a header no longer is the chunk this fingerprint
+     * saw (not a chunk, or another size), so that a prefix check fails closed.
      *
      * @param n how many chunks, from 1 to {@link #chunkCount()}
-     * @return a copy of the 32-byte digest
+     * @return a new 32-byte digest, or {@code null}
      */
     public byte[] prefixDigest(int n) {
-      return prefixDigests[n - 1].clone();
+      if (n < 1 || n > offsets.length) {
+        throw new IndexOutOfBoundsException("chunk count " + n + " of " + offsets.length);
+      }
+      if (n == offsets.length) {
+        return digest.clone();
+      }
+      try {
+        java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+        try (java.nio.channels.FileChannel channel =
+            java.nio.channels.FileChannel.open(recording, java.nio.file.StandardOpenOption.READ)) {
+          java.nio.ByteBuffer header = java.nio.ByteBuffer.allocate(HEADER_SIZE);
+          for (int i = 0; i < n; i++) {
+            header.clear();
+            while (header.hasRemaining()) {
+              if (channel.read(header, offsets[i] + header.position()) < 0) {
+                return null;
+              }
+            }
+            if (header.getInt(0) != MAGIC || header.getLong(8) != sizes[i]) {
+              return null;
+            }
+            sha.update(header.array(), 0, HEADER_SIZE);
+          }
+        }
+        return sha.digest();
+      } catch (IOException | java.security.NoSuchAlgorithmException e) {
+        return null;
+      }
     }
 
     /**
