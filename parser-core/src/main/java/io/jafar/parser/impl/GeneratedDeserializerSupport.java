@@ -50,9 +50,9 @@ public final class GeneratedDeserializerSupport {
 
   /**
    * Reads the length of an array field and refuses one that cannot be honest, with the check and
-   * the message of the generic path ({@link ParsingUtils#arrayLength}): the length comes from the
-   * recording and sizes the array, so an unchecked one is a {@code NegativeArraySizeException} or
-   * an {@code OutOfMemoryError} waiting for a damaged file.
+   * the message of the generic path ({@link io.jafar.parser.ParsingUtils#arrayLength}): the length
+   * comes from the recording and sizes the array, so an unchecked one is a {@code
+   * NegativeArraySizeException} or an {@code OutOfMemoryError} waiting for a damaged file.
    *
    * @param stream the recording stream, positioned at the array length
    * @param ownerName the name of the type declaring the field
