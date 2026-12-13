@@ -142,16 +142,27 @@ final class FakeSseDaemon implements AutoCloseable {
     this.answerInitialize = answer;
   }
 
-  /** Closes every open stream and forgets the sessions, as a daemon restart would. */
+  /**
+   * Closes every stream open when this is called and forgets those sessions, as a daemon restart
+   * would.
+   *
+   * <p>Only those: closing a stream makes the bridge reconnect at once, and a session it opens
+   * while this runs belongs to the restarted daemon. Clearing the whole map at the end used to
+   * forget that session too, when the test thread stalled after the close (a slow runner), so the
+   * bridge's next POST got 404 and it reconnected once more.
+   */
   void dropAllSessions() {
-    for (AsyncContext ctx : streams.values()) {
+    for (String sessionId : List.copyOf(streams.keySet())) {
+      AsyncContext ctx = streams.remove(sessionId);
+      if (ctx == null) {
+        continue;
+      }
       try {
         ctx.complete();
       } catch (RuntimeException ignored) {
         // stream already gone
       }
     }
-    streams.clear();
   }
 
   /**
