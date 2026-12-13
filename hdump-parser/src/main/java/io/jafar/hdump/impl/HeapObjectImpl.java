@@ -24,7 +24,10 @@ final class HeapObjectImpl implements HeapObject {
   private HeapObjectImpl dominator; // Immediate dominator in dominator tree
   private boolean hasExactRetainedSize = false; // True if exact dominator computed
   private int arrayLength = -1;
-  private int primitiveArrayType = -1; // -1 = not primitive array
+  // HPROF basic type of a primitive array's elements (2..11), -1 = not a primitive array. A byte,
+  // not an int: with the three single-byte fields, an object takes 72 bytes instead of 80 (with
+  // compressed oops), and a heap dump of millions of objects keeps one per object.
+  private byte primitiveArrayType = -1;
   private boolean isObjectArray = false;
 
   // Cached field values (lazily populated, volatile for double-checked locking)
@@ -79,7 +82,7 @@ final class HeapObjectImpl implements HeapObject {
   }
 
   void setPrimitiveArrayType(int type) {
-    this.primitiveArrayType = type;
+    this.primitiveArrayType = (byte) type;
   }
 
   void setObjectArray(boolean isObjectArray) {
@@ -174,22 +177,27 @@ final class HeapObjectImpl implements HeapObject {
    * reads, in offset order. The reader's position is not used or changed.
    */
   private long[] readIds(HprofReader reader, int[] offsets) {
-    int count = offsets.length;
-    if (count == 0) {
+    // Count the non-null ids first, so the array is allocated once at its final size: an object
+    // with a null reference field used to cost a full-size array and a trimmed copy. The second
+    // read of each slot is an absolute read of bytes just read.
+    int k = 0;
+    for (int off : offsets) {
+      if (reader.readIdAt(dataPosition + off) != 0) {
+        k++;
+      }
+    }
+    if (k == 0) {
       return EMPTY_LONG_ARRAY;
     }
-    long[] ids = new long[count];
-    int k = 0;
+    long[] ids = new long[k];
+    k = 0;
     for (int off : offsets) {
       long id = reader.readIdAt(dataPosition + off);
       if (id != 0) {
         ids[k++] = id;
       }
     }
-    if (k == count) {
-      return ids;
-    }
-    return k == 0 ? EMPTY_LONG_ARRAY : java.util.Arrays.copyOf(ids, k);
+    return ids;
   }
 
   /** Object ids referenced by the elements of an object array, nulls skipped, in index order. */
@@ -197,20 +205,27 @@ final class HeapObjectImpl implements HeapObject {
     if (!isObjectArray || arrayLength <= 0) {
       return EMPTY_LONG_ARRAY;
     }
+    // As readIds: count, then allocate once at the final size.
     int idSize = reader.getIdSize();
-    long[] ids = new long[arrayLength];
+    long end = dataPosition + (long) arrayLength * idSize;
     int k = 0;
-    long pos = dataPosition;
-    for (int i = 0; i < arrayLength; i++, pos += idSize) {
+    for (long pos = dataPosition; pos < end; pos += idSize) {
+      if (reader.readIdAt(pos) != 0) {
+        k++;
+      }
+    }
+    if (k == 0) {
+      return EMPTY_LONG_ARRAY;
+    }
+    long[] ids = new long[k];
+    k = 0;
+    for (long pos = dataPosition; pos < end; pos += idSize) {
       long id = reader.readIdAt(pos);
       if (id != 0) {
         ids[k++] = id;
       }
     }
-    if (k == arrayLength) {
-      return ids;
-    }
-    return k == 0 ? EMPTY_LONG_ARRAY : java.util.Arrays.copyOf(ids, k);
+    return ids;
   }
 
   /**

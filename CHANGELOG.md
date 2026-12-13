@@ -67,6 +67,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that answered (`cache <file>` or `sidecar <file>`)
 
 ### Changed
+- **Heap dumps parsed in memory allocate 16–18% less and keep 8 bytes less per object.** Each
+  object of an in-memory `HeapDump` takes 72 bytes instead of 80 (a field narrowed from `int` to
+  `byte`), and the ids of an object's outbound references are allocated once at their final size
+  instead of in a full-size array and a trimmed copy. On an 848 MB HotSpot dump of 14.5 million
+  objects a parse allocates 2.20 GB, was 2.61 GB, and the open dump retains 1.77 GB, was 1.91 GB;
+  on an 89 MB dump of 1.5 million objects 201 MB, was 244 MB, and 171 MB retained, was 182 MB.
+  The parsed model is unchanged; method and figures in `hdump-parser/bench/2026-12-13/REPORT.md`.
 - **Go JFR parser: constant pools are indexed 2–3× faster.** Indexing a checkpoint skips every
   pool entry; the skip now runs a per-type plan compiled once (as Java's `TypeSkipper` does)
   instead of walking fields and comparing type names per value, reads varints without per-byte
