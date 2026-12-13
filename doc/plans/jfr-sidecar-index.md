@@ -165,7 +165,8 @@ where today pools are indexed and decoded on demand (the separate `constants.ind
 `constants.decoded` work counters, `doc/agents/Gates.md:305-317`); a size proportional to the
 pools, not measured; and an invalidation hazard: `tools/.../Scrubber.java:165-172` rewrites
 strings in place at the same length, so a scrubbed copy has identical size and chunk headers but
-different strings. Version 1 leaves them out (decision O5).
+different strings. Version 1 leaves them out (decision O5). Measured in section 16.4 ("P3
+measured"): not worth building.
 
 ## 5. Ownership: which module
 
@@ -496,6 +497,70 @@ each chunk is kept (`MessageDigest.clone()`), so the digest of any prefix is at 
   a Jazzer seed with a placeholder chunk; a parse racing a writer that finishes a chunk mid-parse
   (the before/after comparison then fails the build with "changed while it was being indexed", by
   reasoning, not by a test). Go has no recording index, so there is nothing to port.
+
+**P3 measured (2026-12-13).** Program: [`doc/performance/cp-sets/CpSets.java`](../performance/cp-sets/CpSets.java),
+which decodes every constant-pool entry of every chunk at chunk end (as `JafarSources.loadEntries`
+does) and collects the distinct strings found directly in the entries and the `javaName` of every
+`java.lang.Thread` entry. Exact sets, UTF-8 bytes; Bloom filters were not measured. Same machine
+as section 3.3 (4 processors), warm page cache.
+
+Two recordings:
+- **4.16 GB, 690 chunks.** The `MultiGbQueries.md` file: 690 copies of one 6.0 MB, 96 s chunk
+  (`MultiGbQueries.md:31-37`).
+- **11.4 MB, 9 chunks, 87 s.** Recorded for this: one jfr-shell JVM running the eight queries of
+  `MultiGbQueries.md` section 2 over the 1.03 GB file 14 times with `-Djafar.index=false`,
+  `settings=profile`, `jdk.ExecutionSample#period=2ms` and `maxchunksize=1M`, the same kind of
+  workload as the 6.0 MB source. Its chunks differ.
+
+| | 4.16 GB, per chunk (6.0 MB) | 11.4 MB, per chunk (0.48-1.46 MB, median 1.36 MB) |
+|---|---|---|
+| pool entries | 8,805 | 3,964-7,119 (median 4,407) |
+| distinct strings | 3,588 | 2,080-3,384 (median 2,187) |
+| their UTF-8 bytes | 118,300 (2.0% of the chunk) | 54,532-110,571 (median 56,808, 4.2% of the median chunk) |
+| thread names | 42, 468 bytes | 39-76 (median 72), 759-1,599 bytes |
+
+- **Size.** Exact string sets would add about 81.6 MB to the 4.16 GB file's index, against about
+  2.3 MB for the version-1 contents (3.4 KB per chunk, section 6), so 35 times the index. Thread
+  names alone add 323 KB.
+- **Build cost on 4.16 GB, three runs each, alternating.**
+  - A pass that reads metadata and checkpoints and decodes every pool entry: 14.04-15.84 s. Five
+    more runs gave 12.03-15.85 s.
+  - The same pass decoding only `java.lang.Thread` entries: 1.08-1.26 s.
+  - `countEvents`, for scale: 3.18-3.38 s, plus one cold run of 40.18 s after the page cache was
+    evicted.
+  
+  Decoding every entry takes 4.2-5.0 times the `countEvents` header walk measured alongside it (an
+  index build is a header walk with start times, somewhat above `countEvents`, section 7.1). Thread-name sets cost at
+  most a 1.1-1.3 s pass, measured on its own; folded into the header walk, the extra cost was not
+  measured.
+- **Hit rate on the `MultiGbQueries.md` rows.** Of the eight rows (`MultiGbQueries.md:45-52`),
+  only two filter on a pooled string by equality: `sampledThread/javaName="main"` (row 48) and
+  `="no-such-thread"` (row 49). Counts are already answered by the index (phase 3), and
+  `ThreadPark[duration>1ms]` and the `groupBy` rows need decoded values.
+  - `"main"` is in every chunk of both recordings, so no chunk can be skipped.
+  - `"no-such-thread"` is in none, so every chunk can be skipped and the count is 0 without reading
+    the file. It costs 7.23-7.48 s warm on 4.16 GB today (`MultiGbQueries.md:137`); with a set it
+    would cost a fingerprint walk, about 1 ms warm (section 3.3). Expected, not measured.
+- **How names spread over chunks (11.4 MB).** 466 distinct thread names; a name that exists is
+  absent from 85.6% of the chunks on average. That average comes from Jafar's own worker threads:
+  452 of the names are `jafar-chunk-parser-N` (`StreamingChunkParser.java:36`, numbered by a global
+  counter), each in one or two chunks. Of the 14 other names, 12 are in every chunk (main, the JDK's
+  system threads, the JFR threads); the two that are not are a third compiler thread and the
+  JFR shutdown hook. In a JVM with long-lived threads, a name filter can skip chunks only for a name
+  that is absent, or that belongs to a short-lived thread.
+
+**P3 conclusion.** Do not build string sets. Full sets multiply the index size by 35, cost 4.2-5.0
+header walks to build, and speed up one row of eight, only when the name is absent. A
+thread-name-only set (about 0.5-1.6 KB and at most 1.3 s per 4.16 GB) is the only variant whose
+cost is small. It is worth building only if absent-name lookups or short-lived threads turn out
+to be common in real queries; this measurement has no evidence of that. Section 4.2 and decision O5
+stand.
+
+While measuring, the 4.16 GB file gave a few chunks with different strings in 6 of 8 runs, though
+its chunks are identical. A data race in the reader of files over 2 GiB (`SplicedMappedByteBuffer`
+bulk reads moved a position shared by all slices) let a string read copy bytes from elsewhere in
+the file. It is fixed in the same branch (CHANGELOG, Fixed). The numbers above are from the fixed
+reader.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
