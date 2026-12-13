@@ -51,6 +51,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that answered (`cache <file>` or `sidecar <file>`)
 
 ### Changed
+- **The OTLP reader parses 1.7 to 3.6 times faster and allocates 45 to 79% less.** `OtlpReader`
+  decodes each varint once, builds no intermediate object per message, and keeps a sample's
+  values, timestamps and attribute indices, and a stack's location indices, in lists over
+  primitive arrays instead of boxed ones. On a 150,000-sample profile a parse went from 41.5 to
+  11.6 ms and from 139.8 to 29.0 MB allocated, and the parsed profile holds 25.2 MB instead of
+  57.5 MB; a 21 KB `jfrconv` file went from 51.8 to 28.4 µs. A query's pass over the samples no
+  longer allocates. The `OtlpProfile` API and every value read are unchanged, as is what a
+  malformed file does: the previous reader is kept in the tests and both are compared on the real
+  fixtures and 20,000 mutations of them. Method and all figures:
+  [otlp-parser/bench/2026-12-12/REPORT.md](otlp-parser/bench/2026-12-12/REPORT.md)
 - **Compare weighs JFR samples by their weight fields (decision D6,
   [sample weights](doc/plans/sample-weights.md)).** `jfr-shell compare`, `jafar-shell compare`,
   `jfr_compare` and `profile_compare`:

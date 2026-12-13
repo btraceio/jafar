@@ -48,6 +48,7 @@ The short version, expanded with evidence in that file:
 | **R9** | Inspect the payload, not the exit status. A green command proves nothing about what it sent. |
 | **R10** | Before a refactor, find what actually covers the code here — then prove that net fails. |
 | **R11** | Split cursor arithmetic that mixes a field with a side-effecting call — operands evaluate left to right. |
+| **R12** | Time the reader of a structure, not only the code that builds it — a new list class can speed the parse and slow every query. |
 
 ## Project Overview
 
@@ -140,7 +141,7 @@ Full command reference, including the Go parser's separate toolchain:
 
 ## Rules
 
-Standing rules for this repository. They sit alongside R1–R10 above, which cover *how to verify* a
+Standing rules for this repository. They sit alongside R1–R12 above, which cover *how to verify* a
 change; these cover *what a change must not leave behind*.
 
 - **Leave this knowledge base better than you found it.** These documents are working notes, not a

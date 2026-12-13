@@ -569,6 +569,34 @@ cursor — caught only when the JMH benchmark (real profiles, fields after subme
 
 ---
 
+## R12. Time the reader of a structure, not only the code that builds it
+
+A change to what a parser hands out (a list class, a map, a lazily filled field) has two costs:
+building it and reading it. A parse benchmark sees the first. The second is paid by every query,
+on every pass, and it can go the other way: the JIT drops an iterator and a box only at a call
+site that sees one or two classes, so a third list class behind the same `List` field can make
+every loop over that field allocate. Put the consumer's loop in the same benchmark as the parse,
+written the way the consumer writes it, and read its allocation as well as its time.
+
+> **Case file — primitive lists that made queries 2.6x slower.** Rewriting `OtlpReader`, the boxed
+> `List<Long>`/`List<Integer>` of a sample (`List.copyOf`) were replaced by lists over `long[]` and
+> `int[]` for three elements and more, keeping `List.of()` and `List.of(x)` below that. The parse
+> of the 13.9 MB real-file corpus fell from 29.5 to 24.5 ms and its allocation by 12%: kept, on
+> the parse numbers. The loop `otlp-shell` runs per sample (`for (long v : sample.values())`, the
+> same over the attribute and location indices) went from 2.3 ms and 6.35 MB a pass to 5.9 ms and
+> 14.6 MB: the fields now held three classes (`ListN`, `List12`, the new one). One class for
+> every size, the empty list included, with its own iterator, took the same loop to 1.55 ms and
+> 0 bytes. A separate class for the one-element case, tried later to save memory, brought 3.5 MB
+> a pass back; one class with two shapes inside (a number, or an array) kept both. Numbers:
+> `otlp-parser/bench/2026-12-12/REPORT.md`; the loop is `OtlpParseBench.consume`
+> (`./gradlew :otlp-parser:bench`).
+
+**Corollary:** "immutable list" is not one thing to the JIT. When a model's lists come from more
+than one factory (`List.of()`, `List.copyOf`, a custom class), count the classes a consumer's call
+site can see before adding one.
+
+---
+
 ## Keeping this file honest
 
 **This file is part of the work, not a record of it.** Every rule here was paid for once; the point
