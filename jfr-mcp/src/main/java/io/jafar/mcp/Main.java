@@ -10,8 +10,8 @@ import io.jafar.mcp.bridge.BridgeMain;
  * --attach}, whose whole point is to be cheap. Here nothing references the server until we know we
  * need it.
  *
- * <p>{@code --version} and {@code --help} are answered here too, for the same reason, and because
- * the server starts the SSE server whatever other argument it is given.
+ * <p>{@code --version}, {@code --help} and unknown arguments are answered here too, for the same
+ * reason: none of them may start a server.
  */
 public final class Main {
 
@@ -38,8 +38,12 @@ public final class Main {
   private Main() {}
 
   public static void main(String[] args) {
-    if (answeredWithoutServer(args)) {
+    int code = answerWithoutServer(args);
+    if (code == 0) {
       return;
+    }
+    if (code > 0) {
+      System.exit(code);
     }
     if (BridgeMain.requested(args)) {
       System.exit(BridgeMain.run());
@@ -47,20 +51,47 @@ public final class Main {
     JafarMcpServer.main(args);
   }
 
+  /** The options the jar accepts; anything else is a usage error. */
+  static final java.util.Set<String> KNOWN_OPTIONS =
+      java.util.Set.of("--stdio", BridgeMain.FLAG, VERSION_FLAG, "--help", "-h");
+
+  /** Exit code for a command line the jar does not understand. */
+  static final int USAGE_ERROR = 2;
+
   /**
-   * Prints the help or the version when the command line asks for one, so that the caller returns
-   * instead of starting a server. Help wins when both are given.
+   * Answers what needs no server: the help, the version, or a usage error. Returns {@code -1} when
+   * the caller should go on and start a server, otherwise the exit code. Help wins over the
+   * version, and both win over an unknown argument, so {@code --help} always works.
+   *
+   * <p>An unknown argument used to be ignored, and the HTTP server started on port 3000 whatever
+   * was mistyped ({@code --port 8080}, {@code -stdio}); a client that meant stdio then waited on a
+   * server that never spoke on stdout.
    */
-  static boolean answeredWithoutServer(String[] args) {
+  static int answerWithoutServer(String[] args) {
     if (helpRequested(args)) {
       System.out.println(USAGE);
-      return true;
+      return 0;
     }
     if (versionRequested(args)) {
       System.out.println(versionLine());
-      return true;
+      return 0;
     }
-    return false;
+    String unknown = firstUnknown(args);
+    if (unknown != null) {
+      System.err.println("jafar-mcp: unknown argument: " + unknown);
+      System.err.println(USAGE);
+      return USAGE_ERROR;
+    }
+    return -1;
+  }
+
+  static String firstUnknown(String[] args) {
+    for (String arg : args) {
+      if (!KNOWN_OPTIONS.contains(arg)) {
+        return arg;
+      }
+    }
+    return null;
   }
 
   static boolean helpRequested(String[] args) {

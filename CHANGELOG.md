@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **`jafar-mcp` rejects arguments it does not know (mcp plane).** It used to ignore them and start
+  the HTTP server on port 3000, so a mistyped `-stdio` or an argument such as `--port 8080` left a
+  stdio client waiting on a server that never answered on stdout. Now it prints
+  `jafar-mcp: unknown argument: <arg>` and the usage to stderr and exits with code 2. The accepted
+  options are `--stdio`, `--attach`, `--version` and `--help`/`-h`; settings stay `-D` JVM
+  properties (`-Dmcp.port`, `-Dmcp.host`, ...).
+
 ### Fixed
 - **`jafar-mcp --version` and `jafar-mcp --help` (`-h`) print and exit (mcp plane).** The server
   ignored both and started the HTTP server on port 3000, so the command never returned.

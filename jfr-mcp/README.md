@@ -45,6 +45,11 @@ jafar-mcp --stdio          # STDIO mode (Claude Desktop / Claude Code)
 jafar-mcp                  # HTTP  mode on port 3000
 jafar-mcp --version        # print "jafar-mcp <version>" and exit
 jafar-mcp --help           # list the options and the main -D settings, then exit
+```
+
+Any other argument is an error (exit code 2): settings such as the port are `-D` JVM properties.
+
+```bash
 JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Dmcp.port=8080" jafar-mcp  # Custom port (a JVM property, not an argument)
 ```
 

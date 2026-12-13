@@ -13,9 +13,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * {@code --version} and {@code --help} print and exit. Before they were handled, the server ignored
- * both and started the SSE server on port 3000, so the JVM never exited. These run the real entry
- * point in a fresh JVM: the exit, stdout and the class-load log can only be seen from outside.
+ * {@code --version} and {@code --help} print and exit, and an unknown argument is a usage error
+ * (exit 2). Before they were handled, the server ignored all three and started the SSE server on
+ * port 3000, so the JVM never exited. These run the real entry point in a fresh JVM: the exit,
+ * stdout and the class-load log can only be seen from outside.
  */
 class MainInfoFlagsTest {
 
@@ -50,8 +51,46 @@ class MainInfoFlagsTest {
     assertFalse(Main.helpRequested(new String[] {"--stdio", "--attach"}));
   }
 
-  /** Runs io.jafar.mcp.Main in a fresh JVM; asserts it exits 0 without loading the server. */
+  @Test
+  void anUnknownArgumentIsAUsageErrorAndStartsNoServer(@TempDir Path tmp) throws Exception {
+    Path stderr = tmp.resolve("stderr.txt");
+    List<String> out = runMain(tmp, Main.USAGE_ERROR, "--port", "8080");
+    assertEquals(List.of(), out, "a usage error writes nothing to stdout");
+    List<String> err = Files.readAllLines(stderr);
+    assertEquals("jafar-mcp: unknown argument: --port", err.get(0));
+    assertEquals(Main.USAGE.lines().toList(), err.subList(1, err.size()));
+  }
+
+  @Test
+  void aMistypedStdioFlagIsAnErrorNotAnHttpServer(@TempDir Path tmp) throws Exception {
+    runMain(tmp, Main.USAGE_ERROR, "-stdio");
+    assertEquals(
+        "jafar-mcp: unknown argument: -stdio",
+        Files.readAllLines(tmp.resolve("stderr.txt")).get(0));
+  }
+
+  @Test
+  void helpStillWorksNextToAnUnknownArgument(@TempDir Path tmp) throws Exception {
+    assertEquals(Main.USAGE.lines().toList(), runMain(tmp, "--bogus", "--help"));
+  }
+
+  @Test
+  void onlyTheDocumentedOptionsAreKnown() {
+    assertEquals(null, Main.firstUnknown(new String[] {"--stdio", "--attach"}));
+    assertEquals(null, Main.firstUnknown(new String[] {}));
+    assertEquals("--sse", Main.firstUnknown(new String[] {"--stdio", "--sse"}));
+    assertEquals("stdio", Main.firstUnknown(new String[] {"stdio"}));
+  }
+
   private static List<String> runMain(Path tmp, String... args) throws Exception {
+    return runMain(tmp, 0, args);
+  }
+
+  /**
+   * Runs io.jafar.mcp.Main in a fresh JVM; asserts it exits with {@code expectedExit} without
+   * loading the server, and returns its stdout. Its stderr is left in {@code stderr.txt}.
+   */
+  private static List<String> runMain(Path tmp, int expectedExit, String... args) throws Exception {
     Path classLog = tmp.resolve("class-load.log");
     Path stdout = tmp.resolve("stdout.txt");
     Path stderr = tmp.resolve("stderr.txt");
@@ -76,7 +115,7 @@ class MainInfoFlagsTest {
     }
     assertTrue(
         exited, String.join(" ", args) + " did not exit; stderr: " + Files.readString(stderr));
-    assertEquals(0, jvm.exitValue(), "stderr: " + Files.readString(stderr));
+    assertEquals(expectedExit, jvm.exitValue(), "stderr: " + Files.readString(stderr));
 
     List<String> loaded = Files.readAllLines(classLog);
     for (String heavy :
