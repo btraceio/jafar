@@ -85,6 +85,10 @@ class BuildTimeRuntimeParityTest {
             "@JfrType(\"java.lang.Class\")\npublic interface PClass {\n"
                 + "  String name();\n  int modifiers();\n}\n"),
         source(
+            "PDdSample",
+            "@JfrType(\"datadog.ExecutionSample\")\npublic interface PDdSample {\n"
+                + "  PStackTrace stackTrace();\n}\n"),
+        source(
             "PState",
             "@JfrType(\"jdk.types.ThreadState\")\npublic interface PState {\n  String name();\n}\n"));
   }
@@ -92,7 +96,7 @@ class BuildTimeRuntimeParityTest {
   @TempDir Path classes;
 
   private static final String[] FACTORIES = {
-    "PSample", "PThread", "PStackTrace", "PFrame", "PMethod", "PClass", "PState"
+    "PSample", "PThread", "PStackTrace", "PFrame", "PMethod", "PClass", "PState", "PDdSample"
   };
 
   /**
@@ -166,9 +170,53 @@ class BuildTimeRuntimeParityTest {
     // AbstractMethodError. A difference found again is fixed, or listed here with its reason.
   }
 
-  /** Runs {@link Probe#run} in a class loader holding the parser and the compiled interfaces. */
-  @SuppressWarnings("unchecked")
+  /**
+   * Stack frames are stored inline in their trace, and both generators hand out one object for the
+   * frames of a chunk that have the same bytes, from a frame's second sighting on
+   * (InlineValueInterner). Two things are checked on a recording whose frames repeat: frames are
+   * shared, never more than they are the same frame; and what each trace then holds is what the
+   * untyped reader, which shares nothing, reads for it.
+   */
+  @org.junit.jupiter.api.Test
+  void framesWithTheSameBytesAreOneObjectAndKeepTheirValues() throws Exception {
+    Path jfr = Paths.get("..", "jfr-shell-tck", "src", "main", "resources", "tck-test.jfr");
+    assertTrue(java.nio.file.Files.isRegularFile(jfr), "missing " + jfr.toAbsolutePath());
+    compileInterfaces(classes, new ArrayList<>(Arrays.asList("-Ajafar.layouts.jdk=false")));
+
+    List<String> untyped = invokeProbe("frames", jfr, FRAMES_UNTYPED);
+    assertTrue(untyped.size() > 100, "too few traces with frames: " + untyped.size());
+    for (int mode : new int[] {FRAMES_BUILD_TIME, FRAMES_RUNTIME}) {
+      String side = mode == FRAMES_BUILD_TIME ? "build time" : "runtime";
+      List<String> typed = invokeProbe("frames", jfr, mode);
+      // "frames=<read> objects=<distinct objects> same=<distinct (method, line, bci, type)>"
+      String[] counts = typed.remove(0).split(" ");
+      long frames = Long.parseLong(counts[0].substring("frames=".length()));
+      long objects = Long.parseLong(counts[1].substring("objects=".length()));
+      long same = Long.parseLong(counts[2].substring("same=".length()));
+      // Every distinct frame may exist twice (its first sighting is not kept) and the rest of its
+      // sightings are one object; the recording repeats frames far more often than twice.
+      assertTrue(objects >= same, side + ": " + objects + " objects for " + same + " frames");
+      assertTrue(
+          objects < frames / 4,
+          side + ": " + objects + " objects for " + frames + " frames, " + same + " distinct");
+      assertEquals(untyped.size() - 1, typed.size(), side + ": traces");
+      for (int i = 0; i < typed.size(); i++) {
+        assertEquals(untyped.get(i + 1), typed.get(i), side + ": sorted trace " + i);
+      }
+    }
+  }
+
+  private static final int FRAMES_BUILD_TIME = 0;
+  private static final int FRAMES_RUNTIME = 1;
+  private static final int FRAMES_UNTYPED = 2;
+
   private List<String> probe(Path jfr, boolean buildTime) throws Exception {
+    return invokeProbe("run", jfr, buildTime);
+  }
+
+  /** Runs a {@link Probe} method in a class loader holding the parser and the interfaces. */
+  @SuppressWarnings("unchecked")
+  private List<String> invokeProbe(String method, Path jfr, Object arg) throws Exception {
     List<URL> urls = new ArrayList<>();
     urls.add(classes.toUri().toURL());
     String runtimeClasspath = System.getProperty("jafar.test.typedRuntimeClasspath");
@@ -185,8 +233,10 @@ class BuildTimeRuntimeParityTest {
       // the parser finds its DeserializerFactory with ServiceLoader, in the context class loader
       thread.setContextClassLoader(loader);
       Method run =
-          loader.loadClass(Probe.class.getName()).getMethod("run", Path.class, boolean.class);
-      return (List<String>) run.invoke(null, jfr, buildTime);
+          loader
+              .loadClass(Probe.class.getName())
+              .getMethod(method, Path.class, arg instanceof Boolean ? boolean.class : int.class);
+      return (List<String>) run.invoke(null, jfr, arg);
     } catch (InvocationTargetException e) {
       Throwable cause = e.getCause();
       if (cause instanceof Exception) {
@@ -246,6 +296,137 @@ class BuildTimeRuntimeParityTest {
         out.add(1, "read by " + decodedBy[1]);
       }
       return out;
+    }
+
+    /**
+     * The frames of every distinct stack trace the samples of {@code jfr} refer to, one sorted line
+     * per trace: {@code method name:line:bytecode index:type;} per frame. The typed modes put a
+     * line of counts first: frames read, distinct frame objects, and distinct frames by the
+     * identity of their method object, line, bytecode index and type.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static List<String> frames(Path jfr, int mode) throws Exception {
+      List<String> traces = new ArrayList<>();
+      if (mode == 2) {
+        java.util.Set<Object> seen = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        try (io.jafar.parser.api.UntypedJafarParser p =
+            ParsingContext.create().newUntypedParser(jfr)) {
+          p.handle(
+              (type, event, ctl) -> {
+                if (!type.getName().equals("datadog.ExecutionSample")) {
+                  return;
+                }
+                java.util.Map<String, Object> trace = map(event.get("stackTrace"));
+                synchronized (traces) {
+                  if (trace == null || !seen.add(trace)) {
+                    return;
+                  }
+                  StringBuilder sb = new StringBuilder();
+                  Object frames = ((io.jafar.parser.api.ArrayType) trace.get("frames")).getArray();
+                  for (int i = 0; i < Array.getLength(frames); i++) {
+                    java.util.Map<String, Object> f = map(Array.get(frames, i));
+                    java.util.Map<String, Object> method = map(f.get("method"));
+                    java.util.Map<String, Object> name =
+                        method == null ? null : map(method.get("name"));
+                    java.util.Map<String, Object> frameType = map(f.get("type"));
+                    sb.append(name == null ? null : name.get("string"))
+                        .append(':')
+                        .append(f.get("lineNumber"))
+                        .append(':')
+                        .append(f.get("bytecodeIndex"))
+                        .append(':')
+                        .append(frameType == null ? null : frameType.get("description"))
+                        .append(';');
+                  }
+                  traces.add(sb.toString());
+                }
+              });
+          p.run();
+        }
+        Collections.sort(traces);
+        traces.add(0, "untyped");
+        return traces;
+      }
+      ClassLoader loader = Probe.class.getClassLoader();
+      Class<?> iface = loader.loadClass("test.PDdSample");
+      java.util.Set<Object> seen = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+      java.util.Set<Object> objects = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+      java.util.Map<Object, java.util.Set<String>> same = new java.util.IdentityHashMap<>();
+      long[] counts = new long[2];
+      try (TypedJafarParser p = ParsingContext.create().newTypedParser(jfr)) {
+        if (mode == 0) {
+          for (String simpleName : FACTORIES) {
+            p.registerFactory(
+                (HandlerFactory)
+                    loader
+                        .loadClass("test." + simpleName + "Factory")
+                        .getConstructor()
+                        .newInstance());
+          }
+        } else {
+          p.ignoreDiscoveredFactories();
+        }
+        p.handle(
+            (Class) iface,
+            (JFRHandler)
+                (e, ctl) -> {
+                  Object trace = call(e, "stackTrace");
+                  synchronized (traces) {
+                    if (trace == null || !seen.add(trace)) {
+                      return;
+                    }
+                    StringBuilder sb = new StringBuilder();
+                    Object frames = call(trace, "frames");
+                    for (int i = 0; i < Array.getLength(frames); i++) {
+                      Object f = Array.get(frames, i);
+                      Object method = call(f, "method");
+                      String rest =
+                          call(f, "lineNumber")
+                              + ":"
+                              + call(f, "bytecodeIndex")
+                              + ":"
+                              + call(f, "type");
+                      counts[0]++;
+                      objects.add(f);
+                      if (same.computeIfAbsent(method, m -> new java.util.HashSet<>()).add(rest)) {
+                        counts[1]++;
+                      }
+                      sb.append(method == null ? null : call(method, "name"))
+                          .append(':')
+                          .append(rest)
+                          .append(';');
+                    }
+                    traces.add(sb.toString());
+                  }
+                });
+        p.run();
+      }
+      Collections.sort(traces);
+      traces.add(0, "frames=" + counts[0] + " objects=" + objects.size() + " same=" + counts[1]);
+      return traces;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.Map<String, Object> map(Object value) {
+      if (value instanceof io.jafar.parser.api.ComplexType) {
+        value = ((io.jafar.parser.api.ComplexType) value).getValue();
+      }
+      return (java.util.Map<String, Object>) value;
+    }
+
+    private static Object call(Object target, String getter) {
+      try {
+        for (Class<?> i : target.getClass().getInterfaces()) {
+          try {
+            return i.getMethod(getter).invoke(target);
+          } catch (NoSuchMethodException next) {
+            // another interface of the handler
+          }
+        }
+        throw new AssertionError(getter + " on " + target.getClass());
+      } catch (ReflectiveOperationException ex) {
+        throw new AssertionError(ex);
+      }
     }
 
     /** Which read a build-time handler's current plan uses: its straight-line read, or the loop. */

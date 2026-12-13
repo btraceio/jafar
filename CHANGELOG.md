@@ -51,6 +51,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that answered (`cache <file>` or `sidecar <file>`)
 
 ### Changed
+- **Typed JFR parsing keeps one object per distinct stack frame.** A stack trace stores its
+  frames inline, so every trace used to decode its own frame objects, and they live until the
+  chunk ends. A 179 MB async-profiler recording has 23,757,417 frames in 564,474 traces and 9,115
+  distinct frames. Both typed generators (the runtime classes and the build-time handlers of
+  `jafar-processor`) now look an inline array element up by its bytes and reuse the value decoded
+  from the same bytes earlier in the chunk. A typed parse of that recording that reads every frame
+  allocates 374 MB, was 1,513 MB, takes 4.8 s, was 5.6 s (best of three parses, two alternated
+  runs), and completes in a 300 MB heap; before, it did not finish within 90 s in 300 MB or in
+  700 MB. This applies to any inline array of a type whose fields are all integers or
+  constant-pool references and whose element takes at most 16 bytes. A value is kept from its
+  second sighting and at most 65,536 are kept per type and chunk, so a recording whose frames do
+  not repeat pays a fixed table: `BuildTimeHandlerBenchmark.parseAndReadReferences`, on a 117 KB
+  recording with 731 distinct frames among 740, allocates 5.8 KB more per parse with either
+  generator (249,443 to 255,300 B/op build time, 736,880 to 742,677 B/op runtime) at a throughput
+  within the error of the old one. **Visible difference:** two frames with the same content are
+  now the same object (`==`), across traces of one chunk; the values they return are unchanged.
 - **Untyped JFR events allocate about 42% less.** The generated untyped reader (the default
   whenever `parser-codegen` is on the classpath) now returns every event, and every structure
   nested in one or decoded from a constant pool, as an array-backed map: one values array per map
