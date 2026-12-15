@@ -220,7 +220,7 @@ other producers may differ. `[state="RUNNABLE"]` matches nothing on a JDK record
 - `and`, `or`, `not` - Boolean logic
 
 A field whose name holds dots, such as Datadog's `_dd.trace.operation`, goes in backticks;
-unquoted, the dots split it into nested fields:
+unquoted, the dots split it into nested fields. Tab completion adds the backticks for you:
 
 ```
 events/datadog.MethodSample | groupBy(`_dd.trace.operation`)

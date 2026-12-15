@@ -3,6 +3,7 @@ package io.jafar.shell.cli.completion.completers;
 import io.jafar.shell.cli.completion.CompletionContext;
 import io.jafar.shell.cli.completion.CompletionContextType;
 import io.jafar.shell.cli.completion.ContextCompleter;
+import io.jafar.shell.cli.completion.FieldNameQuoting;
 import io.jafar.shell.cli.completion.MetadataService;
 import java.util.List;
 import org.jline.reader.Candidate;
@@ -27,7 +28,11 @@ public final class FieldPathCompleter implements ContextCompleter {
     }
 
     String partial = ctx.partialInput();
-    List<String> path = ctx.fieldPath();
+    // Typed segments keep their backticks (`a.b`); metadata knows the bare names
+    List<String> path = new java.util.ArrayList<>();
+    for (String segment : ctx.fieldPath()) {
+      path.add(FieldNameQuoting.unquote(segment));
+    }
 
     // Special handling for metadata root type
     if ("metadata".equals(ctx.rootType()) && path.isEmpty()) {
@@ -47,8 +52,8 @@ public final class FieldPathCompleter implements ContextCompleter {
     String prefix = buildPrefix(ctx);
 
     for (String fieldName : fieldNames) {
-      if (fieldName.startsWith(partial)) {
-        String value = prefix + fieldName;
+      if (fieldName.startsWith(FieldNameQuoting.unquote(partial))) {
+        String value = prefix + FieldNameQuoting.quoteFor(fieldName, partial);
         candidates.add(new Candidate(value, fieldName, null, null, null, null, true));
       }
     }

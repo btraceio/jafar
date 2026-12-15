@@ -143,6 +143,8 @@ events/datadog.MethodSample[`_dd.trace.operation` ~ "servlet"]
 events/datadog.MethodSample | groupBy(`_dd.trace.operation`)
 ```
 
+Tab completion offers such names already in backticks.
+
 Against `null`, `=` and `!=` are presence checks: `[field = null]` matches events where the field
 is missing or null (a missing step on a nested path included), `[field != null]` events where it is
 present. A path that crosses an array needs an index (`frames/0/lineNumber`); without one it does

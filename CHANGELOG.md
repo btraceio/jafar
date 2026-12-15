@@ -20,7 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `_dd.trace.operation`, was split into the path `_dd/trace/operation` and matched nothing, so
   `groupBy(_dd.trace.operation)` failed. `` groupBy(`_dd.trace.operation`) `` names it as one field,
   in filters, `filter()`, `select()` and every other place a field path is read. The `groupBy` error
-  for an unmatched dotted key now suggests the backtick form.
+  for an unmatched dotted key now suggests the backtick form. Tab completion offers such names
+  already in backticks (`groupBy(_dd` completes to `` groupBy(`_dd.trace.operation` ``), in paths,
+  filters and function arguments, and completes after a backtick you type.
 
 ## [mcp/v0.32.1] - 2026-12-13
 

@@ -63,6 +63,15 @@ public final class JfrPathTokenizer {
         continue;
       }
 
+      // Backtick-quoted field name: one identifier, backticks kept, up to the end if unclosed
+      if (c == '`') {
+        int close = line.indexOf('`', pos + 1);
+        int end = close < 0 ? len : close + 1;
+        tokens.add(new Token(TokenType.IDENTIFIER, line.substring(pos, end), pos, end));
+        pos = end;
+        continue;
+      }
+
       // Numbers (including negative)
       if (Character.isDigit(c)
           || (c == '-' && pos + 1 < len && Character.isDigit(line.charAt(pos + 1)))) {

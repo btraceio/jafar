@@ -268,6 +268,7 @@ public final class Shell implements AutoCloseable {
                 .variables(vars)
                 .history(history)
                 .completer(dynamicCompleter)
+                .completionMatcher(new io.jafar.shell.cli.completion.BacktickCompletionMatcher())
                 .parser(parser)
                 .build();
     this.completer = dynamicCompleter;

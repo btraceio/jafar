@@ -3,6 +3,7 @@ package io.jafar.shell.cli.completion.completers;
 import io.jafar.shell.cli.completion.CompletionContext;
 import io.jafar.shell.cli.completion.CompletionContextType;
 import io.jafar.shell.cli.completion.ContextCompleter;
+import io.jafar.shell.cli.completion.FieldNameQuoting;
 import io.jafar.shell.cli.completion.FunctionRegistry;
 import io.jafar.shell.cli.completion.FunctionSpec;
 import io.jafar.shell.cli.completion.MetadataService;
@@ -84,7 +85,7 @@ public final class FilterFieldCompleter implements ContextCompleter {
     // Determine nested path and partial field name
     String nestedPath = "";
     String partial = fieldPath;
-    int lastSlash = fieldPath.lastIndexOf('/');
+    int lastSlash = FieldNameQuoting.lastSeparator(fieldPath, "/");
     if (lastSlash >= 0) {
       nestedPath = fieldPath.substring(0, lastSlash + 1);
       partial = fieldPath.substring(lastSlash + 1);
@@ -111,14 +112,16 @@ public final class FilterFieldCompleter implements ContextCompleter {
     if (lookupType != null && !lookupType.isEmpty()) {
       List<String> fieldNames = metadata.getFieldNames(lookupType);
       for (String fieldName : fieldNames) {
-        if (fieldName.toLowerCase(Locale.ROOT).startsWith(partial.toLowerCase(Locale.ROOT))) {
-          candidates.add(noSpace(fullPrefix + nestedPath + fieldName));
+        if (FieldNameQuoting.matches(fieldName, partial)) {
+          candidates.add(
+              noSpace(fullPrefix + nestedPath + FieldNameQuoting.quoteFor(fieldName, partial)));
         }
       }
     }
 
-    // Suggest operators if we have a field typed
-    if (!fieldPath.isEmpty() && !fieldPath.endsWith("/")) {
+    // Suggest operators if we have a field typed, and not while a backtick is still open
+    boolean openBacktick = fieldPath.chars().filter(c -> c == '`').count() % 2 == 1;
+    if (!fieldPath.isEmpty() && !fieldPath.endsWith("/") && !openBacktick) {
       for (String op : OPERATORS) {
         candidates.add(noSpace(currentWord + op));
       }
@@ -127,6 +130,9 @@ public final class FilterFieldCompleter implements ContextCompleter {
     // Suggest filter functions
     for (FunctionSpec spec : FILTER_FUNCTIONS) {
       String func = spec.name() + "(";
+      if (partial.startsWith("`")) {
+        break; // a backtick opens a field name, never a function
+      }
       if (func.toLowerCase(Locale.ROOT).startsWith(partial.toLowerCase(Locale.ROOT))
           || partial.isEmpty()) {
         candidates.add(noSpace(fullPrefix + nestedPath + func));
@@ -157,7 +163,8 @@ public final class FilterFieldCompleter implements ContextCompleter {
       List<String> fieldNames = metadata.getFieldNames(lookupType);
       for (String fieldName : fieldNames) {
         // Just suggest field name - JLine will add to current position
-        candidates.add(new Candidate(fieldName, fieldName, null, null, null, null, true));
+        String value = FieldNameQuoting.quote(fieldName);
+        candidates.add(new Candidate(value, fieldName, null, null, null, null, true));
       }
     }
 
@@ -171,9 +178,7 @@ public final class FilterFieldCompleter implements ContextCompleter {
   private String resolveNestedType(MetadataService metadata, String eventType, String nestedPath) {
     // Navigate through the nested path to find the final type
     String currentType = eventType;
-    String[] segments = nestedPath.split("/");
-    for (String segment : segments) {
-      if (segment.isEmpty()) continue;
+    for (String segment : FieldNameQuoting.split(nestedPath, "/")) {
       String fieldType = metadata.getFieldType(currentType, segment);
       if (fieldType == null) {
         return null;

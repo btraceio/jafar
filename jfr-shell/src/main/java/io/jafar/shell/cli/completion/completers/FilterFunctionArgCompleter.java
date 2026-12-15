@@ -3,6 +3,7 @@ package io.jafar.shell.cli.completion.completers;
 import io.jafar.shell.cli.completion.CompletionContext;
 import io.jafar.shell.cli.completion.CompletionContextType;
 import io.jafar.shell.cli.completion.ContextCompleter;
+import io.jafar.shell.cli.completion.FieldNameQuoting;
 import io.jafar.shell.cli.completion.FunctionRegistry;
 import io.jafar.shell.cli.completion.FunctionSpec;
 import io.jafar.shell.cli.completion.MetadataService;
@@ -64,10 +65,9 @@ public final class FilterFunctionArgCompleter implements ContextCompleter {
 
     // First parameter: field names from the event type
     if (paramIndex == 0) {
-      String lowerPartial = partial.toLowerCase(Locale.ROOT);
       for (String fieldName : metadata.getFieldNames(eventType)) {
-        if (fieldName.toLowerCase(Locale.ROOT).startsWith(lowerPartial)) {
-          candidates.add(noSpace(jlineWordPrefix + fieldName));
+        if (FieldNameQuoting.matches(fieldName, partial)) {
+          candidates.add(noSpace(jlineWordPrefix + FieldNameQuoting.quoteFor(fieldName, partial)));
         }
       }
       return;
