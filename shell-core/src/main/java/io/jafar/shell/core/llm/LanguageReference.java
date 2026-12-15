@@ -55,6 +55,9 @@ public final class LanguageReference {
         events/jdk.FileRead[path~"/tmp/.*"]
         events/jdk.FileRead[bytesRead>1000 and path~"/tmp/.*"]
       Operators: = != > >= < <= ~ (regex). Combine with and / or / not and parentheses.
+      ~ matches anywhere in the value (path~"tmp"); anchor with ^...$ for a whole-value match.
+      A field name holding dots goes in backticks, or the dots split it into a nested path:
+        events/datadog.MethodSample | groupBy(`_dd.trace.operation`)
       Filter functions: contains, startsWith, endsWith, matches(path,"re"[,"i"]), exists, empty,
       between(path,a,b), len(path), before, after, on.
       List fields take a match mode prefix: any: (default), all:, none: —

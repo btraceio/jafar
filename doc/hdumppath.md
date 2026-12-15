@@ -295,7 +295,7 @@ Predicates filter results using conditions in square brackets.
 | `>=` | Greater or equal | `[instanceCount >= 100]` |
 | `<` | Less than | `[shallow < 100]` |
 | `<=` | Less or equal | `[instanceCount <= 10]` |
-| `~` | Regex match | `[name ~ ".*HashMap.*"]` |
+| `~` | Regex match, anywhere in the value; anchor with `^...$` for the whole value | `[name ~ "HashMap"]`, `[name ~ "^java\.util\.HashMap$"]` |
 
 ### Size Units
 Use convenient size suffixes for byte values:

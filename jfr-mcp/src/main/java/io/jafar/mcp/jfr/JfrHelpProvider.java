@@ -58,7 +58,11 @@ public final class JfrHelpProvider {
         - `>=` : Greater than or equal
         - `<` : Less than
         - `<=` : Less than or equal
-        - `~` : Regex match
+        - `~` : Regex match, anywhere in the value (`[name~"pekko"]`); anchor with `^...$` to
+          match the whole value
+
+        A field whose name holds dots goes in backticks, or the dots split it into a nested path:
+        `[`_dd.trace.operation`~"servlet"]`, `groupBy(`_dd.trace.operation`)`.
 
         ## Examples
         ```

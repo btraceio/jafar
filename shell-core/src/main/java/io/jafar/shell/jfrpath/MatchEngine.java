@@ -402,7 +402,9 @@ final class MatchEngine {
           case REGEX -> {
             String actualStr = String.valueOf(actual);
             String pattern = String.valueOf(lit);
-            boolean matches = compiledPattern(pattern, 0).matcher(actualStr).matches();
+            // Unanchored, as pprof and OTLP paths match: '~ "pekko"' finds "pekko" anywhere in the
+            // value; anchor with ^...$ for a whole-value match
+            boolean matches = compiledPattern(pattern, 0).matcher(actualStr).find();
             if (System.getProperty("jfr.shell.query.debug") != null) {
               System.err.println(
                   "[DEBUG]   REGEX: \""
@@ -530,8 +532,7 @@ final class MatchEngine {
       case GE -> cmp >= 0;
       case LT -> cmp < 0;
       case LE -> cmp <= 0;
-      case REGEX ->
-          compiledPattern(String.valueOf(literal), 0).matcher(String.valueOf(val)).matches();
+      case REGEX -> compiledPattern(String.valueOf(literal), 0).matcher(String.valueOf(val)).find();
       default -> false;
     };
   }

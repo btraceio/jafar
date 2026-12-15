@@ -838,6 +838,16 @@ final class Aggregations {
     if (!fields.isEmpty()) {
       msg.append(". Available: ").append(fields);
     }
+    // A field whose name holds dots (_dd.trace.operation) was split into nested segments: say how
+    // to name it as one
+    String dotted = key.replace('/', '.');
+    if (!dotted.equals(key) && fields.contains(dotted)) {
+      msg.append(". The field '")
+          .append(dotted)
+          .append("' has dots in its name: quote it in backticks, groupBy(`")
+          .append(dotted)
+          .append("`)");
+    }
     throw new IllegalArgumentException(msg.toString());
   }
 

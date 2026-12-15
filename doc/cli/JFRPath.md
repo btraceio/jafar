@@ -131,7 +131,17 @@ Simple field comparisons:
 - `>=` : Greater than or equal
 - `<` : Less than
 - `<=` : Less than or equal
-- `~` : Regex match
+- `~` : Regex match, anywhere in the value: `[name ~ "pekko"]` matches `org.apache.pekko.Actor`.
+  Anchor with `^...$` to match the whole value (`[state ~ "^RUNNABLE$"]`). This is how `~` reads in
+  every path language (JFR, heap dump, pprof, OTLP). `matches(field, "re")` matches the whole value.
+
+A field whose name holds dots, such as Datadog's `_dd.trace.operation`, goes in backticks.
+Unquoted, the dots separate nested fields, so `_dd.trace.operation` reads as `_dd/trace/operation`:
+
+```
+events/datadog.MethodSample[`_dd.trace.operation` ~ "servlet"]
+events/datadog.MethodSample | groupBy(`_dd.trace.operation`)
+```
 
 Against `null`, `=` and `!=` are presence checks: `[field = null]` matches events where the field
 is missing or null (a missing step on a nested path included), `[field != null]` events where it is
