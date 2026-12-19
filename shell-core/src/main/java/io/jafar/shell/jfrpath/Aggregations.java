@@ -601,10 +601,19 @@ final class Aggregations {
       }
     }
 
-    Map<String, Object> out = new HashMap<>();
-    out.put("sum", sum);
-    out.put("count", count);
-    return List.of(out);
+    return List.of(sumRow(sum, count));
+  }
+
+  /**
+   * One {@code sum()} row, {@code sum} then {@code count} (the number of values summed), as
+   * JFRPath.md documents it. Both routes build it here: each used a {@code HashMap}, which printed
+   * {@code count} first.
+   */
+  static Map<String, Object> sumRow(double sum, long count) {
+    Map<String, Object> row = new java.util.LinkedHashMap<>();
+    row.put("sum", sum);
+    row.put("count", count);
+    return row;
   }
 
   List<Map<String, Object>> aggregateGroupBy(
@@ -1544,14 +1553,18 @@ final class Aggregations {
       return out;
     }
 
+    /**
+     * The {@code stats()} row in the order JFRPath.md documents: {@code min, max, avg, stddev,
+     * count}. A {@code HashMap} printed {@code min, avg, max, count, stddev}.
+     */
     Map<String, Object> toRow() {
-      Map<String, Object> row = new HashMap<>();
-      row.put("count", count);
+      Map<String, Object> row = new java.util.LinkedHashMap<>();
       row.put("min", count > 0 ? min : null);
       row.put("max", count > 0 ? max : null);
       row.put("avg", count > 0 ? mean : null);
       double variance = (count > 0) ? (m2 / count) : Double.NaN; // population variance
       row.put("stddev", count > 0 ? Math.sqrt(variance) : null);
+      row.put("count", count);
       return row;
     }
   }

@@ -85,6 +85,15 @@ class ExploratoryFindingsTest {
   }
 
   @Test
+  void statsAndSumPrintTheirColumnsInTheDocumentedOrder() throws Exception {
+    // both built their rows in a HashMap: min, avg, max, count, stddev and count, sum
+    assertEquals(
+        List.of(List.of("min", "max", "avg", "stddev", "count")),
+        columns(bothRoutes(" | stats(n)")));
+    assertEquals(List.of(List.of("sum", "count")), columns(bothRoutes(" | sum(n)")));
+  }
+
+  @Test
   void sketchPrintsItsColumnsInTheDocumentedOrder() throws Exception {
     // both routes merged stats and quantiles into a HashMap: p99, min, avg, max, p90, count, ...
     List<Map<String, Object>> out = bothRoutes(" | sketch(n)");

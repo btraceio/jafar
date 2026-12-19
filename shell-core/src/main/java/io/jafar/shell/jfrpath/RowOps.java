@@ -64,10 +64,7 @@ final class RowOps {
         count++;
       }
     }
-    Map<String, Object> result = new HashMap<>();
-    result.put("sum", sum);
-    result.put("count", count);
-    return List.of(result);
+    return List.of(Aggregations.sumRow(sum, count));
   }
 
   static List<Map<String, Object>> applyStats(List<Map<String, Object>> rows, List<String> path) {

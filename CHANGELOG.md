@@ -21,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `| head(…)` or on a variable they printed `key, count` and `count, p50, p90`. Both now print the
   documented order: `key` then the aggregate, and `count` then the quantiles as asked. `sketch()`
   printed `p99, min, avg, max, p90, count, p50, stddev` on every route (stats and quantiles merged
-  into a `HashMap`); it now prints `min, max, avg, stddev, p50, p90, p99, count`, as documented. Events
+  into a `HashMap`); it now prints `min, max, avg, stddev, p50, p90, p99, count`, as documented.
+  `stats()` printed `min, avg, max, count, stddev` and `sum()` `count, sum`; they now print
+  `min, max, avg, stddev, count` and `sum, count`, as documented. Events
   decorated by `decorateByTime`/`decorateByKey` printed their fields in an order that changed from
   run to run (a `HashSet` ordered them by their values' hashes); they now print the event's fields
   in order, then the `$decorator.` fields. The exploratory suite now compares column order, which
