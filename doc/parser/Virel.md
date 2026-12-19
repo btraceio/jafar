@@ -121,7 +121,9 @@ the record after a truncated one starts a new run. Each run is read as its own b
   before the cut.
 
 A run's bytes are not byte-exact against the file the producer wrote: the bytes in the gaps are
-missing. A container with no readable chunk stream is an error that lists its streams.
+missing. A container with no readable chunk stream is an error that lists its streams. A complete
+stream that holds no chunk (one ended before its first chunk) is readable: a container with only
+such streams is an empty recording, with no events.
 
 ## Limits
 

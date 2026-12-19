@@ -721,7 +721,8 @@ func decodeDescriptor(d []byte) ([]string, map[string][]string, error) {
 // streaming chunk at the end of one stream does not run into the next. Streams
 // that are not chunk streams, are incomplete, or are in a content encoding that
 // is unsupported or does not decode are left out; a container with none is an
-// error.
+// error. A complete stream that holds no chunk (one ended before its first
+// chunk) counts: such a container is an empty recording.
 func containerChunkStreams(c *Container, name string, diagnose func(string, ...any)) ([]byte, []int, []bool, error) {
 	var out []byte
 	var ends []int
@@ -736,6 +737,9 @@ func containerChunkStreams(c *Container, name string, diagnose func(string, ...a
 		recovered = append(recovered, rec)
 		return true
 	}
+	// a complete stream that decodes, even to no bytes (a stream ended before its first chunk:
+	// an empty recording), makes the container readable
+	complete := false
 	for _, s := range c.Streams {
 		if !s.isChunkStream() {
 			skipped = append(skipped, s.String())
@@ -752,6 +756,7 @@ func containerChunkStreams(c *Container, name string, diagnose func(string, ...a
 				continue
 			}
 			add(b, false)
+			complete = true
 			continue
 		}
 		runs := s.Runs()
@@ -769,7 +774,7 @@ func containerChunkStreams(c *Container, name string, diagnose func(string, ...a
 			skipped = append(skipped, fmt.Sprintf("%s (no run decodes)", s))
 		}
 	}
-	if len(out) == 0 {
+	if len(out) == 0 && !complete {
 		msg := fmt.Sprintf("VIREL container %s holds no readable virel or jfr stream", name)
 		if len(skipped) > 0 {
 			msg += ": " + strings.Join(skipped, "; ")

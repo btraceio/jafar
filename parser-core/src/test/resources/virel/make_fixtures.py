@@ -10,6 +10,8 @@ split.virc   - multi.virl split one chunk per DATA record, interleaved with ap-c
                gzip-encoded (content-encoding: gzip) in three records, then a second chunk.
 live.virc    - fin.virl complete, then multi.virl's first chunk complete and its second chunk in
                a record left OPEN: the container is live, its second stream incomplete.
+empty.virc   - one virel stream ended (STREAM_END) without a chunk, closed with MANIFEST and END:
+               a clean, empty recording.
 
 The .virl fixtures themselves come from the reference writer, benchmarks/generation_writer.cpp.
 """
@@ -66,3 +68,9 @@ with open(os.path.join(here, "live.virc"), "wb") as f:
     w.open_record(b)
     w.append(multi[1])
     # left OPEN: no close_record(), no END
+
+with open(os.path.join(here, "empty.virc"), "wb") as f:
+    # a clean container whose only stream ended without a chunk: an empty recording
+    w = vc.ContainerWriter(f, container_id=0xE0)
+    w.add_stream("virel", [("label", "empty")])
+    w.close()

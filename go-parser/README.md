@@ -358,7 +358,8 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   each unread span go to `Parser.Diagnostics` here and to the log in Java. A stream in an
   unsupported or undecodable content encoding, or with no run that decodes, is skipped on both
   sides: Java logs a warning for it (and a debug line for a non-chunk stream), here it is only named
-  in the error when no chunk stream is readable.
+  in the error when no chunk stream is readable. A complete stream with no chunk counts as readable
+  on both sides: a container with only such streams is an empty recording.
 * **A cut VIREL chunk with no whole event is left out here, delivered empty in Java.** A native
   chunk cut before its first whole event has no metadata to decode: Go skips it, Java calls
   `onChunkStart` and `onChunkEnd` for it as for any header-only chunk. Both read every whole event

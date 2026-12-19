@@ -198,6 +198,9 @@ public final class StreamingChunkParser implements AutoCloseable {
    * that do not decode, are left out and reported. Offsets the parser reports for a container's
    * chunks are offsets in this concatenation.
    *
+   * <p>A complete stream that holds no chunk (one ended before its first chunk) counts as readable:
+   * such a container is an empty recording.
+   *
    * @throws IOException if the container holds no readable chunk stream
    */
   static ChunkStreams containerChunkStreams(VirelContainer container, String name)
@@ -207,6 +210,9 @@ public final class StreamingChunkParser implements AutoCloseable {
     List<Long> ends = new ArrayList<>();
     List<Boolean> recovered = new ArrayList<>();
     java.util.Set<Long> chunkStreams = new java.util.HashSet<>();
+    // a complete stream that decodes, even to no bytes (a stream ended before its first chunk: an
+    // empty recording), makes the container readable
+    boolean complete = false;
     for (VirelContainer.Stream s : container.chunkStreams()) {
       chunkStreams.add(s.id());
     }
@@ -236,6 +242,7 @@ public final class StreamingChunkParser implements AutoCloseable {
           continue;
         }
         append(out, ends, recovered, bytes, false, name);
+        complete = true;
         continue;
       }
       List<VirelContainer.Run> runs = s.runs();
@@ -264,7 +271,7 @@ public final class StreamingChunkParser implements AutoCloseable {
         skipped.add(s + " (no run decodes)");
       }
     }
-    if (out.size() == 0) {
+    if (out.size() == 0 && !complete) {
       throw new IOException(
           "VIREL container "
               + name
