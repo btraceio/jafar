@@ -82,7 +82,7 @@ public final class HdumpPipelineOperatorCompleter
       case "groupBy" -> "group and aggregate";
       case "count" -> "count total results";
       case "sum" -> "sum numeric field values";
-      case "stats" -> "get statistics (min, max, avg, sum, count)";
+      case "stats" -> "count, sum, min, max, avg in one row";
       case "sortBy" -> "sort results by field(s)";
       case "head" -> "take first N results";
       case "tail" -> "take last N results";

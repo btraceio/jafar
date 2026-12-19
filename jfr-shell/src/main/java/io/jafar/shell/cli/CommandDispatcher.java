@@ -1908,50 +1908,38 @@ public class CommandDispatcher {
       return;
     }
 
-    // Check for piping from lazy variable: ${var} | pipeline
-    Pattern varPipePattern = Pattern.compile("^\\$\\{([a-zA-Z_][a-zA-Z0-9_]*)\\}\\s*\\|(.+)$");
-    Matcher varPipeMatcher = varPipePattern.matcher(expr.trim());
-    if (varPipeMatcher.matches()) {
-      String varName = varPipeMatcher.group(1);
-      String pipelinePart = varPipeMatcher.group(2).trim();
-
-      // Look up the variable
+    // Piping from a query variable: ${var} | pipeline
+    String[] varPipe = VariablePipe.split(expr);
+    if (varPipe != null) {
+      String varName = varPipe[0];
       Value val = null;
       if (getSessionStore() != null && getSessionStore().contains(varName)) {
         val = getSessionStore().get(varName);
       } else if (globalStore.contains(varName)) {
         val = globalStore.get(varName);
       }
-
       if (val instanceof LazyQueryValue lqv) {
         try {
-          // Get cached result
-          Object cached = lqv.get();
-          if (cached instanceof List<?> cachedList) {
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> rows = (List<Map<String, Object>>) cachedList;
-
-            // Parse the pipeline part using a dummy expression
-            String dummyExpr = "events/_dummy | " + pipelinePart;
-            var dummyQuery = JfrPathParser.parse(dummyExpr);
-            if (dummyQuery.pipeline != null && !dummyQuery.pipeline.isEmpty()) {
-              var eval = new JfrPathEvaluator(listMatchMode);
-              rows = eval.applyToRows(rows, dummyQuery.pipeline);
-              rows = cut(rows, limit);
-              if (isFlameGraph(rows)) {
-                if (!noJsonForm("a flame graph"))
-                  FlameGraphRenderer.render((FlameNode) rows.get(0).get("__flamegraph"), io);
-              } else if ("json".equalsIgnoreCase(format)) {
-                emitJson(fullLine, forOutput(rows, lqv.getQueryString()), limit);
-              } else if ("csv".equalsIgnoreCase(format)) {
-                CsvRenderer.render(forOutput(rows, lqv.getQueryString()), io);
-              } else if ("tui".equalsIgnoreCase(format)) {
-                TuiTableRenderer.render(rows, io);
-              } else {
-                TableRenderer.render(rows, io);
-              }
-              return;
+          // Variables in the pipeline are text, as anywhere in a query: '${v} | head(${n})'
+          String pipeline =
+              new VariableSubstitutor(getSessionStore(), globalStore).substituteQuery(varPipe[1]);
+          List<Map<String, Object>> rows =
+              VariablePipe.rows(lqv.query(), lqv.session(), lqv::get, pipeline, listMatchMode);
+          if (rows != null) {
+            rows = cut(rows, limit);
+            if (isFlameGraph(rows)) {
+              if (!noJsonForm("a flame graph"))
+                FlameGraphRenderer.render((FlameNode) rows.get(0).get("__flamegraph"), io);
+            } else if ("json".equalsIgnoreCase(format)) {
+              emitJson(fullLine, forOutput(rows, lqv.getQueryString()), limit);
+            } else if ("csv".equalsIgnoreCase(format)) {
+              CsvRenderer.render(forOutput(rows, lqv.getQueryString()), io);
+            } else if ("tui".equalsIgnoreCase(format)) {
+              TuiTableRenderer.render(rows, io);
+            } else {
+              TableRenderer.render(rows, io);
             }
+            return;
           }
         } catch (Exception e) {
           io.error("Error piping from variable: " + e.getMessage());
@@ -2013,44 +2001,7 @@ public class CommandDispatcher {
       if (noJsonForm("a --tree rendering")) {
         return;
       }
-      if (q.segments.isEmpty()) {
-        io.error("--tree requires 'metadata/<type>' expression");
-        return;
-      }
-      String typeName = q.segments.get(0);
-      int maxDepth = depth != null ? Math.max(0, depth) : 10;
-      // If path targets a specific field, render field-focused tree
-      if (q.segments.size() >= 2) {
-        String seg1 = q.segments.get(1);
-        String fieldName = null;
-        if ("fields".equals(seg1) || "fieldsByName".equals(seg1)) {
-          if (q.segments.size() >= 3) {
-            fieldName = q.segments.get(2);
-          }
-        } else if (seg1.startsWith("fields.")) {
-          fieldName = seg1.substring("fields.".length());
-        } else if (seg1.startsWith("fieldsByName.")) {
-          fieldName = seg1.substring("fieldsByName.".length());
-        }
-        if (fieldName != null && !fieldName.isEmpty()) {
-          if ("tui".equalsIgnoreCase(format)) {
-            TuiTreeRenderer.renderFieldRecursive(
-                cur.get().session.getFilePath(), typeName, fieldName, io, maxDepth);
-          } else {
-            TreeRenderer.renderFieldRecursive(
-                cur.get().session.getFilePath(), typeName, fieldName, io, maxDepth);
-          }
-          return;
-        }
-      }
-      // Otherwise, render the class tree for the requested type
-      if ("tui".equalsIgnoreCase(format)) {
-        TuiTreeRenderer.renderMetadataRecursive(
-            cur.get().session.getFilePath(), typeName, io, maxDepth);
-      } else {
-        TreeRenderer.renderMetadataRecursive(
-            cur.get().session.getFilePath(), typeName, io, maxDepth);
-      }
+      MetadataTree.render(q, cur.get().session.getFilePath(), format, depth, io);
       return;
     }
     if (q.root == JfrPath.Root.METADATA && q.segments.isEmpty() && q.predicates.isEmpty()) {
@@ -2452,7 +2403,7 @@ public class CommandDispatcher {
       io.println("  Aggregations:");
       io.println("    | count()                  → number of rows/events");
       io.println("    | sum([path])              → sum of numeric values");
-      io.println("    | stats([path])            → min,max,avg,stddev for numeric values");
+      io.println("    | stats([path])            → min,max,avg,stddev,count of numeric values");
       io.println("    | quantiles(q1,q2[,path=]) → pXX columns at requested quantiles");
       io.println("    | sketch([path])           → stats + p50,p90,p99");
       io.println(
@@ -2808,6 +2759,7 @@ public class CommandDispatcher {
     return forOutput(rows, ConstantValues.holdsRecordingValues(query));
   }
 
+  /** One {@code value} row per value: the rows a projected path's values become in a pipeline. */
   private static boolean isFlameGraph(List<Map<String, Object>> rows) {
     return rows.size() == 1 && rows.get(0).containsKey("__flamegraph");
   }
@@ -3116,7 +3068,7 @@ public class CommandDispatcher {
     }
   }
 
-  /** chunks [--summary|--list] [--range N-M] Default: list all chunks */
+  /** chunks [--summary] [--range N-M] [--format F]: lists the chunks, or sums them up. */
   private void cmdChunks(List<String> args) throws Exception {
     var cur = sessions.current();
     if (cur.isEmpty()) {
@@ -3132,15 +3084,32 @@ public class CommandDispatcher {
       return;
     }
 
-    boolean summary = args.contains("--summary");
-    String range = extractOption(new ArrayList<>(args), "--range");
+    boolean summary = false;
+    String range = null;
     String format = cur.get().outputFormat;
-
-    // Parse --format option
     for (int i = 0; i < args.size(); i++) {
-      if ("--format".equals(args.get(i)) && i + 1 < args.size()) {
-        format = args.get(i + 1);
-        break;
+      String arg = args.get(i);
+      switch (arg) {
+        case "--summary" -> summary = true;
+        case "--range", "--format" -> {
+          if (i + 1 >= args.size()) {
+            io.error(arg + " needs a value");
+            return;
+          }
+          String value = args.get(++i);
+          if ("--range".equals(arg)) {
+            range = value;
+          } else {
+            format = value;
+          }
+        }
+        default -> {
+          io.error(
+              (arg.startsWith("--") ? "Unknown option: " : "Unexpected argument: ")
+                  + arg
+                  + " (usage: chunks [--summary] [--range N-M] [--format table|json|csv|tui])");
+          return;
+        }
       }
     }
 

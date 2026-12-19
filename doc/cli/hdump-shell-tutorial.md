@@ -112,9 +112,9 @@ hdump> objects/java.lang.String | head(10)
 # Shallow size statistics for all objects
 hdump> objects | stats(shallow)
 
-| count   | sum         | min | max      | avg   |
-|---------|-------------|-----|----------|-------|
-| 1923456 | 78,345,280  | 16  | 1048576  | 40.7  |
+| count   | shallow_sum | shallow_min | shallow_max | shallow_avg |
+|---------|-------------|-------------|-------------|-------------|
+| 1923456 | 78345280.0  | 16.0        | 1048576.0   | 40.7        |
 ```
 
 ## Object Analysis

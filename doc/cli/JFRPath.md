@@ -409,7 +409,8 @@ events/jdk.FileRead | stats(bytesRead)
 
 Compute percentiles at specified quantiles (0.0 to 1.0).
 
-**Returns**: Columns `pXX` for each quantile (e.g., `p50`, `p90`, `p99`)
+**Returns**: One row: `count` (the number of values), then a `pXX` column for each quantile, in the
+order given (e.g., `p50`, `p90`, `p99`)
 
 **Examples**:
 ```
@@ -480,10 +481,11 @@ where it is present.
 
 ### Distinct
 ```
-| distinct([field])
+| distinct([path])
 ```
 
-Return only distinct rows by the specified field, or deduplicate the entire row if no field is given.
+Return the first row for each distinct value at `path`, which may be nested (`sampledThread/javaName`),
+in row order; with no path, the first of each set of equal rows.
 
 **Examples**:
 ```
@@ -572,6 +574,8 @@ events/jdk.FileRead | groupBy(bytesRead / 10, agg=count)                        
 events/jdk.FileRead | groupBy(path, agg=avg, value=bytesRead)                   # Avg bytes by path
 events/jdk.FileRead | groupBy(path, agg=min, value=bytesRead)                   # Min bytes by path
 events/jdk.FileRead | groupBy(path, agg=max, value=bytesRead)                   # Max bytes by path
+events/jdk.ExecutionSample/sampledThread/javaName | groupBy(value)              # Group a projected path's values
+events/jdk.ExecutionSample/sampledThread | groupBy(javaName)                    # Group by a field of a projected struct
 
 # Sorted results
 events/jdk.ExecutionSample | groupBy(sampledThread/javaName, sortBy=value)             # Sort by count descending
@@ -596,6 +600,9 @@ Sort rows by any field in the current result set. Works after any operator that 
   aggregate column, so `groupBy(path, agg=sum, value=bytesRead) | sortBy(value)` and `| sortBy(sum)`
   are the same sort. `top(n, by=value)` reads it the same way.
 - After `len(path)` → all original fields + `len`
+- After a projected path (`events/jdk.FileRead/bytesRead`) → `value`, the projected value; a
+  projected struct (`events/jdk.ExecutionSample/sampledThread`) gives its own fields instead.
+  `groupBy`, `top` and `select` read the same rows.
 
 **Examples**:
 ```
@@ -622,6 +629,7 @@ Sort and return top N rows.
 events/jdk.FileRead | top(10, by=bytesRead)                   # Top 10 by bytes (descending)
 events/jdk.FileRead | top(5, by=bytesRead)                     # Top 5 by bytes
 events/jdk.FileRead | top(10, by=bytesRead, asc=true)         # Bottom 10 by bytes (ascending)
+events/jdk.FileRead/bytesRead | top(3)                          # Top 3 projected values (by=value)
 ```
 
 ### Decorate By Time
@@ -630,6 +638,9 @@ events/jdk.FileRead | top(10, by=bytesRead, asc=true)         # Bottom 10 by byt
 ```
 
 Decorate events with information from time-overlapping events on the same thread.
+
+`decorateByTime()` reads the recording again for its decorator events, so it must be the first
+operator of the pipeline: after another operator it is an error.
 
 **Use Cases**: Correlate events that occur during the same time period (e.g., execution samples during monitor waits, allocations during GC phases).
 
@@ -673,6 +684,8 @@ events/jdk.ExecutionSample | decorateByTime(jdk.JavaMonitorEnter, fields=monitor
 ```
 
 Decorate events using correlation keys derived from event fields.
+
+Like `decorateByTime()`, `decorateByKey()` must be the first operator of the pipeline.
 
 **Use Cases**: Join events with shared identifiers (e.g., request tracing, correlation by thread or custom IDs).
 
@@ -912,7 +925,7 @@ events/jdk.ExecutionSample
 **formatDuration(nanos)** - Format nanosecond duration as human-readable string. Also available as a pipeline operator: `| formatDuration([path])`
 ```
 events/jdk.JavaMonitorEnter | select(startTime, formatDuration(duration) as dur, monitorClass)
-events/jdk.FileRead | select(path, formatDuration(duration) as dur) | sortBy(duration) | top(10)
+events/jdk.FileRead | top(10, by=duration) | select(path, formatDuration(duration) as dur)
 events/jdk.JavaMonitorEnter/duration | formatDuration()
 ```
 
@@ -1071,7 +1084,7 @@ events/jdk.ObjectAllocationSample
 events/jdk.JavaMonitorEnter | select(startTime, formatDuration(duration) as dur, monitorClass)
 
 # Top slowest file reads
-events/jdk.FileRead | select(path, formatDuration(duration) as dur) | sortBy(duration) | top(10)
+events/jdk.FileRead | top(10, by=duration) | select(path, formatDuration(duration) as dur)
 ```
 
 ## Usage Patterns
@@ -1381,8 +1394,8 @@ show metadata/jdk.types.Method/name | count()
 # List all chunks
 show chunks
 
-# Chunk summary stats
-show chunks --summary
+# Chunk summary stats (an option of the chunks command, not of show)
+chunks --summary
 
 # Large chunks only
 show chunks[size>10000000]

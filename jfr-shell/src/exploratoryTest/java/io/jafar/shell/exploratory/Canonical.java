@@ -10,13 +10,12 @@ import java.math.MathContext;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 
 /**
- * A {@code --format json} answer in a form two answers can be compared in: object keys sorted,
- * decimals to 10 significant digits (a sum over chunks read in parallel adds in another order),
- * whole numbers exactly and apart from decimals, and, unless the query orders its rows, the rows
- * sorted. Text that is not JSON is compared as it is.
+ * A {@code --format json} answer in a form two answers can be compared in: object keys in the order
+ * printed, decimals to 10 significant digits (a sum over chunks read in parallel adds in another
+ * order), whole numbers exactly and apart from decimals, and, unless the query orders its rows, the
+ * rows sorted. Text that is not JSON is compared as it is.
  */
 final class Canonical {
   private static final MathContext DIGITS = new MathContext(10);
@@ -55,12 +54,11 @@ final class Canonical {
     }
     if (e.isJsonObject()) {
       JsonObject o = e.getAsJsonObject();
-      Map<String, String> sorted = new TreeMap<>();
-      for (Map.Entry<String, JsonElement> m : o.entrySet()) {
-        sorted.put(m.getKey(), render(m.getValue()));
-      }
+      // Keys in the order printed: a column order is part of the answer a user sees
       StringBuilder sb = new StringBuilder("{");
-      sorted.forEach((k, v) -> sb.append(k).append('=').append(v).append(','));
+      for (Map.Entry<String, JsonElement> m : o.entrySet()) {
+        sb.append(m.getKey()).append('=').append(render(m.getValue())).append(',');
+      }
       return sb.append('}').toString();
     }
     JsonPrimitive p = e.getAsJsonPrimitive();

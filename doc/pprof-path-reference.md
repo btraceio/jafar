@@ -168,7 +168,9 @@ samples | groupBy(stackTrace/0/name, sum(alloc_objects))
 
 Computes descriptive statistics for a numeric field over all rows.
 
-Returns a single row with: `field`, `count`, `sum`, `min`, `max`, `avg`.
+Returns a single row with: `field`, `count`, `sum`, `min`, `max`, `avg`. With no numeric value (no
+row carries the field) the row has the same columns: `count` and `sum` are `0`, and `min`, `max`
+and `avg` are `null`. The OTLP shell's `stats` answers the same way.
 
 ```
 samples | stats(cpu)

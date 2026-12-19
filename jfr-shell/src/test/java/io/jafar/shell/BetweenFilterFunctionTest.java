@@ -258,8 +258,9 @@ class BetweenFilterFunctionTest {
         "show events/jdk.GCHeapSummary[between(heapUsed, 100000000, 500000000)] | groupBy(when)");
 
     String output = io.getOutput();
-    assertTrue(output.matches("(?s).*\\|\\s*57\\s*\\|\\s*After GC.*"), output);
-    assertTrue(output.matches("(?s).*\\|\\s*35\\s*\\|\\s*Before GC.*"), output);
+    // key, then count: the documented order, on every route
+    assertTrue(output.matches("(?s).*\\|\\s*After GC\\s*\\|\\s*57\\s*\\|.*"), output);
+    assertTrue(output.matches("(?s).*\\|\\s*Before GC\\s*\\|\\s*35\\s*\\|.*"), output);
   }
 
   @Test

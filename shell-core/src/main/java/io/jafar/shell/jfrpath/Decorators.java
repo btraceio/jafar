@@ -7,7 +7,7 @@ import io.jafar.shell.JFRSession;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -274,8 +274,10 @@ final class Decorators {
 
     @Override
     public Set<Entry<String, Object>> entrySet() {
-      // Lazily compute entry set combining primary + decorator fields
-      Set<Entry<String, Object>> entries = new HashSet<>(primaryEvent.entrySet());
+      // The event's fields in its own order, then the decorator's. A HashSet ordered the entries
+      // by their values' hashes, identity hashes for nested events, so the columns came out in
+      // another order on every run
+      Set<Entry<String, Object>> entries = new LinkedHashSet<>(primaryEvent.entrySet());
 
       if (!decorators.isEmpty()) {
         Map<String, Object> firstDecorator = decorators.get(0);

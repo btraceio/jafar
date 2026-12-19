@@ -749,7 +749,7 @@ public final class OtlpTools {
         | `head(n)` / `tail(n)` | First/last N rows |
         | `groupBy(field)` | Group and count by field |
         | `groupBy(field, sum(f))` | Group by field, sum another |
-        | `stats(field)` | Min/max/avg/sum/count for field |
+        | `stats(field)` | One row: `field, count, sum, min, max, avg`; with no value `min/max/avg` are null |
         | `filter(pred)` | Additional filtering in pipeline |
         | `select(f1, f2, ...)` | Project to subset of fields |
         | `sortBy(field, [asc])` | Sort by field (default descending) |

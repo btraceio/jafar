@@ -359,19 +359,19 @@ and `analyze` and `investigate` are word aliases.
 jfr> ask why is this workload slow
 > events/jdk.ExecutionSample | groupBy(sampledThread/javaName) | top(3, by=count)
   3 rows
-| count | key       |
-+-------+-----------+
-| 8412  | main      |
-| 210   | worker-1  |
-| 97    | scheduler |
+| key       | count |
++-----------+-------+
+| main      | 8412  |
+| worker-1  | 210   |
+| scheduler | 97    |
 
 > events/jdk.ObjectAllocationSample | groupBy(objectClass/name) | top(3, by=count)
   3 rows
-| count | key                |
-+-------+--------------------+
-| 5109  | byte[]             |
-| 812   | java.lang.String   |
-| 344   | java.util.HashMap  |
+| key               | count |
++-------------------+-------+
+| byte[]            | 5109  |
+| java.lang.String  | 812   |
+| java.util.HashMap | 344   |
 
 Execution samples concentrate on the main thread, and allocation samples are dominated by
 byte[]. The workload is allocation-heavy on a single thread, so the next step is to look at

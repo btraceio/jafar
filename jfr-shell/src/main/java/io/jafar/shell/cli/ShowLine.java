@@ -19,7 +19,7 @@ import java.util.Set;
  * with no value. A value is returned as written; the caller substitutes variables in it and
  * validates it ({@link #count}).
  */
-final class ShowLine {
+public final class ShowLine {
   private final String expression;
   private final Map<String, String> options;
 
@@ -29,16 +29,16 @@ final class ShowLine {
   }
 
   /** The expression with the options removed, trimmed. */
-  String expression() {
+  public String expression() {
     return expression;
   }
 
   /** The value of {@code name}, the last one given; {@code ""} for a flag; null when absent. */
-  String option(String name) {
+  public String option(String name) {
     return options.get(name);
   }
 
-  boolean has(String name) {
+  public boolean has(String name) {
     return options.containsKey(name);
   }
 
@@ -49,7 +49,7 @@ final class ShowLine {
    * @param flags options that take no value
    * @throws IllegalArgumentException for an unknown option or a value option at the end of the line
    */
-  static ShowLine parse(String rest, Set<String> valueOptions, Set<String> flags) {
+  public static ShowLine parse(String rest, Set<String> valueOptions, Set<String> flags) {
     List<int[]> words = topLevelWords(rest);
     Map<String, String> options = new LinkedHashMap<>();
     StringBuilder expr = new StringBuilder();
@@ -131,7 +131,7 @@ final class ShowLine {
    * An option's whole-number value of 0 or more. {@code 2.0} is accepted as 2: a variable set to
    * {@code 2} holds {@code 2.0} in jfr-shell.
    */
-  static int count(String option, String value) {
+  public static int count(String option, String value) {
     try {
       double d = Double.parseDouble(value.trim());
       if (d >= 0 && d == Math.rint(d) && d <= Integer.MAX_VALUE) {
