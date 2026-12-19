@@ -274,7 +274,10 @@ final class ExpressionEvaluator {
     if (args.size() != 1) {
       throw new IllegalArgumentException("length() requires 1 argument");
     }
-    return String.valueOf(evaluateExpression(args.get(0), row)).length();
+    // As len() in a filter: the characters of a string, the elements of a list or array. It was
+    // the length of String.valueOf(value), so length(stackTrace/frames) counted the characters of
+    // "[Ljava.lang.Object;@<identity hash>" (26 to 28, by the hash) and length(null) was 4
+    return PathValues.valueLength(evaluateExpression(args.get(0), row));
   }
 
   static Object evalCoalesce(List<JfrPath.Expr> args, Map<String, Object> row) {
