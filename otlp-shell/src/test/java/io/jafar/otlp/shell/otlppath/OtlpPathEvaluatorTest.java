@@ -217,10 +217,21 @@ class OtlpPathEvaluatorTest {
       assertEquals(
           List.of("field", "count", "sum", "min", "max", "avg"),
           List.copyOf(run("samples | stats(cpu)").get(0).keySet()));
-      // With no values, field then count: a Map.of row printed them in either order, by JVM run
+      // With no values, the same columns: the row was a Map.of {field, count}, in either order
       assertEquals(
-          List.of("field", "count"),
+          List.of("field", "count", "sum", "min", "max", "avg"),
           List.copyOf(run("samples | stats(nonexistent)").get(0).keySet()));
+    }
+
+    @Test
+    void emptyStatsHasZeroSumAndNoMinMaxAvg() {
+      Map<String, Object> row = run("samples | stats(nonexistent)").get(0);
+      assertEquals("nonexistent", row.get("field"));
+      assertEquals(0L, row.get("count"));
+      assertEquals(0L, row.get("sum"));
+      assertNull(row.get("min"));
+      assertNull(row.get("max"));
+      assertNull(row.get("avg"));
     }
   }
 

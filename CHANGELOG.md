@@ -16,9 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `matches(field, "re")` still matches the whole value.
 
 ### Fixed
-- **An empty `stats()` prints `field, count` in every run (pprof and OTLP shells).** With no value
-  to aggregate, the row was a `Map.of`, whose iteration order is randomized per JVM run, so the same
-  query printed `count, field` in some runs and `field, count` in others.
+- **An empty `stats()` has all its columns, in one order (pprof and OTLP shells).** With no value
+  to aggregate, the row was a `Map.of` of `field` and `count` only, whose iteration order is
+  randomized per JVM run, so the same query printed `count, field` in some runs and `field, count`
+  in others. It now has the six columns a row with values has, in their order: `count` and `sum`
+  are `0`, and `min`, `max` and `avg` are `null`, as in JFR's `stats()`.
 - **The heap dump docs show `stats()`'s real column names.** For a memory field (`shallow`,
   `retained`, ...) the columns are `count, shallow_sum, shallow_min, shallow_max, shallow_avg`, as
   README.md showed; HdumpPath.md and the hdump tutorial showed plain `sum, min, max, avg`.

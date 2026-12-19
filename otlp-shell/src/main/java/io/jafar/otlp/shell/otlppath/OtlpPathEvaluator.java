@@ -350,21 +350,15 @@ public final class OtlpPathEvaluator {
         count++;
       }
     }
-    if (count == 0) {
-      // field, then count, as with values. Map.of iterates in an order randomized per JVM run, so
-      // an empty stats() printed count first in some runs and field first in others
-      Map<String, Object> empty = new LinkedHashMap<>();
-      empty.put("field", field);
-      empty.put("count", 0L);
-      return List.of(empty);
-    }
+    // The same six columns with no value: sum 0, and min/max/avg null (there is none), as JFR's
+    // stats() has them. The empty row was {field, count} only
     Map<String, Object> stats = new LinkedHashMap<>();
     stats.put("field", field);
     stats.put("count", count);
     stats.put("sum", sum);
-    stats.put("min", min);
-    stats.put("max", max);
-    stats.put("avg", Math.round((double) sum / count));
+    stats.put("min", count > 0 ? min : null);
+    stats.put("max", count > 0 ? max : null);
+    stats.put("avg", count > 0 ? Math.round((double) sum / count) : null);
     return List.of(stats);
   }
 
