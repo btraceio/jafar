@@ -53,6 +53,15 @@ public final class VirelContainer {
 
   static final int FLAG_PAYLOAD_CRC = 2;
 
+  /** The largest array a JVM allocates. */
+  private static final long MAX_ARRAY = Integer.MAX_VALUE - 8;
+
+  /** The system property that sets {@link #maxDecodedBytes()}. */
+  public static final String MAX_DECODED_PROPERTY = "jafar.virel.maxDecodedBytes";
+
+  /** The default of {@link #maxDecodedBytes()}: 1 GiB. */
+  public static final long DEFAULT_MAX_DECODED_BYTES = 1L << 30;
+
   private static final int STATE_OPEN = 0xFF;
   private static final int STATE_CLOSED = 0x00;
 
@@ -87,6 +96,9 @@ public final class VirelContainer {
 
   /** One stream of the container: its merged descriptor and its DATA records. */
   public static final class Stream {
+    /** The most sequence numbers {@link #gaps()} lists. */
+    public static final int MAX_LISTED_GAPS = 1000;
+
     private final long id;
     private final Map<String, List<byte[]>> keys = new LinkedHashMap<>();
     private final List<Record> data = new ArrayList<>();
@@ -198,24 +210,52 @@ public final class VirelContainer {
     }
 
     /**
-     * The missing DATA sequence numbers below the highest one found.
+     * The missing DATA sequence numbers below the highest one found, at most the first {@value
+     * #MAX_LISTED_GAPS}. A sequence number is 32 bits, so a single damaged or hostile record can
+     * open a gap of 4 billion numbers; the list stops at the cap, and {@link #missing()} counts all
+     * of them.
      *
      * @return the gaps, ascending
      */
     public List<Long> gaps() {
       List<Long> out = new ArrayList<>();
-      java.util.Set<Long> have = new java.util.HashSet<>();
-      long top = -1;
-      for (Record r : data) {
-        have.add(r.sequence);
-        top = Math.max(top, r.sequence);
-      }
-      for (long s = 0; s <= top; s++) {
-        if (!have.contains(s)) {
-          out.add(s);
+      long expected = 0;
+      for (long s : distinctSequences()) {
+        for (; expected < s && out.size() < MAX_LISTED_GAPS; expected++) {
+          out.add(expected);
         }
+        if (out.size() == MAX_LISTED_GAPS) {
+          break;
+        }
+        expected = s + 1;
       }
       return out;
+    }
+
+    /**
+     * How many DATA sequence numbers are missing below the highest one found.
+     *
+     * @return the count of missing sequence numbers
+     */
+    public long missing() {
+      long[] seqs = distinctSequences();
+      return seqs.length == 0 ? 0 : seqs[seqs.length - 1] + 1 - seqs.length;
+    }
+
+    /** The DATA sequence numbers found, ascending, each once. */
+    private long[] distinctSequences() {
+      long[] seqs = new long[data.size()];
+      for (int i = 0; i < seqs.length; i++) {
+        seqs[i] = data.get(i).sequence;
+      }
+      java.util.Arrays.sort(seqs);
+      int n = 0;
+      for (int i = 0; i < seqs.length; i++) {
+        if (n == 0 || seqs[i] != seqs[n - 1]) {
+          seqs[n++] = seqs[i];
+        }
+      }
+      return java.util.Arrays.copyOf(seqs, n);
     }
 
     /**
@@ -226,13 +266,15 @@ public final class VirelContainer {
      * @return {@code true} when complete
      */
     public boolean complete() {
-      if (data.isEmpty() || !gaps().isEmpty()) {
+      if (data.isEmpty()) {
         return false;
       }
       List<Record> recs = bySequence();
-      java.util.Set<Long> seqs = new java.util.HashSet<>();
-      for (Record r : recs) {
-        if (r.truncated || !r.crcOk || !seqs.add(r.sequence)) {
+      // Sorted, the records are complete exactly when the i-th carries sequence i: a gap or a
+      // repeat breaks that at the first place it occurs.
+      for (int i = 0; i < recs.size(); i++) {
+        Record r = recs.get(i);
+        if (r.sequence != i || r.truncated || !r.crcOk) {
           return false;
         }
       }
@@ -278,13 +320,42 @@ public final class VirelContainer {
     }
 
     /**
-     * The stream's bytes with its content encoding undone: {@code identity} as extracted, {@code
-     * gzip} decompressed. {@code zstd} is not supported.
+     * Whether {@link #decodedBytes()} can undo the stream's content encoding: {@code identity} or
+     * {@code gzip}.
+     *
+     * @return {@code true} for a supported encoding
+     */
+    public boolean encodingSupported() {
+      String encoding = contentEncoding();
+      return "identity".equals(encoding) || "gzip".equals(encoding);
+    }
+
+    /**
+     * The stream's bytes with its content encoding undone, at most {@link
+     * VirelContainer#maxDecodedBytes()} of them; see {@link #decodedBytes(long)}.
      *
      * @return the decoded bytes
-     * @throws IOException if the encoding is unsupported or the bytes do not decode
+     * @throws IOException if the encoding is unsupported, the bytes do not decode, or they decode
+     *     to more than the limit
      */
     public byte[] decodedBytes() throws IOException {
+      return decodedBytes(maxDecodedBytes());
+    }
+
+    /**
+     * The stream's bytes with its content encoding undone: {@code identity} as extracted, {@code
+     * gzip} decompressed. {@code zstd} is not supported. Decompression stops with an {@link
+     * IOException} once the output exceeds {@code limit}: a gzip stream can expand about a
+     * thousandfold, so a small hostile record would otherwise exhaust the heap.
+     *
+     * @param limit the most decoded bytes to produce; at most {@code Integer.MAX_VALUE - 8}, the
+     *     largest array
+     * @return the decoded bytes
+     * @throws IOException if the encoding is unsupported, the bytes do not decode, or they decode
+     *     to more than {@code limit} bytes
+     */
+    public byte[] decodedBytes(long limit) throws IOException {
+      limit = Math.min(limit, MAX_ARRAY);
       String encoding = contentEncoding();
       byte[] raw = extract();
       if ("identity".equals(encoding)) {
@@ -292,10 +363,21 @@ public final class VirelContainer {
       }
       if ("gzip".equals(encoding)) {
         try (InputStream in = new GZIPInputStream(new java.io.ByteArrayInputStream(raw))) {
-          ByteArrayOutputStream out = new ByteArrayOutputStream(raw.length * 4);
+          ByteArrayOutputStream out =
+              new ByteArrayOutputStream((int) Math.min(limit, Math.min(4L * raw.length, 1 << 26)));
           byte[] buf = new byte[1 << 16];
           int got;
           while ((got = in.read(buf)) > 0) {
+            if (out.size() + (long) got > limit) {
+              throw new IOException(
+                  "stream "
+                      + id
+                      + ": gzip content decodes to more than "
+                      + limit
+                      + " bytes (system property "
+                      + MAX_DECODED_PROPERTY
+                      + ")");
+            }
             out.write(buf, 0, got);
           }
           return out.toByteArray();
@@ -303,6 +385,14 @@ public final class VirelContainer {
       }
       throw new IOException(
           "stream " + id + ": content-encoding " + encoding + " is not supported (identity, gzip)");
+    }
+
+    private String gapsText() {
+      long m = missing();
+      if (m == 0) {
+        return "";
+      }
+      return " gaps=" + gaps() + (m > MAX_LISTED_GAPS ? " (" + m + " missing)" : "");
     }
 
     @Override
@@ -318,7 +408,7 @@ public final class VirelContainer {
           + bytes()
           + " complete="
           + complete()
-          + (gaps().isEmpty() ? "" : " gaps=" + gaps())
+          + gapsText()
           + (errors.isEmpty() ? "" : " errors=" + errors);
     }
   }
@@ -353,6 +443,29 @@ public final class VirelContainer {
     }
     clean = end;
     collectStreams(records);
+  }
+
+  /**
+   * The most bytes {@link Stream#decodedBytes()} decodes a stream to: the system property {@value
+   * #MAX_DECODED_PROPERTY} if set to a positive number, else {@value #DEFAULT_MAX_DECODED_BYTES} (1
+   * GiB); never more than the largest array.
+   *
+   * @return the limit in bytes
+   */
+  public static long maxDecodedBytes() {
+    String v = System.getProperty(MAX_DECODED_PROPERTY);
+    long limit = DEFAULT_MAX_DECODED_BYTES;
+    if (v != null) {
+      try {
+        long parsed = Long.parseLong(v.trim());
+        if (parsed > 0) {
+          limit = parsed;
+        }
+      } catch (NumberFormatException e) {
+        // keep the default
+      }
+    }
+    return Math.min(limit, MAX_ARRAY);
   }
 
   /**
@@ -564,6 +677,32 @@ public final class VirelContainer {
     return -1;
   }
 
+  // The last answer of nextHeader, so that the OPEN candidates of one damaged span share one scan.
+  private long headerScanFrom = Long.MAX_VALUE;
+  private long headerScanAt = -1;
+
+  /**
+   * The offset of the first record header at or after {@code from} whose magic and static CRC are
+   * valid, or -1.
+   */
+  private long nextHeader(long from) {
+    if (from >= headerScanFrom && (headerScanAt < 0 || from <= headerScanAt)) {
+      return headerScanAt;
+    }
+    long q = from;
+    while ((q = nextMagic(q)) >= 0) {
+      if (q + RECORD_HEADER <= data.length
+          && (ByteBuffer.wrap(data).getInt((int) q + 16) & 0xFFFFFFFFL)
+              == crc32c(data, (int) q, 16)) {
+        break;
+      }
+      q++;
+    }
+    headerScanFrom = from;
+    headerScanAt = q;
+    return q;
+  }
+
   /** The record at {@code p} if its header is valid there, else {@code null}. */
   private Record recordAt(long pos) {
     if (pos + RECORD_HEADER > data.length) {
@@ -596,11 +735,16 @@ public final class VirelContainer {
       if ((b.getInt(p + 52) & 0xFFFFFFFFL) != crc32c(data, p + 20, 32)) {
         return null; // a torn read, or damage
       }
-      long end = r.payloadStart + length;
-      r.truncated = length < 0 || end > data.length;
-      r.payloadEnd = r.truncated ? data.length : (int) end;
+      // Compared without adding: offset + length overflows for a length near 2^63.
+      r.truncated = length < 0 || length > data.length - r.payloadStart;
+      r.payloadEnd = r.truncated ? data.length : (int) (r.payloadStart + length);
     } else if (state == STATE_OPEN) {
-      // An OPEN record is valid only as the last record; its payload runs to the end of the file.
+      // An OPEN record is valid only as the last record (spec section 3.7): its payload runs to
+      // the end of the file. One with a valid record header after it is damage, and recovery
+      // re-attaches at that header.
+      if (nextHeader(r.payloadStart) >= 0) {
+        return null;
+      }
       r.payloadEnd = data.length;
       r.truncated = true;
     } else {

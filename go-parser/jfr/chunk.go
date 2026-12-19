@@ -77,6 +77,13 @@ type ChunkHeader struct {
 	// StreamingComplete reports whether a streaming chunk ended with its
 	// END_OF_PARTITION event. Always true for finalized and JFR chunks.
 	StreamingComplete bool
+	// Truncated reports that the data ends inside this VIREL native chunk: a
+	// streaming chunk without its END_OF_PARTITION, or a finalized one that
+	// declares more bytes than are left. Size then runs to the end of its last
+	// whole event, which is what the parser reads (spec §3.9.4: "its content up
+	// to the last parseable event SHALL be consumed"); the torn rest of the
+	// stream after it is not read. Always false for a JFR chunk.
+	Truncated bool
 }
 
 // HeaderSize returns the size of the chunk header: 76 bytes for a VIREL native
@@ -136,7 +143,9 @@ func (h *ChunkHeader) isUnfinishedTail(left int64) bool {
 		return false
 	}
 	if h.Native {
-		return h.Size > left || (!h.StreamingComplete && h.Size == left)
+		// A native chunk the data ends inside is read up to its last whole
+		// event (spec §3.9.4).
+		return false
 	}
 	return h.Size > left || (h.Size > chunkHeaderSize && (h.MetadataOffset == 0 || h.ConstantPoolOffset == 0) && h.Size == left)
 }
@@ -157,6 +166,9 @@ func (h *ChunkHeader) String() string {
 				native += " (incomplete)"
 			}
 		}
+		if h.Truncated {
+			native += ", truncated"
+		}
 	}
 	return fmt.Sprintf("ChunkHeader{order=%d, offset=%d, version=%d.%d, size=%d, cpOffset=%d, metaOffset=%d, startNanos=%d, duration=%d, startTicks=%d, frequency=%d, compressedInts=%t%s}",
 		h.Order, h.Offset, h.Major, h.Minor, h.Size, h.ConstantPoolOffset, h.MetadataOffset,
@@ -164,8 +176,9 @@ func (h *ChunkHeader) String() string {
 }
 
 // readChunkHeader decodes a chunk header at the start of the reader, whose data
-// runs from the chunk's first byte to the end of the recording (a streaming
-// VIREL chunk's extent is found by walking its events).
+// runs from the chunk's first byte to the end of the recording, or of the
+// container stream that holds the chunk (a streaming VIREL chunk's extent is
+// found by walking its events).
 func readChunkHeader(r *reader, index int, offset int64) (*ChunkHeader, error) {
 	h := &ChunkHeader{Order: index, Offset: offset, StreamingComplete: true}
 	magic := r.readInt32()
@@ -205,16 +218,23 @@ func readChunkHeader(r *reader, index int, offset int64) (*ChunkHeader, error) {
 			return nil, r.err
 		}
 		h.Streaming = flagsLow&flagStreaming != 0 && h.Size == 0
-		if h.Streaming {
+		if h.Streaming || h.Size > int64(len(r.data)) {
 			// A streaming chunk's header is never patched: its extent and its
 			// last state snapshot are found by walking its size-prefixed events
 			// through END_OF_PARTITION (spec §3.9.6). A non-zero size is
-			// authoritative even while the flag is still set.
-			extent, terminated, lastSnapshot := walkStreamingChunk(r.data)
+			// authoritative even while the flag is still set. A chunk the data
+			// ends inside - a streaming one without END_OF_PARTITION, or a
+			// finalized one declaring more than is left - ends at its last
+			// whole event (spec §3.9.4).
+			extent, terminated, lastSnapshot := walkEvents(r.data)
+			h.Truncated = !h.Streaming || !terminated
+			h.StreamingComplete = !h.Streaming || terminated
 			h.Size = extent
-			h.StreamingComplete = terminated
-			if h.ConstantPoolOffset == 0 {
+			if h.ConstantPoolOffset == 0 || h.ConstantPoolOffset >= extent {
 				h.ConstantPoolOffset = lastSnapshot
+			}
+			if h.MetadataOffset >= extent {
+				h.MetadataOffset = 0 // the metadata is in the lost tail
 			}
 		}
 	}
@@ -230,14 +250,15 @@ func readChunkHeader(r *reader, index int, offset int64) (*ChunkHeader, error) {
 	return h, nil
 }
 
-// walkStreamingChunk walks a streaming chunk's events from the end of its header
-// through its END_OF_PARTITION event. data runs from the chunk's first byte to
-// the end of the recording. It returns the chunk's extent, whether
+// walkEvents walks a native chunk's events from the end of its header through
+// its END_OF_PARTITION event or the end of data, which runs from the chunk's
+// first byte to the end of its data. It returns the chunk's extent, whether
 // END_OF_PARTITION was found and the chunk-relative offset of the last state
-// snapshot (0 if none). An unterminated chunk runs to the end of the data
-// (spec §3.9.6): a torn last event is part of it, not the start of another
-// chunk. Same walk as the Java parser's ChunkHeader.walkStreamingChunk.
-func walkStreamingChunk(data []byte) (extent int64, terminated bool, lastSnapshot int64) {
+// snapshot (0 if none). An unterminated chunk's extent runs to the end of its
+// last whole event: a reader consumes its events up to there (spec §3.9.4),
+// and the torn rest is not another chunk. Same walk as the Java parser's
+// ChunkHeader.walkEvents.
+func walkEvents(data []byte) (extent int64, terminated bool, lastSnapshot int64) {
 	r := newReader(data)
 	end := int64(len(data))
 	pos := int64(nativeHeaderSize)
@@ -259,7 +280,70 @@ func walkStreamingChunk(data []byte) (extent int64, terminated bool, lastSnapsho
 			return pos, true, lastSnapshot
 		}
 	}
-	return end, false, lastSnapshot
+	return pos, false, lastSnapshot
+}
+
+// Chunk classes for foreign-chunk bridging (spec §3.9.5).
+const (
+	chunkImplemented = iota
+	chunkForeign
+	chunkNone
+)
+
+// chunkClass returns the class of the chunk header at the start of b: an
+// implemented chunk, a foreign one (a VIRL chunk without the native signature
+// or of a native major other than 0, or an FLR\0 chunk of a JFR major other
+// than 1 or 2), or no whole chunk header of either magic. candidate applies
+// the whole rule of a scan candidate (§3.9.5, item 2), which also asks a JFR
+// header for a clear signature; at a chunk boundary the JFR signature bit is
+// not checked, so that no JFR recording this parser read before is refused for
+// a bit its producer may have left set. Same rule as the Java parser's
+// ChunkHeader.chunkClass.
+func chunkClass(b []byte, candidate bool) int {
+	if len(b) < 4 {
+		return chunkNone
+	}
+	native := isNativeMagic(b)
+	jfr := b[0] == 'F' && b[1] == 'L' && b[2] == 'R' && b[3] == 0
+	if !native && !jfr {
+		return chunkNone
+	}
+	if (native && len(b) < nativeHeaderSize) || len(b) < chunkHeaderSize {
+		return chunkNone
+	}
+	major := int(b[4])<<8 | int(b[5])
+	signature := b[66]&nativeSignature != 0
+	if native {
+		if signature && major == nativeMajor {
+			return chunkImplemented
+		}
+		return chunkForeign
+	}
+	if candidate && signature {
+		return chunkForeign
+	}
+	if major == 1 || major == 2 {
+		return chunkImplemented
+	}
+	return chunkForeign
+}
+
+// foreignChunkEnd returns -1 if data (from a chunk boundary to the end of the
+// chunk stream) does not start with a foreign chunk. Otherwise it returns
+// where the chunk stream continues: such a chunk must not be read, and its own
+// size cannot be trusted, so the reader bridges over it by scanning for the
+// next FLR\0 or VIRL whose magic and signature identify an implemented class
+// (spec §3.9.5), or len(data) if there is none.
+func foreignChunkEnd(data []byte) int {
+	if chunkClass(data, false) != chunkForeign {
+		return -1
+	}
+	for q := 1; q+4 <= len(data); q++ {
+		if chunkClass(data[q:], true) == chunkImplemented {
+			return q
+		}
+	}
+	return len(data)
 }
 
 // ChunkInfo exposes the timing information of a chunk and converts the

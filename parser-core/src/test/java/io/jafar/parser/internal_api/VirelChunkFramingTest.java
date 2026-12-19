@@ -2,14 +2,12 @@ package io.jafar.parser.internal_api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.jafar.parser.api.ParserContext;
 import io.jafar.parser.impl.UntypedParserContextFactory;
 import java.io.ByteArrayInputStream;
 import java.io.File;
-import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -165,45 +163,129 @@ class VirelChunkFramingTest {
     assertEquals(r.summary(), parseStream(both).summary());
   }
 
+  private static byte[] concat(byte[]... parts) {
+    int n = 0;
+    for (byte[] p : parts) {
+      n += p.length;
+    }
+    byte[] out = new byte[n];
+    int at = 0;
+    for (byte[] p : parts) {
+      System.arraycopy(p, 0, out, at, p.length);
+      at += p.length;
+    }
+    return out;
+  }
+
+  private static int eventCount(Map<Long, Integer> events) {
+    int n = 0;
+    for (int c : events.values()) {
+      n += c;
+    }
+    return n;
+  }
+
+  /** The summary of a parse through the file, buffer and input stream entry points, if equal. */
+  private Recorder parseEveryWay(String name, byte[] data) throws Exception {
+    Path p = tmp.resolve(name);
+    Files.write(p, data);
+    Recorder file = parseFile(p);
+    assertEquals(file.summary(), parseBuffer(data).summary(), "buffer");
+    assertEquals(file.summary(), parseStream(data).summary(), "input stream");
+    return file;
+  }
+
   /**
-   * A streaming chunk cut before its END_OF_PARTITION is still being written (or was cut off): the
-   * chunks before it are read, it is reported unfinished and not read.
+   * A chunk the data ends inside is read up to its last whole event (VIREL spec §3.9.4: "its
+   * content up to the last parseable event SHALL be consumed"), streaming or finalized, through
+   * every entry point. Cutting off only the END_OF_PARTITION event loses exactly that event.
    */
+  @ParameterizedTest
+  @ValueSource(strings = {"stream", "fin"})
+  void chunkCutBeforeEndOfPartitionKeepsEveryOtherEvent(String name) throws Exception {
+    byte[] data = Files.readAllBytes(fixture(name + ".virl"));
+    Map<Long, Integer> full = parseFile(fixture(name + ".virl")).events.get(1);
+    Recorder r = parseEveryWay("cut-" + name, Arrays.copyOf(data, data.length - 3));
+    assertEquals(1, r.headers.size(), r.summary());
+    assertTrue(r.headers.get(1).truncated, r.summary());
+    assertTrue(r.unfinished.isEmpty());
+    Map<Long, Integer> expected = new TreeMap<>(full);
+    expected.remove(ChunkHeader.END_OF_PARTITION);
+    assertEquals(expected, r.events.get(1));
+  }
+
+  /**
+   * A chunk cut inside an event keeps the events before it; the torn event and the rest of the data
+   * are not read as another chunk.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"stream", "fin"})
+  void chunkCutInsideAnEventKeepsTheEventsBeforeIt(String name) throws Exception {
+    byte[] data = Files.readAllBytes(fixture(name + ".virl"));
+    int full = eventCount(parseFile(fixture(name + ".virl")).events.get(1));
+    Recorder r = parseEveryWay("torn-" + name, Arrays.copyOf(data, data.length - 10));
+    assertEquals(1, r.headers.size(), r.summary());
+    assertTrue(r.headers.get(1).truncated);
+    int got = eventCount(r.events.get(1));
+    assertTrue(got > full / 2 && got < full, got + " of " + full);
+  }
+
+  /** The chunks before a cut chunk are read whole; the cut one up to its last whole event. */
   @Test
-  void unterminatedStreamingChunkIsAnUnfinishedTail() throws Exception {
+  void cutStreamingChunkAfterAFinishedChunk() throws Exception {
     byte[] fin = Files.readAllBytes(fixture("fin.virl"));
     byte[] stream = Files.readAllBytes(fixture("stream.virl"));
-    byte[] cut = Arrays.copyOf(fin, fin.length + stream.length / 2);
-    System.arraycopy(stream, 0, cut, fin.length, stream.length / 2);
-    Path p = tmp.resolve("cut.virl");
-    Files.write(p, cut);
-    for (Recorder r : new Recorder[] {parseFile(p), parseStream(cut)}) {
-      assertEquals(1, r.headers.size(), r.summary());
-      assertEquals(1, r.unfinished.size());
-      assertTrue(r.unfinished.get(0).streaming);
-      assertFalse(r.unfinished.get(0).streamingComplete);
-    }
+    Recorder r = parseEveryWay("cut.virl", concat(fin, Arrays.copyOf(stream, stream.length / 2)));
+    assertEquals(2, r.headers.size(), r.summary());
+    assertFalse(r.headers.get(1).truncated);
+    ChunkHeader cut = r.headers.get(2);
+    assertTrue(cut.streaming && !cut.streamingComplete && cut.truncated, cut.toString());
+    assertTrue(eventCount(r.events.get(2)) > 0, r.summary());
+    assertTrue(r.unfinished.isEmpty());
   }
 
-  /** A VIRL chunk of a native major this parser does not implement is refused, by name. */
+  /**
+   * A VIRL chunk of a native major this parser does not implement, or without the native signature,
+   * is foreign (VIREL spec §3.9.5): it is not read, and the parse bridges over it to the next
+   * implemented chunk.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"major1", "nosig"})
+  void foreignChunkIsBridged(String kind) throws Exception {
+    byte[] fin = Files.readAllBytes(fixture("fin.virl"));
+    byte[] stream = Files.readAllBytes(fixture("stream.virl"));
+    byte[] foreign = fin.clone();
+    if (kind.equals("major1")) {
+      foreign[5] = 1;
+    } else {
+      foreign[66] &= 0x7F;
+    }
+    Recorder r = parseEveryWay(kind + ".virl", concat(fin, foreign, stream));
+    assertEquals(2, r.headers.size(), r.summary());
+    assertEquals(fin.length, r.headers.get(1).size);
+    assertEquals(fin.length * 2L, r.headers.get(2).offset);
+    assertTrue(r.headers.get(2).streaming);
+  }
+
+  /** A recording that is one foreign chunk has no chunk to read, and is not an error. */
   @Test
-  void unknownNativeMajorIsRefused() throws Exception {
+  void foreignChunkAloneIsNotRead() throws Exception {
     byte[] data = Files.readAllBytes(fixture("fin.virl"));
     data[5] = 1; // native major 1
-    Path p = tmp.resolve("major1.virl");
-    Files.write(p, data);
-    IOException e = assertThrows(IOException.class, () -> parseFile(p));
-    assertTrue(e.getMessage().contains("native major 1"), e.getMessage());
+    Recorder r = parseEveryWay("major1.virl", data);
+    assertTrue(r.headers.isEmpty(), r.summary());
   }
 
-  /** The signature bit is what makes a VIRL header native (VIREL spec §3.9.2). */
+  /** A JFR chunk of a major other than 1 or 2 is foreign too (VIREL spec §3.9.5). */
   @Test
-  void virlWithoutSignatureIsRefused() throws Exception {
-    byte[] data = Files.readAllBytes(fixture("fin.virl"));
-    data[66] &= 0x7F;
-    Path p = tmp.resolve("nosig.virl");
-    Files.write(p, data);
-    IOException e = assertThrows(IOException.class, () -> parseFile(p));
-    assertTrue(e.getMessage().contains("without the native signature"), e.getMessage());
+  void unknownJfrMajorIsBridged() throws Exception {
+    byte[] fin = Files.readAllBytes(fixture("fin.virl"));
+    byte[] jfr = Files.readAllBytes(fixture("ap-cpu.jfr"));
+    byte[] foreign = jfr.clone();
+    foreign[4] = 0;
+    foreign[5] = 3; // JFR major 3
+    Recorder r = parseEveryWay("jfr3.virl", concat(foreign, fin));
+    assertEquals(1, r.headers.size(), r.summary());
+    assertTrue(r.headers.get(1).isNative);
   }
 }

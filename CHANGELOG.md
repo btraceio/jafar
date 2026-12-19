@@ -30,7 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chunk-relative ticks, `BYTES` strings, state-snapshot flags) and VIREL containers (`.virc`), whose
   complete `virel` and `jfr` streams are parsed in stream id order. Typed, untyped, jfr-shell and the
   Go parser alike; detected by magic, no option needed. `VirelContainer` (Go: `jfr.ReadContainer`)
-  lists, checks and extracts a container's streams. See `doc/parser/Virel.md`.
+  lists, checks and extracts a container's streams. A native chunk the data ends inside is read up
+  to its last whole event, a chunk of a foreign format version is bridged over, and each container
+  stream's chunks are read within that stream. Damaged or hostile containers are bounded: record
+  lengths that overflow, sequence gaps of 4 billion, gzip output over 1 GiB (configurable), OPEN
+  records followed by other records, and streams in an unsupported encoding neither crash the
+  reader nor stop the other streams being read. See `doc/parser/Virel.md`.
 - **Backtick-quoted field names in JfrPath.** A field whose name holds dots, such as Datadog's
   `_dd.trace.operation`, was split into the path `_dd/trace/operation` and matched nothing, so
   `groupBy(_dd.trace.operation)` failed. `` groupBy(`_dd.trace.operation`) `` names it as one field,
