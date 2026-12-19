@@ -2,10 +2,32 @@
 
 use crate::writer::{Error, Result};
 
+/// What the writer tells a sink about the bytes that follow. A container uses it to start a
+/// record at each chunk, mark it RESYNC and give records their time range (spec §3.3, §3.4.3).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// The next byte written starts a chunk whose events lie at or after `start_nanos` (UNIX
+    /// epoch nanoseconds; 0 = unknown).
+    ChunkStart { start_nanos: u64 },
+    /// The next write ends the chunk; its events lie at or before `end_nanos` (0 = unknown).
+    ChunkEnd { end_nanos: u64 },
+}
+
 /// A destination for the writer's bytes.
 pub trait Sink {
     /// Appends `bytes`.
     fn write(&mut self, bytes: &[u8]) -> Result<()>;
+    /// Appends the parts in order, as one write: a container makes one record of them.
+    fn write_parts(&mut self, parts: &[&[u8]]) -> Result<()> {
+        for p in parts {
+            if !p.is_empty() {
+                self.write(p)?;
+            }
+        }
+        Ok(())
+    }
+    /// Notes a chunk boundary; most sinks ignore it.
+    fn mark(&mut self, _mark: Mark) {}
     /// Whether [`Sink::patch`] works: a file or memory, not a pipe, a socket or a container
     /// record stream. A finalized chunk needs it to write its size into its header.
     fn can_patch(&self) -> bool;

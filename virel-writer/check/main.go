@@ -1,7 +1,8 @@
 // Command check reads what examples/demo.c writes with Jafar's Go parser and checks every
 // value against what the demo wrote: chunk framing and headers, event fields (pooled strings
 // with key 0 as null, BYTES, inline strings), forward pool references, pooled stack traces,
-// tick conversion, and the container stream.
+// tick conversion, the FINAL-CHUNK flag, and the container stream (its END record naming the
+// MANIFEST record before it).
 //
 // Usage: go run . <dir-written-by-demo>
 package main
@@ -77,6 +78,11 @@ func checkFile(path string, container bool, want []chunkSpec) error {
 		}
 		if !w.streaming && h.Duration != 123456 {
 			return fmt.Errorf("chunk %d: duration %d not patched", i+1, h.Duration)
+		}
+		// FINAL-CHUNK (bit 1 at offset 67, spec §3.9.2) only on the last chunk, and only when
+		// its header was finalized: a streaming header is never patched.
+		if final, wantFinal := h.Features&0x02 != 0, !w.streaming && i == len(headers)-1; final != wantFinal {
+			return fmt.Errorf("chunk %d: FINAL-CHUNK %v, want %v", i+1, final, wantFinal)
 		}
 	}
 	chunk, seq, samples := 0, 0, 0

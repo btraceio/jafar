@@ -18,9 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **VIREL writer (`virel-writer/`).** A Rust `no_std` library with a C ABI that writes VIREL
   native chunks, finalized or streaming, to a file descriptor, a memory region or callbacks,
-  optionally in a VIRC container. No allocation; 21 KB of `.text` in a shared library
-  (measured); for JVMTI agents and other native producers. Standalone crate, outside the Gradle
-  build; CI reads its output back with the Go parser. See `virel-writer/README.md`.
+  optionally in a VIRC container (one DATA record per chunk that fits the buffer, RESYNC on each
+  chunk start, a MANIFEST before END). No allocation; 30 KB of `.text` in a shared library
+  (measured); for JVMTI agents and other native producers. The C ABI checks its contract:
+  overlapping buffers, calls on a failed or copied writer, re-entry from a sink callback,
+  undeclared or duplicate type ids, values outside an event. Standalone crate, outside the
+  Gradle build; CI reads its output back with the Go parser. See `virel-writer/README.md`.
 - **VIREL writer for Java (`io.btrace:jafar-virel-writer`, `virel-writer-java/`).** Writes VIREL
   native chunks, finalized or streaming, to a file, an output stream (socket, pipe) or memory,
   optionally in a VIRC container. Java 8, no dependencies, no allocation per event; released on the

@@ -22,7 +22,7 @@ mod writer;
 pub use container::{crc32c, ContainerOptions, ContainerSink};
 #[cfg(any(test, feature = "std"))]
 pub use sink::{IoSink, StreamSink};
-pub use sink::{MemorySink, Sink};
+pub use sink::{Mark, MemorySink, Sink};
 pub use writer::{
     ChunkOptions, Error, FieldDef, Result, Writer, FIELD_ARRAY, FIELD_POOLED, TYPE_END_OF_PARTITION,
 };
@@ -41,9 +41,41 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     unsafe { abort() }
 }
 
-/// The precompiled `core` references the unwinding personality routine even with
-/// `panic = "abort"`, which never unwinds. Defining it lets C linkers resolve the reference
-/// without `--gc-sections`; it is never called.
-#[cfg(not(any(test, feature = "std")))]
+// The precompiled `core` references the unwinding personality routine even with
+// `panic = "abort"`, which never unwinds. Defining it lets C linkers resolve the reference
+// without `--gc-sections`; it is never called. On ELF x86-64 and AArch64 it is a weak symbol, so
+// a program that also links another Rust library (which defines its own) still links; elsewhere
+// it is a strong one.
+#[cfg(all(not(any(test, feature = "std")), target_os = "linux", target_arch = "x86_64"))]
+core::arch::global_asm!(
+    ".pushsection .text.rust_eh_personality,\"ax\",@progbits",
+    ".weak rust_eh_personality",
+    ".type rust_eh_personality,@function",
+    "rust_eh_personality:",
+    "ud2",
+    ".size rust_eh_personality, .-rust_eh_personality",
+    ".popsection",
+);
+
+#[cfg(all(
+    not(any(test, feature = "std")),
+    any(target_os = "linux", target_os = "android"),
+    target_arch = "aarch64"
+))]
+core::arch::global_asm!(
+    ".pushsection .text.rust_eh_personality,\"ax\",%progbits",
+    ".weak rust_eh_personality",
+    ".type rust_eh_personality,%function",
+    "rust_eh_personality:",
+    "brk #0",
+    ".size rust_eh_personality, .-rust_eh_personality",
+    ".popsection",
+);
+
+#[cfg(all(
+    not(any(test, feature = "std")),
+    not(all(target_os = "linux", target_arch = "x86_64")),
+    not(all(any(target_os = "linux", target_os = "android"), target_arch = "aarch64"))
+))]
 #[no_mangle]
 pub extern "C" fn rust_eh_personality() {}
