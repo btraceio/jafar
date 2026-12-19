@@ -36,7 +36,8 @@ A native chunk is the JFR chunk grammar with these differences (spec §3.9, §4)
   not an error. At a chunk boundary the JFR signature bit is not checked, so no JFR recording read
   before is refused for it; a scan candidate must have it clear.
 * **Streaming chunks**: a header with size 0 and the STREAMING flag. Its extent is found by walking
-  its events through `END_OF_PARTITION` (type id 8, `virel.eos`).
+  its events through `END_OF_PARTITION` (type id 8, `virel.eos`). An "event" no larger than its own
+  size field is not an event: the walk stops there, and the chunk is read as cut short.
 * **Cut chunks** (spec §3.9.4: "its content up to the last parseable event SHALL be consumed"): a
   native chunk the data ends inside - a streaming chunk without `END_OF_PARTITION`, or a finalized
   chunk that declares more bytes than are left - is read up to its last whole event.

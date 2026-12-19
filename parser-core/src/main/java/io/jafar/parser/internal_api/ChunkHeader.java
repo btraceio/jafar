@@ -287,8 +287,11 @@ public final class ChunkHeader {
       while (pos < end) {
         recording.position(pos);
         long eventSize = recording.readVarint();
-        if (eventSize <= 0 || eventSize > end - pos) {
-          break; // a torn or incomplete event at the end of the data
+        // An event holds its size and at least a type id: one no larger than its own size field is
+        // not an event (the InputStream reader stops at it the same way), and stepping over it
+        // would read the type from the next event's bytes.
+        if (eventSize <= recording.position() - pos || eventSize > end - pos) {
+          break; // a torn or incomplete event at the end of the data, or not an event
         }
         long type = recording.readVarint();
         if (type == 1) {

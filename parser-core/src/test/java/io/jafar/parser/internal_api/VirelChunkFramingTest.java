@@ -288,4 +288,27 @@ class VirelChunkFramingTest {
     assertEquals(1, r.headers.size(), r.summary());
     assertTrue(r.headers.get(1).isNative);
   }
+
+  /**
+   * An event no larger than its own size field is not an event: the walk stops there as the
+   * InputStream reader does, so every entry point finds the same chunk extent. Stepping over it
+   * would read its type from the next event's bytes.
+   */
+  @Test
+  void eventNoLargerThanItsSizeFieldEndsTheWalk() throws Exception {
+    byte[] stream = Files.readAllBytes(fixture("stream.virl"));
+    byte[] bad = new byte[stream.length + 1];
+    System.arraycopy(stream, 0, bad, 0, ChunkHeader.NATIVE_SIZE);
+    bad[ChunkHeader.NATIVE_SIZE] = 1; // an "event" of size 1: its size byte and nothing else
+    System.arraycopy(
+        stream,
+        ChunkHeader.NATIVE_SIZE,
+        bad,
+        ChunkHeader.NATIVE_SIZE + 1,
+        stream.length - ChunkHeader.NATIVE_SIZE);
+    Recorder r = parseEveryWay("tiny-event.virl", bad);
+    ChunkHeader h = r.headers.get(1);
+    assertTrue(h.truncated, r.summary());
+    assertEquals(ChunkHeader.NATIVE_SIZE, h.size, r.summary());
+  }
 }
