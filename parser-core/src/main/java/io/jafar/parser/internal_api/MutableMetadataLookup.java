@@ -32,6 +32,45 @@ public final class MutableMetadataLookup implements MetadataLookup {
 
   private final Map<String, MetadataClass> classesByName = new HashMap<>();
 
+  /** Whether the chunk this lookup describes is a VIREL native chunk; set by the chunk parser. */
+  private boolean nativeChunk;
+
+  /**
+   * Whether the chunk this lookup describes is a VIREL native chunk ({@code VIRL}) rather than a
+   * JFR chunk. Native chunks differ in a few wire rules: a pool key 0 is null, state snapshots may
+   * carry a type summary, and the {@code BYTES} string encoding (6) exists.
+   *
+   * <p>The flag lives here, in the parser's internal package, rather than on {@link
+   * io.jafar.parser.api.ParserContext}: only the chunk parser sets it, before any listener sees the
+   * chunk, and the public API offers no way to change the wire rules mid-parse.
+   *
+   * @return {@code true} for a VIREL native chunk
+   */
+  public boolean isNativeChunk() {
+    return nativeChunk;
+  }
+
+  /**
+   * Records whether the chunk this lookup describes is a VIREL native chunk. Called by the chunk
+   * parser only.
+   *
+   * @param nativeChunk {@code true} for a VIREL native chunk
+   */
+  public void setNativeChunk(boolean nativeChunk) {
+    this.nativeChunk = nativeChunk;
+  }
+
+  /**
+   * Whether the chunk {@code context} reads is a VIREL native chunk.
+   *
+   * @param context the parser context of the chunk
+   * @return {@code true} for a VIREL native chunk
+   * @see #isNativeChunk()
+   */
+  public static boolean isNativeChunk(io.jafar.parser.api.ParserContext context) {
+    return ((MutableMetadataLookup) context.getMetadataLookup()).nativeChunk;
+  }
+
   /** {@inheritDoc} */
   @Override
   public String getString(int idx) {

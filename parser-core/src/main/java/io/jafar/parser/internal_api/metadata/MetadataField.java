@@ -66,7 +66,8 @@ public final class MetadataField extends AbstractMetadataElement {
       throws IOException {
     super(stream, MetadataElementKind.FIELD);
     readSubelements(event);
-    nativeChunk = stream.getContext().isNativeChunk();
+    nativeChunk =
+        io.jafar.parser.internal_api.MutableMetadataLookup.isNativeChunk(stream.getContext());
     // Parsed lazily and unchecked by getDimension(); a dimension that is not a number is a
     // property of the recording, so reject it here where it can be reported as one.
     if (dimensionVal != null) {
