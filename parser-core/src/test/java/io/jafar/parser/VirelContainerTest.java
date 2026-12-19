@@ -111,18 +111,21 @@ class VirelContainerTest {
   }
 
   /**
-   * A live container - its last record still OPEN - is not clean, the open stream is incomplete and
-   * not parsed; the complete stream before it is.
+   * A live container - its last record still OPEN - is not clean and the open stream is incomplete;
+   * its surviving records are read as well as the complete stream before it (spec §3.7). Here the
+   * OPEN record holds the rest of multi.virl, so both of its chunks are read.
    */
   @Test
-  void liveContainerReadsItsCompleteStreams() throws Exception {
+  void liveContainerReadsItsSurvivingRecords() throws Exception {
     VirelContainer c = VirelContainer.read(fixture("live.virc"));
     assertFalse(c.clean());
     assertTrue(c.stream(1).complete());
     assertFalse(c.stream(2).complete());
     // the surviving bytes of the incomplete stream are still extracted, in order
     assertArrayEquals(bytes("multi.virl"), c.stream(2).extract());
-    assertEquals(counts(fixture("fin.virl")), counts(fixture("live.virc")));
+    assertEquals(
+        sum(counts(fixture("fin.virl")), counts(fixture("multi.virl"))),
+        counts(fixture("live.virc")));
   }
 
   /** A payload CRC mismatch keeps the record but makes its stream incomplete (spec §3.7). */
@@ -163,7 +166,8 @@ class VirelContainerTest {
   @Test
   void containerWithoutChunkStreamsIsRefusedByName() throws Exception {
     byte[] d = bytes("mixed.virc");
-    // every chunk stream damaged (payload CRC mismatch): only the x-notes stream is complete
+    // every chunk stream's only record fails its payload CRC, so no run survives: only the x-notes
+    // stream is complete
     for (int i = 0; i < 2; i++) {
       int at = indexOf(d, i == 0 ? bytes("fin.virl") : bytes("stream.virl"));
       d[at + 100] ^= 0x55;
@@ -173,7 +177,7 @@ class VirelContainerTest {
     Path p = tmp.resolve("none.virc");
     Files.write(p, d);
     IOException e = assertThrows(IOException.class, () -> counts(p));
-    assertTrue(e.getMessage().contains("holds no complete virel or jfr stream"), e.getMessage());
+    assertTrue(e.getMessage().contains("holds no readable virel or jfr stream"), e.getMessage());
   }
 
   @Test

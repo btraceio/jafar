@@ -355,6 +355,26 @@ public final class ChunkHeader {
     return next;
   }
 
+  /**
+   * The offset of the first header of an implemented chunk class at or after {@code from} and
+   * before {@code limit} (a scan candidate, spec section 3.9.5), or {@code limit} if there is none.
+   * Leaves the stream at the offset returned.
+   */
+  static long nextImplementedChunk(RecordingStream recording, long from, long limit) {
+    byte[] header = new byte[NATIVE_SIZE];
+    for (long q = from; q + 4 <= limit; q++) {
+      recording.position(q);
+      int magic = recording.readInt();
+      if ((magic == MAGIC_VIRL || magic == MAGIC_BE)
+          && chunkClass(recording, q, limit, header, true) == IMPLEMENTED) {
+        recording.position(q);
+        return q;
+      }
+    }
+    recording.position(limit);
+    return limit;
+  }
+
   /** {@link #chunkClass(byte[], int, int, boolean)}: an implemented chunk. */
   static final int IMPLEMENTED = 0;
 
