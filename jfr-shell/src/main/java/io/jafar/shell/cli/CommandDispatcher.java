@@ -1925,8 +1925,14 @@ public class CommandDispatcher {
 
       if (val instanceof LazyQueryValue lqv) {
         try {
-          // Get cached result
-          Object cached = lqv.get();
+          // A projected path (events/<type>/<field>, ...) pipes the values it names, one 'value'
+          // column, as the query typed with its pipeline does; the cached rows are whole events
+          Object cached =
+              ShowShape.of(lqv.query()) == ShowShape.VALUES
+                  ? valueRows(
+                      ShowShape.values(
+                          new JfrPathEvaluator(listMatchMode), lqv.session(), lqv.query(), null))
+                  : lqv.get();
           if (cached instanceof List<?> cachedList) {
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> rows = (List<Map<String, Object>>) cachedList;
@@ -2013,44 +2019,7 @@ public class CommandDispatcher {
       if (noJsonForm("a --tree rendering")) {
         return;
       }
-      if (q.segments.isEmpty()) {
-        io.error("--tree requires 'metadata/<type>' expression");
-        return;
-      }
-      String typeName = q.segments.get(0);
-      int maxDepth = depth != null ? Math.max(0, depth) : 10;
-      // If path targets a specific field, render field-focused tree
-      if (q.segments.size() >= 2) {
-        String seg1 = q.segments.get(1);
-        String fieldName = null;
-        if ("fields".equals(seg1) || "fieldsByName".equals(seg1)) {
-          if (q.segments.size() >= 3) {
-            fieldName = q.segments.get(2);
-          }
-        } else if (seg1.startsWith("fields.")) {
-          fieldName = seg1.substring("fields.".length());
-        } else if (seg1.startsWith("fieldsByName.")) {
-          fieldName = seg1.substring("fieldsByName.".length());
-        }
-        if (fieldName != null && !fieldName.isEmpty()) {
-          if ("tui".equalsIgnoreCase(format)) {
-            TuiTreeRenderer.renderFieldRecursive(
-                cur.get().session.getFilePath(), typeName, fieldName, io, maxDepth);
-          } else {
-            TreeRenderer.renderFieldRecursive(
-                cur.get().session.getFilePath(), typeName, fieldName, io, maxDepth);
-          }
-          return;
-        }
-      }
-      // Otherwise, render the class tree for the requested type
-      if ("tui".equalsIgnoreCase(format)) {
-        TuiTreeRenderer.renderMetadataRecursive(
-            cur.get().session.getFilePath(), typeName, io, maxDepth);
-      } else {
-        TreeRenderer.renderMetadataRecursive(
-            cur.get().session.getFilePath(), typeName, io, maxDepth);
-      }
+      MetadataTree.render(q, cur.get().session.getFilePath(), format, depth, io);
       return;
     }
     if (q.root == JfrPath.Root.METADATA && q.segments.isEmpty() && q.predicates.isEmpty()) {
@@ -2808,6 +2777,17 @@ public class CommandDispatcher {
     return forOutput(rows, ConstantValues.holdsRecordingValues(query));
   }
 
+  /** One {@code value} row per value: the rows a projected path's values become in a pipeline. */
+  private static List<Map<String, Object>> valueRows(List<Object> values) {
+    List<Map<String, Object>> rows = new ArrayList<>(values.size());
+    for (Object v : values) {
+      Map<String, Object> row = new java.util.LinkedHashMap<>();
+      row.put("value", v);
+      rows.add(row);
+    }
+    return rows;
+  }
+
   private static boolean isFlameGraph(List<Map<String, Object>> rows) {
     return rows.size() == 1 && rows.get(0).containsKey("__flamegraph");
   }
@@ -3116,7 +3096,7 @@ public class CommandDispatcher {
     }
   }
 
-  /** chunks [--summary|--list] [--range N-M] Default: list all chunks */
+  /** chunks [--summary] [--range N-M] [--format F]: lists the chunks, or sums them up. */
   private void cmdChunks(List<String> args) throws Exception {
     var cur = sessions.current();
     if (cur.isEmpty()) {
@@ -3132,15 +3112,32 @@ public class CommandDispatcher {
       return;
     }
 
-    boolean summary = args.contains("--summary");
-    String range = extractOption(new ArrayList<>(args), "--range");
+    boolean summary = false;
+    String range = null;
     String format = cur.get().outputFormat;
-
-    // Parse --format option
     for (int i = 0; i < args.size(); i++) {
-      if ("--format".equals(args.get(i)) && i + 1 < args.size()) {
-        format = args.get(i + 1);
-        break;
+      String arg = args.get(i);
+      switch (arg) {
+        case "--summary" -> summary = true;
+        case "--range", "--format" -> {
+          if (i + 1 >= args.size()) {
+            io.error(arg + " needs a value");
+            return;
+          }
+          String value = args.get(++i);
+          if ("--range".equals(arg)) {
+            range = value;
+          } else {
+            format = value;
+          }
+        }
+        default -> {
+          io.error(
+              (arg.startsWith("--") ? "Unknown option: " : "Unexpected argument: ")
+                  + arg
+                  + " (usage: chunks [--summary] [--range N-M] [--format table|json|csv|tui])");
+          return;
+        }
       }
     }
 

@@ -51,11 +51,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chunks and `metadata | count()` answered "Available Types (0)". They now run as queries, as in
   jafar-shell, and so do `chunks/1` and `chunks[size>1000]`. `chunks|count()` without spaces
   parses too.
+- **A variable holding a projected path pipes its values.** After `set v = events/jdk.FileRead/bytesRead`,
+  `show ${v} | sum()` summed the first numeric field of whole events (`duration`), and
+  `show ${v} | abs()` printed whole events; the variable's path was ignored. The pipeline now runs
+  on the values the path names, as `show events/jdk.FileRead/bytesRead | sum()` does.
+- **Pipeline operators answer the same shape wherever they stand.** On rows (after `head()`, or on
+  a variable) `sum()` answered one column named `sum(bytesRead)`, not `{sum, count}`; `timerange()`
+  answered raw ticks and the note "Time conversion unavailable for cached rows", not times; and
+  `abs()` turned whole numbers into decimals (`7441` became `7441.0`). As the first operator,
+  `len()`, `asDateTime()` and the other value transforms answered the value alone, where on rows
+  they keep the event's fields beside the new column, as JFRPath.md says ("After `len(path)` → all
+  original fields + `len`"); they now keep the fields in both places.
+- **Streamed `groupBy()` leaves out events whose key is missing**, as it does on rows and as
+  JFRPath.md says. A key that pointed at an absent constant-pool entry made a `null` group
+  (3432 events of `tck-test.jfr`).
+- **jafar-shell shows `metadata/<type> --tree [--depth N]`**, the tree jfr-shell shows; it failed with
+  "Trailing characters". jafar-shell's `show` on a recording also reads its options outside string
+  literals and brackets now, as jfr-shell's does: `[path ~ "--limit 5"]` lost its literal there.
+- **`distinct()` takes a nested path and no argument.** `distinct(sampledThread/javaName)`, as
+  JFRPath.md shows, failed with "Expected ')'", and `distinct()`, which the reference documents as
+  comparing whole rows, failed with "distinct() requires a field name".
 - **`length()` in `select()` counts the elements of a list or array.** It measured the value's
   text, so `length(stackTrace/frames)`, as JFRPath.md shows it, counted the characters of
   `[Ljava.lang.Object;@<identity hash>` and answered 26, 27 or 28 from run to run, and
   `length(<missing field>)` answered 4 (`"null"`). It now answers as `len()` in a filter does: the
   characters of a string, the elements of a list or array, `null` for any other value.
+- **Misspelt `asc=` and `direction=` values are errors.** `sortBy(path, asc=truezz)`,
+  `top(10, asc=yes)` and `flamegraph(direction=top-downzz)` were accepted and meant the default.
+  `asc=` takes `true` or `false`, `direction=` takes `top-down` or `bottom-up`.
+- **The `chunks` command rejects an unknown option.** `chunks --summaryzz` listed the chunks as
+  `chunks` does. JFRPath.md's `show chunks --summary`, which is an error, now reads
+  `chunks --summary`, and its `formatDuration` example sorts with `top(10, by=duration)` before the
+  `select()` that drops `duration`; it failed with "field 'duration' not found".
 
 ### Added
 - **Backtick-quoted field names in JfrPath.** A field whose name holds dots, such as Datadog's

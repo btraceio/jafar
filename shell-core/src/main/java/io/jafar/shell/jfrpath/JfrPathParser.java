@@ -629,6 +629,25 @@ public final class JfrPathParser {
         || (!Character.isLetterOrDigit(input.charAt(idx)) && input.charAt(idx) != '_');
   }
 
+  /** The value of {@code asc=}: {@code true} or {@code false}, in any case. */
+  private boolean readAscValue() {
+    String value = readIdent().toLowerCase(Locale.ROOT);
+    return switch (value) {
+      case "true" -> true;
+      case "false" -> false;
+      default -> throw error("asc= expects 'true' or 'false', got '" + value + "'");
+    };
+  }
+
+  /** The value of {@code direction=}: {@code top-down} or {@code bottom-up}, in any case. */
+  private String readDirectionValue() {
+    String value = readIdent().toLowerCase(Locale.ROOT);
+    if (!"top-down".equals(value) && !"bottom-up".equals(value)) {
+      throw error("direction= expects 'top-down' or 'bottom-up', got '" + value + "'");
+    }
+    return value;
+  }
+
   /**
    * Parse an optional bare asc/desc keyword at the current position. Returns the descending flag.
    */
@@ -780,14 +799,7 @@ public final class JfrPathParser {
           } else if (startsWithIgnoreCase("asc=")) {
             pos += 4;
             skipWs();
-            String ascVal = readIdent().toLowerCase(Locale.ROOT);
-            if ("true".equals(ascVal)) {
-              ascending = true;
-            } else if ("false".equals(ascVal)) {
-              ascending = false;
-            } else {
-              throw error("asc= expects 'true' or 'false'");
-            }
+            ascending = readAscValue();
           } else {
             throw error("groupBy() expects agg=, value=, sortBy=/sort=, or asc= parameters");
           }
@@ -820,9 +832,9 @@ public final class JfrPathParser {
             // Named param: modify the last field's direction
             pos += 4;
             skipWs();
-            String ascVal = readIdent().toLowerCase(Locale.ROOT);
+            boolean asc = readAscValue();
             JfrPath.SortField last = sortFields.remove(sortFields.size() - 1);
-            sortFields.add(new JfrPath.SortField(last.field(), !"true".equals(ascVal)));
+            sortFields.add(new JfrPath.SortField(last.field(), !asc));
           } else {
             // New sort field
             field = readIdent();
@@ -862,8 +874,7 @@ public final class JfrPathParser {
           } else if (startsWithIgnoreCase("asc=")) {
             pos += 4;
             skipWs();
-            Object boolLit = parseLiteral();
-            ascending = Boolean.TRUE.equals(boolLit);
+            ascending = readAscValue();
           } else if (startsWithIgnoreCase("asc") && isWordBoundaryAt(pos + 3)) {
             pos += 3;
             ascending = true;
@@ -913,11 +924,11 @@ public final class JfrPathParser {
     } else if ("distinct".equals(name) || "unique".equals(name)) {
       expect('(');
       skipWs();
-      String field = readIdent();
-      if (field.isEmpty()) throw error("distinct() requires a field name");
+      // distinct() compares whole rows; distinct(a/b) the value at the path, as JFRPath.md shows
+      List<String> path = peek() == ')' ? List.of() : parsePathArg();
       skipWs();
       expect(')');
-      return new JfrPath.DistinctOp(field);
+      return new JfrPath.DistinctOp(path);
     } else if ("len".equals(name)) {
       if (peek() == '(') {
         pos++;
@@ -1405,8 +1416,7 @@ public final class JfrPathParser {
       if (startsWithIgnoreCase("direction=")) {
         pos += 10;
         skipWs();
-        direction = readIdent();
-        if (direction.isEmpty()) throw error("Expected direction value");
+        direction = readDirectionValue();
       } else if (startsWithIgnoreCase("buckets=")) {
         pos += 8;
         skipWs();
@@ -1445,8 +1455,7 @@ public final class JfrPathParser {
       if (startsWithIgnoreCase("direction=")) {
         pos += 10;
         skipWs();
-        direction = readIdent();
-        if (direction.isEmpty()) throw error("Expected direction value");
+        direction = readDirectionValue();
       } else if (peek() != ')' && peek() != ',') {
         throw error("flamegraph() expects direction= parameter");
       }

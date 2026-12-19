@@ -514,10 +514,19 @@ public final class JfrPath {
   }
 
   public static final class DistinctOp implements PipelineOp {
+    /** The path as written, segments joined with {@code /}; null for {@code distinct()}. */
     public final String field;
 
+    /** The path whose value makes a row distinct; empty for the whole row. */
+    public final List<String> path;
+
     public DistinctOp(String field) {
-      this.field = field;
+      this(field == null ? List.of() : List.of(field));
+    }
+
+    public DistinctOp(List<String> path) {
+      this.path = List.copyOf(path);
+      this.field = path.isEmpty() ? null : String.join("/", path);
     }
   }
 

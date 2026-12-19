@@ -305,7 +305,10 @@ class JfrPathDateTimeFunctionsTest {
       String expected =
           DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(
               Instant.ofEpochSecond(0, T1).atZone(ZoneId.systemDefault()));
-      assertEquals(expected, out.get(0).get("value"));
+      // On whole events the field is formatted in place and the event keeps its other fields, as
+      // after head() (the rows route); it answered {value} alone here
+      assertEquals(expected, out.get(0).get("startTime"));
+      assertTrue(out.get(0).containsKey("duration"), out.get(0).toString());
     }
   }
 
@@ -329,8 +332,10 @@ class JfrPathDateTimeFunctionsTest {
       List<Map<String, Object>> out = eval.evaluate(session, q);
 
       assertEquals(2, out.size());
-      assertEquals("500.00us", out.get(0).get("value"));
-      assertEquals("1.50s", out.get(1).get("value"));
+      // In place, as on rows: the event keeps its fields (it answered {value} alone)
+      assertEquals("500.00us", out.get(0).get("duration"));
+      assertEquals("1.50s", out.get(1).get("duration"));
+      assertTrue(out.get(0).containsKey("startTime"), out.get(0).toString());
     }
   }
 

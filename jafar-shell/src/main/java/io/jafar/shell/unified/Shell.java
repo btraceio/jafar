@@ -5,6 +5,8 @@ import io.jafar.shell.cli.CommandDispatcher;
 import io.jafar.shell.cli.ConstantValues;
 import io.jafar.shell.cli.FlameGraphRenderer;
 import io.jafar.shell.cli.JfrCommandLine;
+import io.jafar.shell.cli.MetadataTree;
+import io.jafar.shell.cli.ShowLine;
 import io.jafar.shell.cli.ShowShape;
 import io.jafar.shell.core.CrossSessionContext;
 import io.jafar.shell.core.FlameNode;
@@ -1144,6 +1146,11 @@ public final class Shell implements AutoCloseable {
       return;
     }
 
+    if (ref.session instanceof JFRSession jfr) {
+      showJfr(evaluator, jfr, cleanQuery, ref.outputFormat);
+      return;
+    }
+
     // Extract --limit and --format flags from query string
     Integer limit = null;
     String format = ref.outputFormat;
@@ -1165,16 +1172,6 @@ public final class Shell implements AutoCloseable {
       // display shaping, rather than each of them parsing the text again. Other formats keep the
       // text, as their evaluators were always given.
       Object parsedOrText = cleanQuery;
-      if (ref.session instanceof JFRSession jfr
-          && evaluator.parse(cleanQuery) instanceof JfrPath.Query q) {
-        // JfrQueryEvaluator.evaluate returns whole events for events/<type>/<path>; the path is
-        // honoured here, the way jfr-shell's show honours it
-        if (ShowShape.of(q) != ShowShape.ROWS) {
-          showJfrProjection(jfr, q, cleanQuery, limit, format);
-          return;
-        }
-        parsedOrText = q;
-      }
       CrossSessionContext ctx = buildCrossSessionContext();
       Object result = evaluator.evaluate(ref.session, parsedOrText, ctx);
       if (limit != null && result instanceof List<?> list) {
@@ -1182,6 +1179,68 @@ public final class Shell implements AutoCloseable {
       }
       rememberResult(cleanQuery, result);
       printResult(result, format, ref.session.getType(), parsedOrText);
+    } catch (Exception e) {
+      error("Query error: " + e.getMessage());
+      printStackTraceIfInteractive(e);
+      flush();
+    }
+  }
+
+  private static final Set<String> JFR_SHOW_VALUE_OPTIONS =
+      Set.of("--limit", "--format", "--depth");
+  private static final Set<String> JFR_SHOW_FLAGS = Set.of("--tree");
+
+  /**
+   * {@code show} on a JFR session. The options are read with jfr-shell's {@link ShowLine}, so an
+   * option word inside a literal or brackets stays part of the query, as in jfr-shell; {@code
+   * metadata/<type> --tree [--depth N]} renders the tree jfr-shell renders ({@link MetadataTree}).
+   */
+  private void showJfr(
+      QueryEvaluator evaluator, JFRSession jfr, String line, String defaultFormat) {
+    String query;
+    Integer limit = null;
+    String format = defaultFormat;
+    boolean tree;
+    Integer depth = null;
+    try {
+      ShowLine parsed = ShowLine.parse(line, JFR_SHOW_VALUE_OPTIONS, JFR_SHOW_FLAGS);
+      query = parsed.expression();
+      tree = parsed.has("--tree");
+      if (parsed.has("--limit")) {
+        limit = ShowLine.count("--limit", parsed.option("--limit"));
+      }
+      if (parsed.has("--format")) {
+        format = parsed.option("--format").toLowerCase(Locale.ROOT);
+      }
+      if (parsed.has("--depth")) {
+        depth = ShowLine.count("--depth", parsed.option("--depth"));
+      }
+    } catch (IllegalArgumentException e) {
+      printError(e.getMessage());
+      return;
+    }
+    try {
+      // Parsed once here and the parsed query passed on, to evaluate() and to the display shaping
+      if (!(evaluator.parse(query) instanceof JfrPath.Query q)) {
+        throw new IllegalStateException("not a JfrPath query: " + query);
+      }
+      if (tree && q.root == JfrPath.Root.METADATA && (q.pipeline == null || q.pipeline.isEmpty())) {
+        MetadataTree.render(q, jfr.getFilePath(), format, depth, jfrIo);
+        flush();
+        return;
+      }
+      // JfrQueryEvaluator.evaluate returns whole events for events/<type>/<path>; the path is
+      // honoured here, the way jfr-shell's show honours it
+      if (ShowShape.of(q) != ShowShape.ROWS) {
+        showJfrProjection(jfr, q, query, limit, format);
+        return;
+      }
+      Object result = evaluator.evaluate(jfr, q, buildCrossSessionContext());
+      if (limit != null && result instanceof List<?> list) {
+        result = list.subList(0, Math.min(limit, list.size()));
+      }
+      rememberResult(query, result);
+      printResult(result, format, jfr.getType(), q);
     } catch (Exception e) {
       error("Query error: " + e.getMessage());
       printStackTraceIfInteractive(e);
@@ -1636,7 +1695,8 @@ public final class Shell implements AutoCloseable {
     out.println("  info [id]          Show session information");
     out.println();
     out.println("Query:");
-    out.println("  show <query>       Execute a query on current session");
+    out.println("  show <query> [--limit N] [--format table|json|csv]  Run a query on the session");
+    out.println("  show metadata/<type> --tree [--depth N]  A type's tree (JFR)");
     out.println();
     out.println("JFR recordings (need a JFR session):");
     out.println("  metadata [--summary] [--search <glob>] [--events-only] ...  List types");

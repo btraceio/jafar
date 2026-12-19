@@ -241,11 +241,20 @@ final class Aggregations {
       }
     }
 
-    // Build result
-    long[] minMax = new long[2];
-    long[] count = new long[1];
     TimeRangeAgg range = new TimeRangeAgg();
     for (TimeRangeAgg part : ranges.all()) range.merge(part);
+    return List.of(timeRangeRow(range, valuePath, op.format));
+  }
+
+  /**
+   * The {@code timerange()} row for an accumulated range: both routes (streamed here, on rows in
+   * {@link RowOps#applyTimeRange}) answer with it. Values are epoch nanos, as the parser normalizes
+   * them.
+   */
+  static Map<String, Object> timeRangeRow(
+      TimeRangeAgg range, List<String> valuePath, String format) {
+    long[] minMax = new long[2];
+    long[] count = new long[1];
     range.snapshot(minMax, count);
     Map<String, Object> result = new LinkedHashMap<>();
     result.put("count", count[0]);
@@ -268,7 +277,7 @@ final class Aggregations {
       Instant maxInstant = Instant.ofEpochSecond(0, minMax[1]);
 
       // Format the times
-      DateTimeFormatter formatter = TimeFormats.getFormatter(op.format);
+      DateTimeFormatter formatter = TimeFormats.getFormatter(format);
       result.put("minTime", formatter.format(minInstant.atZone(TimeFormats.SYSTEM_ZONE)));
       result.put("maxTime", formatter.format(maxInstant.atZone(TimeFormats.SYSTEM_ZONE)));
 
@@ -279,7 +288,7 @@ final class Aggregations {
       result.put("duration", TimeFormats.formatDuration(durationNanos));
     }
 
-    return List.of(result);
+    return result;
   }
 
   List<Map<String, Object>> aggregateAsDateTime(
@@ -1110,6 +1119,29 @@ final class Aggregations {
     return out;
   }
 
+  /**
+   * {@code abs}, {@code round}, {@code floor} or {@code ceil} of one value, for every route
+   * (streamed, on rows, per event): {@code abs} keeps the value's type, so a whole number stays
+   * whole; {@code round} answers a whole number.
+   */
+  static Number numberTransform(String opName, Number n) {
+    return switch (opName) {
+      case "abs" -> {
+        if (n instanceof Integer) yield Math.abs(n.intValue());
+        if (n instanceof Long) yield Math.abs(n.longValue());
+        if (n instanceof Short) yield (short) Math.abs(n.shortValue());
+        if (n instanceof Byte) yield (byte) Math.abs(n.byteValue());
+        if (n instanceof Float) yield Math.abs(n.floatValue());
+        yield Math.abs(n.doubleValue());
+      }
+      case "round" ->
+          n instanceof Float || n instanceof Double ? Math.round(n.doubleValue()) : n.longValue();
+      case "floor" -> Math.floor(n.doubleValue());
+      case "ceil" -> Math.ceil(n.doubleValue());
+      default -> throw new IllegalArgumentException("Unsupported op: " + opName);
+    };
+  }
+
   List<Map<String, Object>> aggregateNumberTransform(
       JFRSession session, Query query, List<String> valuePathOverride, String opName)
       throws Exception {
@@ -1135,24 +1167,7 @@ final class Aggregations {
             throw new IllegalArgumentException(
                 opName + "() expects number, got " + val.getClass().getName());
           }
-          Number res;
-          switch (opName) {
-            case "abs" -> {
-              if (n instanceof Integer) res = Math.abs(n.intValue());
-              else if (n instanceof Long) res = Math.abs(n.longValue());
-              else if (n instanceof Short) res = (short) Math.abs(n.shortValue());
-              else if (n instanceof Byte) res = (byte) Math.abs(n.byteValue());
-              else if (n instanceof Float) res = Math.abs(n.floatValue());
-              else res = Math.abs(n.doubleValue());
-            }
-            case "round" -> {
-              if (n instanceof Float || n instanceof Double) res = Math.round(n.doubleValue());
-              else res = n.longValue();
-            }
-            case "floor" -> res = Math.floor(n.doubleValue());
-            case "ceil" -> res = Math.ceil(n.doubleValue());
-            default -> throw new IllegalArgumentException("Unsupported op: " + opName);
-          }
+          Number res = numberTransform(opName, n);
           Map<String, Object> row = new HashMap<>();
           row.put("value", res);
           synchronized (out) {

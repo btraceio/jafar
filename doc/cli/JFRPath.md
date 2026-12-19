@@ -480,10 +480,11 @@ where it is present.
 
 ### Distinct
 ```
-| distinct([field])
+| distinct([path])
 ```
 
-Return only distinct rows by the specified field, or deduplicate the entire row if no field is given.
+Return the first row for each distinct value at `path`, which may be nested (`sampledThread/javaName`),
+in row order; with no path, the first of each set of equal rows.
 
 **Examples**:
 ```
@@ -631,6 +632,9 @@ events/jdk.FileRead | top(10, by=bytesRead, asc=true)         # Bottom 10 by byt
 
 Decorate events with information from time-overlapping events on the same thread.
 
+`decorateByTime()` reads the recording again for its decorator events, so it must be the first
+operator of the pipeline: after another operator it is an error.
+
 **Use Cases**: Correlate events that occur during the same time period (e.g., execution samples during monitor waits, allocations during GC phases).
 
 **Parameters**:
@@ -673,6 +677,8 @@ events/jdk.ExecutionSample | decorateByTime(jdk.JavaMonitorEnter, fields=monitor
 ```
 
 Decorate events using correlation keys derived from event fields.
+
+Like `decorateByTime()`, `decorateByKey()` must be the first operator of the pipeline.
 
 **Use Cases**: Join events with shared identifiers (e.g., request tracing, correlation by thread or custom IDs).
 
@@ -912,7 +918,7 @@ events/jdk.ExecutionSample
 **formatDuration(nanos)** - Format nanosecond duration as human-readable string. Also available as a pipeline operator: `| formatDuration([path])`
 ```
 events/jdk.JavaMonitorEnter | select(startTime, formatDuration(duration) as dur, monitorClass)
-events/jdk.FileRead | select(path, formatDuration(duration) as dur) | sortBy(duration) | top(10)
+events/jdk.FileRead | top(10, by=duration) | select(path, formatDuration(duration) as dur)
 events/jdk.JavaMonitorEnter/duration | formatDuration()
 ```
 
@@ -1071,7 +1077,7 @@ events/jdk.ObjectAllocationSample
 events/jdk.JavaMonitorEnter | select(startTime, formatDuration(duration) as dur, monitorClass)
 
 # Top slowest file reads
-events/jdk.FileRead | select(path, formatDuration(duration) as dur) | sortBy(duration) | top(10)
+events/jdk.FileRead | top(10, by=duration) | select(path, formatDuration(duration) as dur)
 ```
 
 ## Usage Patterns
@@ -1381,8 +1387,8 @@ show metadata/jdk.types.Method/name | count()
 # List all chunks
 show chunks
 
-# Chunk summary stats
-show chunks --summary
+# Chunk summary stats (an option of the chunks command, not of show)
+chunks --summary
 
 # Large chunks only
 show chunks[size>10000000]
