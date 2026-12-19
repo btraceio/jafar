@@ -14,6 +14,8 @@ LIB=target/release/libvirel_writer.a
 # 1. An executable, with and without --gc-sections (the latter needs the personality stub).
 $CC -std=c11 -Wall -Wextra -Werror -O2 -Iinclude examples/demo.c "$LIB" -Wl,--gc-sections -o "$T/demo"
 $CC -std=c11 -O2 -Iinclude examples/demo.c "$LIB" -o "$T/demo-nogc"
+$CC -std=c11 -Wall -Wextra -Werror -O2 -Iinclude examples/bench.c "$LIB" -Wl,--gc-sections -o "$T/bench" # built, not run
+$CC -std=c11 -Wall -Wextra -Werror -O2 -Iinclude examples/abi_test.c "$LIB" -Wl,--gc-sections -o "$T/abi_test"
 
 # 2. A shared library exporting the whole C ABI, linked as a JVMTI agent would be: only the
 #    agent's own symbols exported (--exclude-libs), unused code collected (--gc-sections).
@@ -26,14 +28,17 @@ for s in $syms; do
   nm -D --defined-only "$T/libvirel_writer.so" | grep -qw "$s" || { echo "missing export $s"; exit 1; }
 done
 text=$(size -A "$T/libvirel_writer.so" | awk '$1 == ".text" { print $2 }')
-budget=$((64 * 1024))
+budget=$((36 * 1024))
 echo "whole C ABI in a shared library: .text = $text bytes (budget $budget)"
 [ "$text" -le "$budget" ] || { echo "the library grew past its size budget"; exit 1; }
-allowed='^(abort|bcmp|memcmp|memcpy|memmove|memset|strlen|write|pwrite|pwrite64|lseek|lseek64|__errno_location|__error|__cxa_finalize|__gmon_start__|_ITM_deregisterTMCloneTable|_ITM_registerTMCloneTable)$'
+allowed='^(abort|bcmp|memcmp|memcpy|memmove|memset|strlen|write|writev|fcntl|pwrite|pwrite64|lseek|lseek64|__errno_location|__error|__cxa_finalize|__gmon_start__|_ITM_deregisterTMCloneTable|_ITM_registerTMCloneTable)$'
 extra=$(nm -D --undefined-only "$T/libvirel_writer.so" | awk '{ print $NF }' | sed 's/@.*//' | grep -Ev "$allowed" || true)
 [ -z "$extra" ] || { echo "unexpected external symbols:"; echo "$extra"; exit 1; }
 
-# 3. Write every shape and read it back.
+# 3. The C ABI's argument and state contract.
+"$T/abi_test" "$T/out"
+
+# 4. Write every shape and read it back.
 "$T/demo" "$T/out"
 "$T/demo-nogc" "$T/out" > /dev/null
 (cd check && go run . "../$T/out")

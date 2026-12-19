@@ -1,6 +1,6 @@
 //! The writer core: chunk framing, metadata, events, state snapshots.
 
-use crate::sink::Sink;
+use crate::sink::{Mark, Sink};
 use crate::varint::{self, padded4, PADDED_MAX};
 
 /// Errors. The C ABI returns them as negative numbers (`-(code)`).
@@ -13,11 +13,13 @@ pub enum Error {
     EventTooLarge = 2,
     /// The metadata does not fit the metadata buffer.
     MetadataFull = 3,
-    /// A call out of sequence (an event outside a chunk, a chunk inside a chunk, ...).
+    /// A call out of sequence (an event outside a chunk, a chunk inside a chunk, a field value
+    /// outside an event or pool entry, a call on a closed writer, ...).
     State = 4,
     /// A finalized (non-streaming) chunk needs a sink that can patch its header.
     NotSeekable = 5,
-    /// A value out of range (a size past 2^28, an empty name, ...).
+    /// A value out of range (a size past 2^28, an empty name, an undeclared or duplicate type
+    /// id, ...).
     Invalid = 6,
 }
 
@@ -38,23 +40,26 @@ pub struct FieldDef<'n> {
 /// Chunk options.
 #[derive(Copy, Clone)]
 pub struct ChunkOptions {
+    /// Wall clock at the chunk start, in UNIX epoch nanoseconds.
     pub start_nanos: i64,
     /// The producer's tick counter at the chunk start (informational: native event ticks are
     /// chunk-relative, spec §4.2).
     pub start_ticks: i64,
     pub ticks_per_second: i64,
     pub writer_id: u64,
-    /// Streaming: the header is written once with size 0 and never needs patching; readers find
-    /// the chunk's extent by walking to END_OF_PARTITION (spec §3.9.6). Works on any sink.
+    /// Streaming: the header is written once with size 0 and STREAMING set; readers find the
+    /// chunk's extent by walking to END_OF_PARTITION (spec §3.9.6). Works on any sink. Without
+    /// it the chunk is finalized when it ends, which needs a sink that can patch.
     pub streaming: bool,
 }
 
 const HEADER: usize = 76;
 const PAD: usize = 4; // padded varint width for sizes and counts patched later
 
-/// The registered END_OF_PARTITION event type id (spec §4.4). Declare it as an event type
-/// without fields (the reference writer names it `virel.eos`).
+/// The registered END_OF_PARTITION event type id (spec §4.4). The writer declares it as
+/// `virel.eos` (an event type without fields) when a chunk starts and it is not declared yet.
 pub const TYPE_END_OF_PARTITION: u64 = 8;
+const EVENT_SUPER: &str = "jdk.jfr.Event";
 const FLAG_FINAL: u8 = 0x02;
 const FLAG_STREAMING: u8 = 0x04;
 const FLAG_VARINT: u8 = 0x01; // as the reference writer sets it
@@ -109,6 +114,7 @@ pub struct Writer<'a, S: Sink> {
     in_chunk: bool,
     streaming: bool,
     chunk_start: u64,
+    chunk_start_nanos: i64,
     header: [u8; HEADER],
     last_snapshot: u64,
     frame: Frame,
@@ -119,6 +125,28 @@ pub struct Writer<'a, S: Sink> {
     entry_count_at: usize,
     entries: u64,
     error: Option<Error>,
+    /// A field value was written outside an event or pool entry (and ignored); reported as
+    /// [`Error::State`] by the next call that returns a result.
+    misuse: bool,
+    /// A chunk was ended as the final one: no chunk may follow.
+    ended_final: bool,
+    closed: bool,
+    /// Type ids already checked against the declarations, direct-mapped by their low bits.
+    known: [u64; 16],
+    known_valid: u16,
+}
+
+fn rd(t: &[u8], p: &mut usize) -> u64 {
+    match varint::get(&t[*p..]) {
+        Some((v, n)) => {
+            *p += n;
+            v
+        }
+        None => {
+            *p = t.len();
+            0
+        }
+    }
 }
 
 impl<'a, S: Sink> Writer<'a, S> {
@@ -143,6 +171,7 @@ impl<'a, S: Sink> Writer<'a, S> {
             in_chunk: false,
             streaming: false,
             chunk_start: 0,
+            chunk_start_nanos: 0,
             header: [0; HEADER],
             last_snapshot: 0,
             frame: Frame::None,
@@ -153,6 +182,11 @@ impl<'a, S: Sink> Writer<'a, S> {
             entry_count_at: 0,
             entries: 0,
             error: None,
+            misuse: false,
+            ended_final: false,
+            closed: false,
+            known: [0; 16],
+            known_valid: 0,
         };
         for s in FIXED {
             w.intern(s)?;
@@ -172,9 +206,37 @@ impl<'a, S: Sink> Writer<'a, S> {
         self.sink
     }
 
+    /// Whether a chunk is open.
+    pub fn in_chunk(&self) -> bool {
+        self.in_chunk
+    }
+
+    /// Fails a call on a closed writer, and reports field values that were written outside an
+    /// event or pool entry since the last call.
+    #[inline(always)]
+    fn check(&mut self) -> Result<()> {
+        if !(self.closed | self.misuse) {
+            return Ok(());
+        }
+        self.check_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn check_slow(&mut self) -> Result<()> {
+        if self.closed {
+            return Err(Error::State);
+        }
+        if self.misuse {
+            self.misuse = false;
+            return Err(Error::State);
+        }
+        Ok(())
+    }
+
     // ---------------------------------------------------------------- metadata
 
-    fn intern(&mut self, s: &str) -> Result<u64> {
+    fn find(&self, s: &str) -> Option<u64> {
         // linear scan of the encoded table: definitions are a one-time cost
         let mut p = 0;
         let mut i = 0;
@@ -182,10 +244,17 @@ impl<'a, S: Sink> Writer<'a, S> {
             let (len, n) = varint::get(&self.meta[p + 1..self.strings_len]).unwrap_or((0, 1));
             let start = p + 1 + n;
             if &self.meta[start..start + len as usize] == s.as_bytes() {
-                return Ok(i);
+                return Some(i);
             }
             p = start + len as usize;
             i += 1;
+        }
+        None
+    }
+
+    fn intern(&mut self, s: &str) -> Result<u64> {
+        if let Some(i) = self.find(s) {
+            return Ok(i);
         }
         let mut tmp = [0u8; 10];
         let n = varint::put(&mut tmp, s.len() as u64);
@@ -218,9 +287,74 @@ impl<'a, S: Sink> Writer<'a, S> {
         Ok(())
     }
 
+    /// Walks the class elements: `f(true, id)` for each class id, `f(false, class)` for each
+    /// field's class (both as string table indexes). Stops when `f` returns true.
+    fn walk(&self, f: &mut dyn FnMut(bool, u64) -> bool) -> bool {
+        let t = &self.meta[self.tree_start..self.tree_start + self.tree_len];
+        let mut p = 0;
+        while p < t.len() {
+            rd(t, &mut p); // "class"
+            for _ in 0..rd(t, &mut p) {
+                let (k, v) = (rd(t, &mut p), rd(t, &mut p));
+                if k == S_ID && f(true, v) {
+                    return true;
+                }
+            }
+            for _ in 0..rd(t, &mut p) {
+                rd(t, &mut p); // "field"
+                for _ in 0..rd(t, &mut p) {
+                    let (k, v) = (rd(t, &mut p), rd(t, &mut p));
+                    if k == S_CLASS && f(false, v) {
+                        return true;
+                    }
+                }
+                rd(t, &mut p); // no children
+            }
+        }
+        false
+    }
+
+    fn class_declared(&self, id_index: u64) -> bool {
+        self.walk(&mut |class, v| class && v == id_index)
+    }
+
+    /// Whether type `id` is declared.
+    pub fn is_declared(&self, id: u64) -> bool {
+        let mut buf = [0u8; 20];
+        match self.find(decimal(&mut buf, id)) {
+            Some(i) => self.class_declared(i),
+            None => false,
+        }
+    }
+
+    /// Type `id` is declared; checked once per id through a small cache, so the event path
+    /// rarely walks the definitions.
+    #[inline(always)]
+    fn check_type(&mut self, id: u64) -> Result<()> {
+        let slot = (id & 15) as usize;
+        if self.known_valid & (1 << slot) != 0 && self.known[slot] == id {
+            return Ok(());
+        }
+        self.check_type_slow(id)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn check_type_slow(&mut self, id: u64) -> Result<()> {
+        let slot = (id & 15) as usize;
+        if !self.is_declared(id) {
+            return Err(Error::Invalid);
+        }
+        self.known[slot] = id;
+        self.known_valid |= 1 << slot;
+        Ok(())
+    }
+
     /// Declares a type. Primitive types are classes without fields (`long`, `int`, ...); use
     /// `virel.String` for strings. Event types have super type `jdk.jfr.Event`. Must precede
-    /// the chunk that uses it; definitions apply to every later chunk.
+    /// the chunk that uses it; definitions apply to every later chunk. A type id is declared
+    /// once ([`Error::Invalid`] otherwise, spec §5.1). A field may name a type declared later;
+    /// every field's type must be declared when a chunk starts.
     pub fn define_class(
         &mut self,
         name: &str,
@@ -228,13 +362,18 @@ impl<'a, S: Sink> Writer<'a, S> {
         super_type: Option<&str>,
         fields: &[FieldDef<'_>],
     ) -> Result<()> {
+        self.check()?;
         if self.in_chunk {
             return Err(Error::State);
         }
-        if name.is_empty() {
+        if name.is_empty() || fields.iter().any(|f| f.name.is_empty()) {
             return Err(Error::Invalid);
         }
-        // intern everything first, so the tree is written in one go
+        if self.is_declared(id) {
+            return Err(Error::Invalid);
+        }
+        // intern everything first, so the tree is written in one go; a definition that does
+        // not fit leaves at most unused strings behind, never part of a class
         let name_i = self.intern(name)?;
         let id_i = self.intern_number(id)?;
         let super_i = match super_type {
@@ -288,6 +427,11 @@ impl<'a, S: Sink> Writer<'a, S> {
         Ok(())
     }
 
+    /// The number of classes declared.
+    pub fn class_count(&self) -> u64 {
+        self.class_count
+    }
+
     // ---------------------------------------------------------------- output
 
     fn flush_out(&mut self) -> Result<()> {
@@ -301,6 +445,7 @@ impl<'a, S: Sink> Writer<'a, S> {
 
     /// Hands buffered output to the sink.
     pub fn flush(&mut self) -> Result<()> {
+        self.check()?;
         if self.frame != Frame::None {
             return Err(Error::State);
         }
@@ -312,7 +457,7 @@ impl<'a, S: Sink> Writer<'a, S> {
         self.flushed + self.used as u64 - self.chunk_start
     }
 
-    #[inline]
+    #[inline(always)]
     fn put_raw(&mut self, b: &[u8]) {
         let end = self.used + b.len();
         match self.out.get_mut(self.used..end) {
@@ -324,7 +469,7 @@ impl<'a, S: Sink> Writer<'a, S> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn put_u64(&mut self, v: u64) {
         if self.out.len() - self.used >= 10 {
             let n = varint::put(&mut self.out[self.used..], v);
@@ -332,6 +477,22 @@ impl<'a, S: Sink> Writer<'a, S> {
         } else {
             self.error = Some(Error::EventTooLarge);
         }
+    }
+
+    /// Whether a field value may be written now: inside an event, or inside a pool entry.
+    /// Otherwise the value is ignored and the next call that returns a result fails with
+    /// [`Error::State`].
+    #[inline]
+    fn value_ok(&mut self) -> bool {
+        let ok = match self.frame {
+            Frame::Event => true,
+            Frame::Pool => self.entries > 0,
+            _ => false,
+        };
+        if !ok {
+            self.misuse = true;
+        }
+        ok
     }
 
     fn reserve_padded(&mut self) -> usize {
@@ -358,8 +519,13 @@ impl<'a, S: Sink> Writer<'a, S> {
     // ---------------------------------------------------------------- chunks
 
     /// Starts a chunk: writes its header and the metadata event.
+    ///
+    /// Every chunk's header is first written in the streaming state (size 0, STREAMING set,
+    /// spec §3.9.6), so a reader of a chunk cut short by a crash walks its events. A finalized
+    /// chunk is finalized when it ends (finalize-on-close).
     pub fn begin_chunk(&mut self, o: &ChunkOptions) -> Result<()> {
-        if self.in_chunk || self.frame != Frame::None {
+        self.check()?;
+        if self.in_chunk || self.frame != Frame::None || self.ended_final {
             return Err(Error::State);
         }
         if o.ticks_per_second <= 0 {
@@ -368,8 +534,17 @@ impl<'a, S: Sink> Writer<'a, S> {
         if !o.streaming && !self.sink.can_patch() {
             return Err(Error::NotSeekable);
         }
+        if !self.is_declared(TYPE_END_OF_PARTITION) {
+            self.define_class("virel.eos", TYPE_END_OF_PARTITION, Some(EVENT_SUPER), &[])?;
+        }
+        // every field's type is declared (§5.1: the metadata carries the full declared set)
+        if self.walk(&mut |class, v| !class && !self.class_declared(v)) {
+            return Err(Error::Invalid);
+        }
         self.flush_out()?;
+        self.sink.mark(Mark::ChunkStart { start_nanos: o.start_nanos.max(0) as u64 });
         self.chunk_start = self.flushed;
+        self.chunk_start_nanos = o.start_nanos;
         self.streaming = o.streaming;
         self.last_snapshot = 0;
         let h = &mut self.header;
@@ -377,14 +552,14 @@ impl<'a, S: Sink> Writer<'a, S> {
         h[0..4].copy_from_slice(b"VIRL");
         h[4..6].copy_from_slice(&0u16.to_be_bytes()); // native major 0
         h[6..8].copy_from_slice(&1u16.to_be_bytes()); // draft 0.1
-                                                      // size (8) stays 0 until finalized; the metadata follows the header
+                                                      // size (8) is 0 while streaming; the metadata follows the header
         h[24..32].copy_from_slice(&(HEADER as u64).to_be_bytes());
         h[32..40].copy_from_slice(&o.start_nanos.to_be_bytes());
         h[48..56].copy_from_slice(&o.start_ticks.to_be_bytes());
         h[56..64].copy_from_slice(&o.ticks_per_second.to_be_bytes());
-        h[64] = if o.streaming { 0 } else { 1 }; // a finalized chunk is "being written" until closed
+        // file state (64) 0: a streaming header is never patched while it is written
         h[66] = SIGNATURE;
-        h[67] = FLAG_VARINT | if o.streaming { FLAG_STREAMING } else { 0 };
+        h[67] = FLAG_VARINT | FLAG_STREAMING;
         h[68..76].copy_from_slice(&o.writer_id.to_be_bytes());
         let header = self.header;
         self.put_raw(&header);
@@ -413,33 +588,59 @@ impl<'a, S: Sink> Writer<'a, S> {
         self.put_raw(&padded4(total));
         self.put_raw(&prefix[..n]);
         self.take_error()?;
-        // the string table and tree go straight to the sink: they may exceed the out buffer
-        self.flush_out()?;
-        self.sink.write(&self.meta[..self.strings_len])?;
-        self.sink.write(&tree_head[..t])?;
         let (s, e) = (self.tree_start, self.tree_start + self.tree_len);
-        self.sink.write(&self.meta[s..e])?;
-        self.sink.write(&tail)?;
-        self.flushed += (self.strings_len + t + self.tree_len + tail.len()) as u64;
+        let rest = self.strings_len + t + self.tree_len + tail.len();
+        if self.out.len() - self.used >= rest {
+            // into the output buffer, so the header, the metadata and the first events go to
+            // the sink as one write (a container makes one record of a small chunk)
+            let mut at = self.used;
+            for part in [&self.meta[..self.strings_len], &tree_head[..t], &self.meta[s..e], &tail] {
+                self.out[at..at + part.len()].copy_from_slice(part);
+                at += part.len();
+            }
+            self.used = at;
+            return Ok(());
+        }
+        // larger than the output buffer: straight to the sink, still as one write
+        let parts: [&[u8]; 5] = [
+            &self.out[..self.used],
+            &self.meta[..self.strings_len],
+            &tree_head[..t],
+            &self.meta[s..e],
+            &tail,
+        ];
+        self.sink.write_parts(&parts)?;
+        self.flushed += (self.used + rest) as u64;
+        self.used = 0;
         Ok(())
     }
 
     /// Ends the chunk: writes END_OF_PARTITION and flushes. A finalized chunk, or a streaming
-    /// one when `finalize` is set and the sink can patch, gets its header patched (size, last
-    /// snapshot, duration; STREAMING cleared; FINAL-CHUNK if `final_chunk`).
+    /// one when `finalize` is set and the sink can patch, then gets its header patched: size,
+    /// last snapshot, duration and FINAL-CHUNK (if `final_chunk`) first, STREAMING cleared last,
+    /// so a concurrent reader never sees size 0 with STREAMING clear (spec §3.9.6). A chunk
+    /// ended with `final_chunk` is the last: no chunk may follow it.
     pub fn end_chunk(
         &mut self,
         duration_nanos: i64,
         finalize: bool,
         final_chunk: bool,
     ) -> Result<()> {
+        self.check()?;
         if !self.in_chunk || self.frame != Frame::None {
             return Err(Error::State);
         }
         self.put_raw(&[0x83, 0x00, TYPE_END_OF_PARTITION as u8]); // size 3 (padded), type 8
         self.take_error()?;
+        let end_nanos = if self.chunk_start_nanos > 0 && duration_nanos > 0 {
+            self.chunk_start_nanos.saturating_add(duration_nanos) as u64
+        } else {
+            0
+        };
+        self.sink.mark(Mark::ChunkEnd { end_nanos });
         self.flush_out()?;
         self.in_chunk = false;
+        self.ended_final = final_chunk;
         if self.streaming && !(finalize && self.sink.can_patch()) {
             return Ok(());
         }
@@ -448,25 +649,28 @@ impl<'a, S: Sink> Writer<'a, S> {
         h[8..16].copy_from_slice(&size.to_be_bytes());
         h[16..24].copy_from_slice(&self.last_snapshot.to_be_bytes());
         h[40..48].copy_from_slice(&duration_nanos.to_be_bytes());
-        h[64] = 0;
-        h[67] = (h[67] & !FLAG_STREAMING) | if final_chunk { FLAG_FINAL } else { 0 };
-        // posthoc fields first, then the flags byte, so a concurrent reader never sees size 0
-        // with STREAMING clear (spec §3.9.6)
+        if final_chunk {
+            h[67] |= FLAG_FINAL;
+        }
         let header = self.header;
-        self.sink.patch(self.chunk_start + 8, &header[8..67])?;
-        self.sink.patch(self.chunk_start + 67, &header[67..68])?;
+        self.sink.patch(self.chunk_start + 8, &header[8..68])?;
+        self.header[67] &= !FLAG_STREAMING;
+        self.sink.patch(self.chunk_start + 67, &[self.header[67]])?;
         Ok(())
     }
 
     // ---------------------------------------------------------------- events
 
-    /// Starts an event of type `type_id`. Write its fields with the `put_*` methods, in
-    /// declaration order; the first is usually `startTime`, in ticks since the chunk start.
+    /// Starts an event of type `type_id` (declared; [`Error::Invalid`] otherwise). Write its
+    /// fields with the `put_*` methods, in declaration order; the first is usually `startTime`,
+    /// in ticks since the chunk start.
     #[inline]
     pub fn begin_event(&mut self, type_id: u64) -> Result<()> {
+        self.check()?;
         if !self.in_chunk || self.frame != Frame::None {
             return Err(Error::State);
         }
+        self.check_type(type_id)?;
         if self.used > self.out.len() / 2 {
             self.flush_out()?;
         }
@@ -476,18 +680,22 @@ impl<'a, S: Sink> Writer<'a, S> {
         Ok(())
     }
 
+    /// Ends the event. An event that overflowed the output buffer, or is larger than 2^28 − 1
+    /// bytes, fails and is dropped.
     #[inline]
     pub fn end_event(&mut self) -> Result<()> {
         if self.frame != Frame::Event {
             return Err(Error::State);
         }
         self.frame = Frame::None;
-        if let Err(e) = self.take_error() {
-            self.used = self.event_start; // drop the partial event
-            return Err(e);
+        let r = self.take_error().and_then(|()| {
+            let size = (self.used - self.event_start) as u64;
+            self.patch_padded(self.event_start, size)
+        });
+        if r.is_err() {
+            self.used = self.event_start; // drop the event
         }
-        let size = (self.used - self.event_start) as u64;
-        self.patch_padded(self.event_start, size)
+        r
     }
 
     /// Drops the event being written.
@@ -502,23 +710,33 @@ impl<'a, S: Sink> Writer<'a, S> {
     /// A `long`, `int`, `short`, `char`, a pool key, an array length.
     #[inline]
     pub fn put_long(&mut self, v: i64) {
-        self.put_u64(v as u64)
+        if self.value_ok() {
+            self.put_u64(v as u64)
+        }
     }
     #[inline]
     pub fn put_byte(&mut self, v: i8) {
-        self.put_raw(&[v as u8])
+        if self.value_ok() {
+            self.put_raw(&[v as u8])
+        }
     }
     #[inline]
     pub fn put_boolean(&mut self, v: bool) {
-        self.put_raw(&[v as u8])
+        if self.value_ok() {
+            self.put_raw(&[v as u8])
+        }
     }
     #[inline]
     pub fn put_float(&mut self, v: f32) {
-        self.put_raw(&v.to_bits().to_be_bytes())
+        if self.value_ok() {
+            self.put_raw(&v.to_bits().to_be_bytes())
+        }
     }
     #[inline]
     pub fn put_double(&mut self, v: f64) {
-        self.put_raw(&v.to_bits().to_be_bytes())
+        if self.value_ok() {
+            self.put_raw(&v.to_bits().to_be_bytes())
+        }
     }
     /// A UTF-8 string field, inline.
     #[inline]
@@ -528,38 +746,51 @@ impl<'a, S: Sink> Writer<'a, S> {
     /// A string field given as UTF-8 bytes, inline. The bytes are not validated.
     #[inline]
     pub fn put_string_bytes(&mut self, b: &[u8]) {
-        self.put_raw(&[3]);
-        self.put_u64(b.len() as u64);
-        self.put_raw(b)
+        if self.value_ok() {
+            self.put_raw(&[3]);
+            self.put_u64(b.len() as u64);
+            self.put_raw(b)
+        }
     }
     /// A null string.
     #[inline]
     pub fn put_null_string(&mut self) {
-        self.put_raw(&[0])
+        if self.value_ok() {
+            self.put_raw(&[0])
+        }
     }
     /// A string field holding raw bytes (VIREL BYTES, tag 6).
     #[inline]
     pub fn put_bytes(&mut self, b: &[u8]) {
-        self.put_raw(&[6]);
-        self.put_u64(b.len() as u64);
-        self.put_raw(b)
+        if self.value_ok() {
+            self.put_raw(&[6]);
+            self.put_u64(b.len() as u64);
+            self.put_raw(b)
+        }
     }
     /// A pooled string field: a key into the `virel.String` pool (0 = null).
     #[inline]
     pub fn put_string_ref(&mut self, key: u64) {
-        self.put_raw(&[2]);
-        self.put_u64(key)
+        if self.value_ok() {
+            self.put_raw(&[2]);
+            self.put_u64(key)
+        }
     }
     /// A pooled non-string field: the key (0 = null).
     #[inline]
     pub fn put_ref(&mut self, key: u64) {
-        self.put_u64(key)
+        if self.value_ok() {
+            self.put_u64(key)
+        }
     }
 
     // ---------------------------------------------------------------- state snapshots
 
-    /// Starts a state snapshot (constant pools). Add pools with [`Writer::begin_pool`].
-    pub fn begin_snapshot(&mut self, flush: bool) -> Result<()> {
+    /// Starts a state snapshot (constant pools) at `start_ticks` (chunk-relative, like event
+    /// ticks: not before the events written so far, spec §4.2). Add pools with
+    /// [`Writer::begin_pool`]. `flush` marks it as a flush point.
+    pub fn begin_snapshot(&mut self, start_ticks: i64, flush: bool) -> Result<()> {
+        self.check()?;
         if !self.in_chunk || self.frame != Frame::None {
             return Err(Error::State);
         }
@@ -570,7 +801,7 @@ impl<'a, S: Sink> Writer<'a, S> {
         self.frame = Frame::Snapshot;
         self.snapshot_start = self.reserve_padded();
         self.put_u64(1);
-        self.put_u64(0); // start
+        self.put_u64(start_ticks as u64);
         self.put_u64(0); // duration
         let delta = if self.last_snapshot == 0 {
             0
@@ -581,16 +812,21 @@ impl<'a, S: Sink> Writer<'a, S> {
         self.put_raw(&[flush as u8]);
         self.pool_count_at = self.reserve_padded();
         self.pools = 0;
+        self.entries = 0;
         Ok(())
     }
 
-    /// Starts the pool of type `type_id` in the snapshot. Each entry is [`Writer::pool_entry`]
-    /// with its key, then the entry's fields with the `put_*` methods.
+    /// Starts the pool of type `type_id` (declared) in the snapshot. Each entry is
+    /// [`Writer::pool_entry`] with its key, then the entry's fields with the `put_*` methods.
     pub fn begin_pool(&mut self, type_id: u64) -> Result<()> {
         match self.frame {
             Frame::Snapshot => {}
-            Frame::Pool => self.close_pool()?,
+            Frame::Pool => self.close_pool(),
             _ => return Err(Error::State),
+        }
+        if let Err(e) = self.check_type(type_id) {
+            self.error = Some(e); // the snapshot is dropped at end_snapshot
+            return Err(e);
         }
         self.put_u64(type_id);
         self.entry_count_at = self.reserve_padded();
@@ -611,30 +847,68 @@ impl<'a, S: Sink> Writer<'a, S> {
         Ok(())
     }
 
-    fn close_pool(&mut self) -> Result<()> {
+    /// Patches the open pool's entry count; a count past 2^28 − 1 fails the snapshot.
+    fn close_pool(&mut self) {
         self.frame = Frame::Snapshot;
-        if self.error.is_some() {
-            return Ok(()); // reported at end_snapshot
+        if self.error.is_none() {
+            if let Err(e) = self.patch_padded(self.entry_count_at, self.entries) {
+                self.error = Some(e);
+            }
         }
-        self.patch_padded(self.entry_count_at, self.entries)
+        self.entries = 0;
     }
 
+    /// Ends the snapshot. A snapshot that overflowed the output buffer, is larger than
+    /// 2^28 − 1 bytes, or has a pool of an undeclared type, fails and is dropped.
     pub fn end_snapshot(&mut self) -> Result<()> {
         match self.frame {
             Frame::Snapshot => {}
-            Frame::Pool => self.close_pool()?,
+            Frame::Pool => self.close_pool(),
             _ => return Err(Error::State),
         }
         self.frame = Frame::None;
-        if let Err(e) = self.take_error() {
-            self.used = self.snapshot_start;
-            return Err(e);
+        let r = self.take_error().and_then(|()| {
+            self.patch_padded(self.pool_count_at, self.pools)?;
+            let size = (self.used - self.snapshot_start) as u64;
+            self.patch_padded(self.snapshot_start, size)?;
+            Ok(size)
+        });
+        match r {
+            Ok(size) => {
+                self.last_snapshot = self.chunk_pos() - size;
+                Ok(())
+            }
+            Err(e) => {
+                self.used = self.snapshot_start;
+                Err(e)
+            }
         }
-        self.patch_padded(self.pool_count_at, self.pools)?;
-        let size = (self.used - self.snapshot_start) as u64;
-        self.patch_padded(self.snapshot_start, size)?;
-        self.last_snapshot = self.chunk_pos() - size;
-        Ok(())
+    }
+
+    /// Drops the snapshot being written.
+    pub fn abort_snapshot(&mut self) {
+        if self.frame == Frame::Snapshot || self.frame == Frame::Pool {
+            self.used = self.snapshot_start;
+            self.frame = Frame::None;
+            self.error = None;
+        }
+    }
+
+    // ---------------------------------------------------------------- close
+
+    /// Drops an unfinished event or snapshot, ends an open chunk (duration 0, finalized when
+    /// the sink can patch, as the final chunk) and flushes. Every later call fails with
+    /// [`Error::State`]; closing again does nothing.
+    pub fn close(&mut self) -> Result<()> {
+        if self.closed {
+            return Ok(());
+        }
+        self.abort_event();
+        self.abort_snapshot();
+        self.misuse = false;
+        let r = if self.in_chunk { self.end_chunk(0, true, true) } else { self.flush_out() };
+        self.closed = true;
+        r
     }
 }
 

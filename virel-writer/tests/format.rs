@@ -4,8 +4,8 @@
 
 use std::io::Cursor;
 use virel_writer::{
-    crc32c, ChunkOptions, ContainerOptions, ContainerSink, Error, FieldDef, IoSink, MemorySink,
-    Sink, StreamSink, Writer, FIELD_ARRAY, FIELD_POOLED, TYPE_END_OF_PARTITION,
+    crc32c, ChunkOptions, ContainerOptions, ContainerSink, Error, FieldDef, IoSink, Mark,
+    MemorySink, Sink, StreamSink, Writer, FIELD_ARRAY, FIELD_POOLED, TYPE_END_OF_PARTITION,
 };
 
 const LONG: u64 = 100;
@@ -132,7 +132,7 @@ fn opts(streaming: bool) -> ChunkOptions {
 
 /// One chunk: a snapshot, `n` events, a second snapshot, a sample.
 fn body<S: Sink>(w: &mut Writer<'_, S>, n: i64) {
-    w.begin_snapshot(false).unwrap();
+    w.begin_snapshot(0, false).unwrap();
     w.begin_pool(STRING).unwrap();
     w.pool_entry(1).unwrap();
     w.put_string("one");
@@ -148,7 +148,7 @@ fn body<S: Sink>(w: &mut Writer<'_, S>, n: i64) {
         }
         w.end_event().unwrap();
     }
-    w.begin_snapshot(true).unwrap();
+    w.begin_snapshot(10 * n, true).unwrap();
     w.begin_pool(STACK).unwrap();
     w.pool_entry(9).unwrap();
     w.put_long(2);
@@ -257,6 +257,8 @@ fn snapshots_chain_backwards_and_carry_their_flags() {
         let d = varint(&e.body, &mut p) as i64;
         (d, e.body[p])
     };
+    let ticks = |e: &Event| varint(&e.body, &mut 0);
+    assert_eq!((ticks(snaps[0]), ticks(snaps[1])), (0, 40), "snapshot start ticks as given");
     assert_eq!(delta(snaps[0]), (0, 0), "first snapshot: no previous, not a flush");
     let (d, flags) = delta(snaps[1]);
     assert_eq!(snaps[1].offset as i64 + d, snaps[0].offset as i64);
@@ -340,7 +342,13 @@ fn definitions_that_do_not_fit_are_refused_whole() {
     let mut w = Writer::new(StreamSink(Vec::new()), &mut out, &mut meta).unwrap();
     let long_name = "n".repeat(200);
     assert_eq!(w.define_class(&long_name, 1, None, &[]), Err(Error::MetadataFull));
+    assert_eq!(w.class_count(), 0);
     w.define_class("long", LONG, None, &[]).unwrap();
+    // the class name fits, a field name does not: nothing of the class is kept
+    let f = [FieldDef { name: &long_name, class_id: LONG, flags: 0 }];
+    assert_eq!(w.define_class("c", 2, None, &f), Err(Error::MetadataFull));
+    assert_eq!(w.class_count(), 1);
+    assert!(!w.is_declared(2));
 }
 
 #[test]
@@ -381,10 +389,13 @@ fn io_sink_finalizes_through_seek() {
 // ---------------------------------------------------------------- containers
 
 struct Record {
+    offset: usize,
     kind: u16,
     stream: u32,
     seq: u32,
     flags: u8,
+    t0: u64,
+    t1: u64,
     payload: Vec<u8>,
 }
 
@@ -406,6 +417,9 @@ fn records(data: &[u8]) -> Vec<Record> {
         assert_ne!(h[21] & 2, 0, "PAYLOAD_CRC");
         assert_eq!(u32at(48), crc32c(&payload), "payload CRC");
         out.push(Record {
+            offset: p,
+            t0: be64(h, 32),
+            t1: be64(h, 40),
             kind: u16::from_be_bytes([h[4], h[5]]),
             stream: u32at(8),
             seq: u32at(12),
@@ -445,9 +459,277 @@ fn container_carries_the_chunk_stream_in_crc_checked_records() {
     }
     let last = data_recs.last().unwrap();
     assert!(last.payload.is_empty() && last.flags & 1 != 0, "STREAM_END on an empty last record");
-    assert_eq!(recs.last().unwrap().kind, 4, "END last");
-    assert_eq!(recs.last().unwrap().payload, vec![0; 8], "no manifest");
+    // a chunk that fits the output buffer is one DATA record, marked RESYNC (§3.4.3, §3.9),
+    // carrying the chunk's start and end time
+    assert_eq!(data_recs.len(), 2, "one record for the chunk, one for STREAM_END");
+    let chunk = data_recs[0];
+    assert_eq!(chunk.flags, 2 | 8, "PAYLOAD_CRC | RESYNC");
+    let start = opts(true).start_nanos as u64;
+    assert_eq!((chunk.t0, chunk.t1), (start, start + 777));
+    assert_eq!((last.t0, last.t1), (0, 0));
+    // MANIFEST, then END naming it (§3.3.1, §3.5)
+    let n = recs.len();
+    assert_eq!((recs[n - 2].kind, recs[n - 1].kind), (3, 4), "MANIFEST, then END");
+    assert_eq!(be64(&recs[n - 1].payload, 0), recs[n - 2].offset as u64, "END names the manifest");
+    let m = &recs[n - 2].payload;
+    let mut p = 0;
+    let mut fields = Vec::new();
+    while p < m.len() {
+        fields.push(varint(m, &mut p));
+    }
+    let payload: u64 = data_recs.iter().map(|r| r.payload.len() as u64).sum();
+    assert_eq!(
+        fields,
+        vec![1, 1, 3, recs[0].offset as u64, 2, payload, start, start + 777, 1, 0],
+        "version, one stream (id, STREAM record, DATA records, bytes, times, ENDED), no index"
+    );
     // the stream's bytes are exactly the bare chunk stream
     let stream: Vec<u8> = data_recs.iter().flat_map(|r| r.payload.iter().copied()).collect();
     assert_eq!(stream, bare);
+}
+
+// ---------------------------------------------------------------- contract checks
+
+/// Records the bytes as first written (patches not applied) and every patch, in order.
+#[derive(Default)]
+struct Spy {
+    written: Vec<u8>,
+    patches: Vec<(u64, Vec<u8>)>,
+    marks: usize,
+}
+
+impl Sink for Spy {
+    fn write(&mut self, bytes: &[u8]) -> virel_writer::Result<()> {
+        self.written.extend_from_slice(bytes);
+        Ok(())
+    }
+    fn can_patch(&self) -> bool {
+        true
+    }
+    fn patch(&mut self, offset: u64, bytes: &[u8]) -> virel_writer::Result<()> {
+        self.patches.push((offset, bytes.to_vec()));
+        Ok(())
+    }
+    fn mark(&mut self, _: Mark) {
+        self.marks += 1;
+    }
+}
+
+#[test]
+fn a_finalized_chunk_is_written_streaming_first_and_clears_streaming_last() {
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let mut w = Writer::new(Spy::default(), &mut out, &mut meta).unwrap();
+    define(&mut w);
+    w.begin_chunk(&opts(false)).unwrap();
+    body(&mut w, 3);
+    w.end_chunk(9, false, true).unwrap();
+    let spy = w.into_sink();
+    // as first written: the streaming state (§3.9.6), readable if the writer dies here
+    assert_eq!(be64(&spy.written, 8), 0, "size 0");
+    assert_eq!(spy.written[67], 0x01 | 0x04, "STREAMING set");
+    assert_eq!(spy.written[64], 0, "file state COMPLETE");
+    // the size and the other fields first (STREAMING still set), STREAMING cleared last
+    assert_eq!(spy.patches.len(), 2);
+    let (at, fields) = &spy.patches[0];
+    assert_eq!((*at, fields.len()), (8, 60));
+    assert_eq!(be64(fields, 0) as usize, spy.written.len(), "size");
+    assert_eq!(fields[67 - 8], 0x01 | 0x02 | 0x04, "FINAL-CHUNK set, STREAMING still set");
+    assert_eq!(spy.patches[1], (67, vec![0x01 | 0x02]), "STREAMING cleared last");
+    assert_eq!(spy.marks, 2, "chunk start and end marked");
+}
+
+#[test]
+fn final_chunk_flag_only_when_asked_and_no_chunk_after_it() {
+    let mut region = vec![0u8; 1 << 16];
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let mut w = Writer::new(MemorySink::new(&mut region), &mut out, &mut meta).unwrap();
+    define(&mut w);
+    w.begin_chunk(&opts(false)).unwrap();
+    w.end_chunk(1, false, false).unwrap();
+    w.begin_chunk(&opts(false)).unwrap();
+    w.end_chunk(1, false, true).unwrap();
+    assert_eq!(w.begin_chunk(&opts(true)), Err(Error::State), "no chunk after the final one");
+    let len = w.sink().len();
+    let c = chunks(&region[..len]);
+    assert_eq!((c[0].flags() & 0x02, c[1].flags() & 0x02), (0, 0x02));
+}
+
+#[test]
+fn every_value_kind_is_encoded() {
+    let mut region = vec![0u8; 1 << 16];
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let mut w = Writer::new(MemorySink::new(&mut region), &mut out, &mut meta).unwrap();
+    for (name, id) in [("byte", 110), ("boolean", 111), ("float", 112), ("double", 113)] {
+        w.define_class(name, id, None, &[]).unwrap();
+    }
+    let f = [
+        FieldDef { name: "b", class_id: 110, flags: 0 },
+        FieldDef { name: "z", class_id: 111, flags: 0 },
+        FieldDef { name: "f", class_id: 112, flags: 0 },
+        FieldDef { name: "d", class_id: 113, flags: 0 },
+    ];
+    w.define_class("t.kinds", 300, Some("jdk.jfr.Event"), &f).unwrap();
+    w.begin_chunk(&opts(true)).unwrap();
+    w.begin_event(300).unwrap();
+    w.put_byte(-2);
+    w.put_boolean(true);
+    w.put_float(1.5);
+    w.put_double(-2.25);
+    w.end_event().unwrap();
+    w.end_chunk(0, false, true).unwrap();
+    let len = w.sink().len();
+    let c = chunks(&region[..len]);
+    let e = c[0].events.iter().find(|e| e.type_id == 300).unwrap();
+    let mut want = vec![0xfe, 1];
+    want.extend_from_slice(&1.5f32.to_be_bytes());
+    want.extend_from_slice(&(-2.25f64).to_be_bytes());
+    assert_eq!(e.body, want, "byte raw, boolean 0/1, float and double big-endian IEEE 754");
+}
+
+#[test]
+fn end_of_partition_is_declared_when_the_first_chunk_starts() {
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let mut w = Writer::new(StreamSink(Vec::new()), &mut out, &mut meta).unwrap();
+    w.define_class("long", LONG, None, &[]).unwrap();
+    assert!(!w.is_declared(TYPE_END_OF_PARTITION));
+    w.begin_chunk(&opts(true)).unwrap();
+    assert!(w.is_declared(TYPE_END_OF_PARTITION));
+    assert_eq!(w.class_count(), 2);
+    w.end_chunk(0, false, true).unwrap();
+    let data = w.into_sink().0;
+    let md = &chunks(&data)[0].events[0];
+    assert!(md.body.windows(9).any(|x| x == b"virel.eos"), "virel.eos in the metadata");
+}
+
+#[test]
+fn type_ids_are_declared_once_and_before_use() {
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let mut w = Writer::new(StreamSink(Vec::new()), &mut out, &mut meta).unwrap();
+    w.define_class("long", LONG, None, &[]).unwrap();
+    assert_eq!(w.define_class("other", LONG, None, &[]), Err(Error::Invalid), "duplicate id");
+    assert_eq!(w.class_count(), 1);
+    let f = [FieldDef { name: "s", class_id: STRING, flags: 0 }];
+    w.define_class("t.event", EVENT, Some("jdk.jfr.Event"), &f).unwrap();
+    assert_eq!(w.begin_chunk(&opts(true)), Err(Error::Invalid), "field of an undeclared type");
+    w.define_class("virel.String", STRING, None, &[]).unwrap();
+    w.begin_chunk(&opts(true)).unwrap();
+    assert_eq!(w.begin_event(SAMPLE), Err(Error::Invalid), "undeclared event type");
+    w.begin_snapshot(0, false).unwrap();
+    assert_eq!(w.begin_pool(STACK), Err(Error::Invalid), "undeclared pool type");
+    assert_eq!(w.end_snapshot(), Err(Error::Invalid), "the snapshot is dropped");
+    w.begin_event(EVENT).unwrap();
+    w.put_string("ok");
+    w.end_event().unwrap();
+    w.end_chunk(0, false, true).unwrap();
+    let data = w.into_sink().0;
+    let c = &chunks(&data)[0];
+    assert_eq!(c.events.iter().filter(|e| e.type_id == 1).count(), 0, "no snapshot written");
+    assert_eq!(c.events.iter().filter(|e| e.type_id == EVENT).count(), 1);
+}
+
+#[test]
+fn values_outside_an_event_or_entry_are_ignored_and_reported() {
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let mut w = Writer::new(StreamSink(Vec::new()), &mut out, &mut meta).unwrap();
+    define(&mut w);
+    w.begin_chunk(&opts(true)).unwrap();
+    w.put_long(1); // outside any event
+    assert_eq!(w.begin_event(EVENT), Err(Error::State), "reported by the next call");
+    w.begin_snapshot(0, false).unwrap();
+    w.begin_pool(STRING).unwrap();
+    w.put_string("before any entry");
+    w.pool_entry(1).unwrap();
+    w.put_string("one");
+    w.end_snapshot().unwrap();
+    assert_eq!(w.flush(), Err(Error::State), "reported once");
+    w.flush().unwrap();
+    w.end_chunk(0, false, true).unwrap();
+    let data = w.into_sink().0;
+    let c = &chunks(&data)[0];
+    let snap = c.events.iter().find(|e| e.type_id == 1).unwrap();
+    assert!(!snap.body.windows(6).any(|x| x == b"before"), "the stray value was not written");
+}
+
+/// Counts bytes, keeps none.
+struct Discard(u64);
+
+impl Sink for Discard {
+    fn write(&mut self, b: &[u8]) -> virel_writer::Result<()> {
+        self.0 += b.len() as u64;
+        Ok(())
+    }
+    fn can_patch(&self) -> bool {
+        false
+    }
+    fn patch(&mut self, _: u64, _: &[u8]) -> virel_writer::Result<()> {
+        Err(Error::NotSeekable)
+    }
+}
+
+#[test]
+fn an_event_past_the_size_limit_is_dropped() {
+    let mut out = vec![0u8; (1 << 28) + 4096];
+    let mut meta = [0u8; 4096];
+    let mut w = Writer::new(Discard(0), &mut out, &mut meta).unwrap();
+    define(&mut w);
+    w.begin_chunk(&opts(true)).unwrap();
+    w.flush().unwrap();
+    let before = w.sink().0;
+    let big = vec![b'x'; 1 << 28];
+    w.begin_event(EVENT).unwrap();
+    w.put_long(1);
+    w.put_string_ref(0);
+    w.put_string_bytes(&big);
+    assert_eq!(w.end_event(), Err(Error::Invalid), "an event of 2^28 bytes or more");
+    w.flush().unwrap();
+    assert_eq!(w.sink().0, before, "nothing of it written");
+    w.end_chunk(0, false, true).unwrap();
+    assert_eq!(w.sink().0, before + 3, "only END_OF_PARTITION after it");
+}
+
+#[test]
+fn a_full_memory_region_fails_with_io_and_bad_ticks_are_invalid() {
+    let mut region = [0u8; 64]; // smaller than a chunk header
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let mut w = Writer::new(MemorySink::new(&mut region), &mut out, &mut meta).unwrap();
+    define(&mut w);
+    let mut o = opts(true);
+    o.ticks_per_second = 0;
+    assert_eq!(w.begin_chunk(&o), Err(Error::Invalid));
+    w.begin_chunk(&opts(true)).unwrap();
+    assert_eq!(w.end_chunk(0, false, true), Err(Error::Io));
+}
+
+#[test]
+fn close_ends_an_open_chunk_and_is_final() {
+    let mut region = vec![0u8; 1 << 16];
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let mut w = Writer::new(MemorySink::new(&mut region), &mut out, &mut meta).unwrap();
+    define(&mut w);
+    w.begin_chunk(&opts(true)).unwrap();
+    w.begin_event(EVENT).unwrap();
+    w.put_long(1); // an unfinished event: dropped
+    w.close().unwrap();
+    w.close().unwrap();
+    assert_eq!(w.begin_chunk(&opts(true)), Err(Error::State));
+    assert_eq!(w.define_class("late", 400, None, &[]), Err(Error::State));
+    let len = w.sink().len();
+    let c = chunks(&region[..len]);
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].size() as usize, len, "finalized on close (patchable sink)");
+    assert_eq!(c[0].flags() & 0x06, 0x02, "FINAL-CHUNK set, STREAMING cleared");
+    assert!(c[0].events.iter().all(|e| e.type_id != EVENT), "the unfinished event dropped");
+}
+
+#[test]
+fn finishing_a_container_twice_writes_it_once() {
+    let o = ContainerOptions { container_id: 1, stream_id: 1, format: "virel", label: None };
+    let mut sink = ContainerSink::new(StreamSink(Vec::new()), &o).unwrap();
+    sink.finish().unwrap();
+    let once = sink.inner().0.len();
+    sink.finish().unwrap();
+    assert_eq!(sink.inner().0.len(), once);
+    assert_eq!(sink.write(b"late"), Err(Error::State));
+    let recs = records(&sink.into_inner().0);
+    assert_eq!(recs.iter().map(|r| r.kind).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
 }

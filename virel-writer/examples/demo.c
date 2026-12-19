@@ -55,8 +55,9 @@ static void define(void* w) {
 
 /* n events (sequence 0..n-1, startTime 1000 + 10*i, label key i%4 with 0 = null, note BYTES
  * {0x01,0xff} when i%3 == 0 else "inline"), one snapshot defining labels 1..3, methods and
- * stack 7 (work@13, main@5), then two samples citing stack 7. */
-static void chunk(void* w, int streaming, int n, int64_t start_nanos) {
+ * stack 7 (work@13, main@5), then two samples citing stack 7. `last` marks the recording's
+ * last chunk (FINAL-CHUNK, when it is finalized). */
+static void chunk(void* w, int streaming, int n, int64_t start_nanos, int last) {
   virel_chunk_options o = {start_nanos, 987654321, 1000000000, 0x1234, streaming};
   CK(virel_begin_chunk(w, &o));
   for (int i = 0; i < n; i++) {
@@ -72,7 +73,7 @@ static void chunk(void* w, int streaming, int n, int64_t start_nanos) {
     CK(virel_end_event(w));
   }
   /* defined after the events that cite it: a forward reference within the chunk */
-  CK(virel_begin_snapshot(w, 0));
+  CK(virel_begin_snapshot(w, 1000 + n * 10, 0));
   CK(virel_begin_pool(w, T_STRING));
   for (int k = 1; k <= 3; k++) {
     char s[16];
@@ -99,7 +100,7 @@ static void chunk(void* w, int streaming, int n, int64_t start_nanos) {
     virel_put_ref(w, 7);
     CK(virel_end_event(w));
   }
-  CK(virel_end_chunk(w, 123456, !streaming, 1));
+  CK(virel_end_chunk(w, 123456, !streaming, last));
 }
 
 static int file_write(void* ctx, const uint8_t* b, size_t n) {
@@ -128,8 +129,8 @@ int main(int argc, char** argv) {
   virel_sink fd_sink = {VIREL_SINK_FD, fd, NULL, 0, NULL, NULL, NULL};
   CK(virel_writer_init(wmem, sizeof wmem, &fd_sink, NULL, out, sizeof out, meta, sizeof meta));
   define(wmem);
-  chunk(wmem, 0, 50, 1700000000000000000LL);
-  chunk(wmem, 0, 30, 1700000001000000000LL);
+  chunk(wmem, 0, 50, 1700000000000000000LL, 0);
+  chunk(wmem, 0, 30, 1700000001000000000LL, 1);
   CK(virel_writer_close(wmem));
   close(fd);
 
@@ -143,7 +144,7 @@ int main(int argc, char** argv) {
     fprintf(stderr, "a finalized chunk on a write-only sink must fail with ENOTSEEKABLE\n");
     return 1;
   }
-  chunk(wmem, 1, 40, 1700000002000000000LL);
+  chunk(wmem, 1, 40, 1700000002000000000LL, 1);
   CK(virel_writer_close(wmem));
   fclose(f);
 
@@ -152,8 +153,8 @@ int main(int argc, char** argv) {
   virel_sink mem = {VIREL_SINK_MEMORY, -1, region, sizeof region, NULL, NULL, NULL};
   CK(virel_writer_init(wmem, sizeof wmem, &mem, NULL, out, sizeof out, meta, sizeof meta));
   define(wmem);
-  chunk(wmem, 1, 20, 1700000003000000000LL);
-  chunk(wmem, 0, 10, 1700000004000000000LL);
+  chunk(wmem, 1, 20, 1700000003000000000LL, 0);
+  chunk(wmem, 0, 10, 1700000004000000000LL, 1);
   CK(virel_writer_close(wmem));
   size_t len = virel_writer_memory_len(wmem);
   f = fopen(path(dir, "mem.virl"), "wb");
@@ -166,8 +167,8 @@ int main(int argc, char** argv) {
   virel_container_options c = {0xC0FFEE, 1, "demo"};
   CK(virel_writer_init(wmem, sizeof wmem, &fd_sink, &c, out, sizeof out, meta, sizeof meta));
   define(wmem);
-  chunk(wmem, 1, 15, 1700000005000000000LL);
-  chunk(wmem, 1, 5, 1700000006000000000LL);
+  chunk(wmem, 1, 15, 1700000005000000000LL, 0);
+  chunk(wmem, 1, 5, 1700000006000000000LL, 1);
   CK(virel_writer_close(wmem));
   close(fd);
 
