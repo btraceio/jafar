@@ -59,6 +59,8 @@ const PAD: usize = 4; // padded varint width for sizes and counts patched later
 /// The registered END_OF_PARTITION event type id (spec §4.4). The writer declares it as
 /// `virel.eos` (an event type without fields) when a chunk starts and it is not declared yet.
 pub const TYPE_END_OF_PARTITION: u64 = 8;
+/// The first id of the SYSTEM/RESERVED range (spec §5.3): ids from here up are format-internal.
+pub const TYPE_RESERVED_FROM: u64 = 1 << 62;
 const EVENT_SUPER: &str = "jdk.jfr.Event";
 const FLAG_FINAL: u8 = 0x02;
 const FLAG_STREAMING: u8 = 0x04;
@@ -130,7 +132,15 @@ pub struct Writer<'a, S: Sink> {
     misuse: bool,
     /// A chunk was ended as the final one: no chunk may follow.
     ended_final: bool,
+    /// END_OF_PARTITION of the open chunk is written: no record may follow it, and a retried
+    /// `end_chunk` does not write it again.
+    end_written: bool,
+    /// The last chunk ended has a finalized header (STREAMING cleared) that `close` can mark
+    /// FINAL-CHUNK.
+    last_finalized: bool,
     closed: bool,
+    /// `close` succeeded; until then a failed `close` may be called again.
+    close_done: bool,
     /// Type ids already checked against the declarations, direct-mapped by their low bits.
     known: [u64; 16],
     known_valid: u16,
@@ -184,7 +194,10 @@ impl<'a, S: Sink> Writer<'a, S> {
             error: None,
             misuse: false,
             ended_final: false,
+            end_written: false,
+            last_finalized: false,
             closed: false,
+            close_done: false,
             known: [0; 16],
             known_valid: 0,
         };
@@ -369,7 +382,7 @@ impl<'a, S: Sink> Writer<'a, S> {
         if name.is_empty() || fields.iter().any(|f| f.name.is_empty()) {
             return Err(Error::Invalid);
         }
-        if self.is_declared(id) {
+        if self.is_declared(id) || !id_allowed(name, id, fields.len()) {
             return Err(Error::Invalid);
         }
         // intern everything first, so the tree is written in one go; a definition that does
@@ -564,6 +577,8 @@ impl<'a, S: Sink> Writer<'a, S> {
         let header = self.header;
         self.put_raw(&header);
         self.in_chunk = true;
+        self.end_written = false;
+        self.last_finalized = false;
         self.write_metadata()
     }
 
@@ -619,7 +634,9 @@ impl<'a, S: Sink> Writer<'a, S> {
     /// one when `finalize` is set and the sink can patch, then gets its header patched: size,
     /// last snapshot, duration and FINAL-CHUNK (if `final_chunk`) first, STREAMING cleared last,
     /// so a concurrent reader never sees size 0 with STREAMING clear (spec §3.9.6). A chunk
-    /// ended with `final_chunk` is the last: no chunk may follow it.
+    /// ended with `final_chunk` is the last: no chunk may follow it. If the sink fails, the
+    /// chunk stays open but takes no more records; calling `end_chunk` again retries without
+    /// writing END_OF_PARTITION twice.
     pub fn end_chunk(
         &mut self,
         duration_nanos: i64,
@@ -630,8 +647,11 @@ impl<'a, S: Sink> Writer<'a, S> {
         if !self.in_chunk || self.frame != Frame::None {
             return Err(Error::State);
         }
-        self.put_raw(&[0x83, 0x00, TYPE_END_OF_PARTITION as u8]); // size 3 (padded), type 8
-        self.take_error()?;
+        if !self.end_written {
+            self.put_raw(&[0x83, 0x00, TYPE_END_OF_PARTITION as u8]); // size 3 (padded), type 8
+            self.take_error()?;
+            self.end_written = true;
+        }
         let end_nanos = if self.chunk_start_nanos > 0 && duration_nanos > 0 {
             self.chunk_start_nanos.saturating_add(duration_nanos) as u64
         } else {
@@ -639,23 +659,29 @@ impl<'a, S: Sink> Writer<'a, S> {
         };
         self.sink.mark(Mark::ChunkEnd { end_nanos });
         self.flush_out()?;
+        let patch = !self.streaming || (finalize && self.sink.can_patch());
+        if patch {
+            // both patches are idempotent: a retry after a failure redoes them
+            let size = self.flushed - self.chunk_start;
+            let h = &mut self.header;
+            h[8..16].copy_from_slice(&size.to_be_bytes());
+            h[16..24].copy_from_slice(&self.last_snapshot.to_be_bytes());
+            h[40..48].copy_from_slice(&duration_nanos.to_be_bytes());
+            h[67] |= FLAG_STREAMING;
+            if final_chunk {
+                h[67] |= FLAG_FINAL;
+            } else {
+                h[67] &= !FLAG_FINAL;
+            }
+            let header = self.header;
+            self.sink.patch(self.chunk_start + 8, &header[8..68])?;
+            self.header[67] &= !FLAG_STREAMING;
+            self.sink.patch(self.chunk_start + 67, &[self.header[67]])?;
+        }
         self.in_chunk = false;
+        self.end_written = false;
         self.ended_final = final_chunk;
-        if self.streaming && !(finalize && self.sink.can_patch()) {
-            return Ok(());
-        }
-        let size = self.flushed - self.chunk_start;
-        let h = &mut self.header;
-        h[8..16].copy_from_slice(&size.to_be_bytes());
-        h[16..24].copy_from_slice(&self.last_snapshot.to_be_bytes());
-        h[40..48].copy_from_slice(&duration_nanos.to_be_bytes());
-        if final_chunk {
-            h[67] |= FLAG_FINAL;
-        }
-        let header = self.header;
-        self.sink.patch(self.chunk_start + 8, &header[8..68])?;
-        self.header[67] &= !FLAG_STREAMING;
-        self.sink.patch(self.chunk_start + 67, &[self.header[67]])?;
+        self.last_finalized = patch;
         Ok(())
     }
 
@@ -667,8 +693,11 @@ impl<'a, S: Sink> Writer<'a, S> {
     #[inline]
     pub fn begin_event(&mut self, type_id: u64) -> Result<()> {
         self.check()?;
-        if !self.in_chunk || self.frame != Frame::None {
+        if !self.in_chunk || self.frame != Frame::None || self.end_written {
             return Err(Error::State);
+        }
+        if type_id == TYPE_END_OF_PARTITION {
+            return Err(Error::Invalid); // the writer ends the chunk itself (end_chunk)
         }
         self.check_type(type_id)?;
         if self.used > self.out.len() / 2 {
@@ -791,7 +820,7 @@ impl<'a, S: Sink> Writer<'a, S> {
     /// [`Writer::begin_pool`]. `flush` marks it as a flush point.
     pub fn begin_snapshot(&mut self, start_ticks: i64, flush: bool) -> Result<()> {
         self.check()?;
-        if !self.in_chunk || self.frame != Frame::None {
+        if !self.in_chunk || self.frame != Frame::None || self.end_written {
             return Err(Error::State);
         }
         if self.used > self.out.len() / 2 {
@@ -897,18 +926,46 @@ impl<'a, S: Sink> Writer<'a, S> {
     // ---------------------------------------------------------------- close
 
     /// Drops an unfinished event or snapshot, ends an open chunk (duration 0, finalized when
-    /// the sink can patch, as the final chunk) and flushes. Every later call fails with
-    /// [`Error::State`]; closing again does nothing.
+    /// the sink can patch, as the final chunk) and flushes. With no chunk open, it marks the
+    /// last chunk FINAL-CHUNK when that chunk was finalized and the sink can patch, so the
+    /// stream reads as ended cleanly (spec §3.9.6, finalization). Every later call fails with
+    /// [`Error::State`]; closing again does nothing once it succeeded, and after a failure
+    /// retries what is left.
     pub fn close(&mut self) -> Result<()> {
-        if self.closed {
+        if self.close_done {
             return Ok(());
         }
+        self.closed = false; // a retry after a failed close redoes what is left
         self.abort_event();
         self.abort_snapshot();
         self.misuse = false;
-        let r = if self.in_chunk { self.end_chunk(0, true, true) } else { self.flush_out() };
+        let r = if self.in_chunk {
+            self.end_chunk(0, true, true)
+        } else if self.last_finalized && !self.ended_final && self.sink.can_patch() {
+            // the stream ends cleanly here: mark its last chunk (spec §3.9.6, finalization)
+            self.header[67] |= FLAG_FINAL;
+            let flags = self.header[67];
+            let r =
+                self.flush_out().and_then(|()| self.sink.patch(self.chunk_start + 67, &[flags]));
+            self.ended_final = r.is_ok();
+            r
+        } else {
+            self.flush_out()
+        };
         self.closed = true;
+        self.close_done = r.is_ok();
         r
+    }
+}
+
+/// Whether a class may take `id`: not a bootstrap id (0 metadata, 1 checkpoint) nor one in the
+/// SYSTEM/RESERVED range (spec §5.3), and END_OF_PARTITION only as `virel.eos` without fields
+/// (spec §4.4).
+fn id_allowed(name: &str, id: u64, field_count: usize) -> bool {
+    match id {
+        0 | 1 => false,
+        TYPE_END_OF_PARTITION => name == "virel.eos" && field_count == 0,
+        _ => id < TYPE_RESERVED_FROM,
     }
 }
 

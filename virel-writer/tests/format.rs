@@ -341,7 +341,7 @@ fn definitions_that_do_not_fit_are_refused_whole() {
     let (mut out, mut meta) = ([0u8; 4096], [0u8; 256]);
     let mut w = Writer::new(StreamSink(Vec::new()), &mut out, &mut meta).unwrap();
     let long_name = "n".repeat(200);
-    assert_eq!(w.define_class(&long_name, 1, None, &[]), Err(Error::MetadataFull));
+    assert_eq!(w.define_class(&long_name, 3, None, &[]), Err(Error::MetadataFull));
     assert_eq!(w.class_count(), 0);
     w.define_class("long", LONG, None, &[]).unwrap();
     // the class name fits, a field name does not: nothing of the class is kept
@@ -731,5 +731,195 @@ fn finishing_a_container_twice_writes_it_once() {
     assert_eq!(sink.inner().0.len(), once);
     assert_eq!(sink.write(b"late"), Err(Error::State));
     let recs = records(&sink.into_inner().0);
+    assert_eq!(recs.iter().map(|r| r.kind).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
+}
+
+/// A patchable in-memory sink whose next writes or patches can be made to fail: `fail_write`
+/// set to n fails the n-th write from now (a write of parts counts once and is all or nothing).
+struct Flaky {
+    data: Vec<u8>,
+    fail_write: std::rc::Rc<std::cell::Cell<u32>>,
+    fail_patch: std::rc::Rc<std::cell::Cell<u32>>,
+}
+
+fn due(c: &std::cell::Cell<u32>) -> bool {
+    match c.get() {
+        0 => false,
+        n => {
+            c.set(n - 1);
+            n == 1
+        }
+    }
+}
+
+impl Flaky {
+    fn new() -> Self {
+        Flaky { data: Vec::new(), fail_write: Default::default(), fail_patch: Default::default() }
+    }
+}
+
+impl Sink for Flaky {
+    fn write(&mut self, bytes: &[u8]) -> virel_writer::Result<()> {
+        self.write_parts(&[bytes])
+    }
+    fn write_parts(&mut self, parts: &[&[u8]]) -> virel_writer::Result<()> {
+        if due(&self.fail_write) {
+            return Err(Error::Io);
+        }
+        for p in parts {
+            self.data.extend_from_slice(p);
+        }
+        Ok(())
+    }
+    fn can_patch(&self) -> bool {
+        true
+    }
+    fn patch(&mut self, offset: u64, bytes: &[u8]) -> virel_writer::Result<()> {
+        if due(&self.fail_patch) {
+            return Err(Error::Io);
+        }
+        let o = offset as usize;
+        self.data[o..o + bytes.len()].copy_from_slice(bytes);
+        Ok(())
+    }
+}
+
+#[test]
+fn bootstrap_reserved_and_end_of_partition_ids_are_refused() {
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let mut w = Writer::new(Flaky::new(), &mut out, &mut meta).unwrap();
+    for id in [0, 1, 1 << 62, u64::MAX] {
+        assert_eq!(w.define_class("x", id, None, &[]), Err(Error::Invalid), "id {id}");
+    }
+    let f = [FieldDef { name: "v", class_id: LONG, flags: 0 }];
+    assert_eq!(w.define_class("virel.eos", TYPE_END_OF_PARTITION, None, &f), Err(Error::Invalid));
+    assert_eq!(w.define_class("my.eight", TYPE_END_OF_PARTITION, None, &[]), Err(Error::Invalid));
+    define(&mut w); // declares virel.eos itself
+    w.define_class("dyn", (1 << 62) - 1, None, &[]).unwrap();
+    w.begin_chunk(&opts(true)).unwrap();
+    assert_eq!(w.begin_event(TYPE_END_OF_PARTITION), Err(Error::Invalid));
+    w.end_chunk(0, true, true).unwrap();
+    let c = chunks(&w.sink().data);
+    assert_eq!(c[0].events.iter().filter(|e| e.type_id == TYPE_END_OF_PARTITION).count(), 1);
+}
+
+#[test]
+fn end_chunk_after_a_failed_write_takes_no_records_and_retries_once() {
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let sink = Flaky::new();
+    let fail = sink.fail_write.clone();
+    let mut w = Writer::new(sink, &mut out, &mut meta).unwrap();
+    define(&mut w);
+    w.begin_chunk(&opts(false)).unwrap();
+    body(&mut w, 3);
+    fail.set(1);
+    assert_eq!(w.end_chunk(5, true, true), Err(Error::Io));
+    assert_eq!(w.begin_event(EVENT), Err(Error::State), "no event after END_OF_PARTITION");
+    assert_eq!(w.begin_snapshot(0, false), Err(Error::State), "no snapshot after it either");
+    w.end_chunk(5, true, true).unwrap();
+    let data = &w.sink().data;
+    let c = chunks(data);
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].size() as usize, data.len());
+    assert_eq!(c[0].flags() & 0x06, 0x02, "FINAL-CHUNK set, STREAMING cleared");
+    let eos = c[0].events.iter().filter(|e| e.type_id == TYPE_END_OF_PARTITION).count();
+    assert_eq!(eos, 1, "END_OF_PARTITION written once");
+}
+
+#[test]
+fn end_chunk_after_a_failed_patch_retries_the_patch() {
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let sink = Flaky::new();
+    let fail = sink.fail_patch.clone();
+    let mut w = Writer::new(sink, &mut out, &mut meta).unwrap();
+    define(&mut w);
+    w.begin_chunk(&opts(false)).unwrap();
+    body(&mut w, 3);
+    for n in [1, 2] {
+        // the first patch (size, FINAL) or the second (STREAMING cleared) fails
+        fail.set(n);
+        assert_eq!(w.end_chunk(5, true, true), Err(Error::Io), "patch {n}");
+    }
+    w.end_chunk(5, true, true).unwrap();
+    assert!(!w.in_chunk());
+    let data = &w.sink().data;
+    let c = chunks(data);
+    assert_eq!(c[0].size() as usize, data.len());
+    assert_eq!(be64(&c[0].header, 40), 5, "duration");
+    assert_eq!(c[0].flags() & 0x06, 0x02, "FINAL-CHUNK set, STREAMING cleared");
+}
+
+#[test]
+fn close_marks_the_last_finalized_chunk_final() {
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let mut w = Writer::new(Flaky::new(), &mut out, &mut meta).unwrap();
+    define(&mut w);
+    for _ in 0..2 {
+        w.begin_chunk(&opts(false)).unwrap();
+        body(&mut w, 2);
+        w.end_chunk(5, true, false).unwrap();
+    }
+    w.close().unwrap();
+    let c = chunks(&w.sink().data);
+    assert_eq!(c.len(), 2);
+    assert_eq!(c[0].flags() & 0x06, 0, "an earlier chunk is not final");
+    assert_eq!(c[1].flags() & 0x06, 0x02, "the last chunk is FINAL-CHUNK on close");
+}
+
+#[test]
+fn a_failed_close_can_be_retried() {
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let sink = Flaky::new();
+    let fail = sink.fail_write.clone();
+    let mut w = Writer::new(sink, &mut out, &mut meta).unwrap();
+    define(&mut w);
+    w.begin_chunk(&opts(true)).unwrap();
+    body(&mut w, 2);
+    fail.set(1);
+    assert_eq!(w.close(), Err(Error::Io));
+    assert_eq!(w.begin_event(EVENT), Err(Error::State), "closing: no more events");
+    w.close().unwrap();
+    let data = &w.sink().data;
+    let c = chunks(data);
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].size() as usize, data.len());
+    assert_eq!(c[0].flags() & 0x06, 0x02, "ended as the final chunk");
+}
+
+#[test]
+fn a_chunk_record_retried_after_a_failed_write_keeps_resync() {
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let o = ContainerOptions { container_id: 1, stream_id: 1, format: "virel", label: None };
+    let inner = Flaky::new();
+    let fail = inner.fail_write.clone();
+    let mut w = Writer::new(ContainerSink::new(inner, &o).unwrap(), &mut out, &mut meta).unwrap();
+    define(&mut w);
+    for i in 0..2 {
+        w.begin_chunk(&opts(true)).unwrap();
+        body(&mut w, 2);
+        if i == 1 {
+            fail.set(1);
+            assert_eq!(w.end_chunk(5, false, true), Err(Error::Io));
+        }
+        w.end_chunk(5, false, i == 1).unwrap();
+    }
+    w.sink_mut().finish().unwrap();
+    let recs = records(&w.into_sink().into_inner().data);
+    let starts: Vec<u8> =
+        recs.iter().filter(|r| r.payload.starts_with(b"VIRL")).map(|r| r.flags).collect();
+    assert_eq!(starts.len(), 2);
+    assert!(starts.iter().all(|f| f & 0x08 != 0), "RESYNC on every chunk start: {starts:x?}");
+}
+
+#[test]
+fn finishing_a_container_after_a_failed_manifest_write_completes_it() {
+    let o = ContainerOptions { container_id: 1, stream_id: 1, format: "virel", label: None };
+    let inner = Flaky::new();
+    let fail = inner.fail_write.clone();
+    let mut sink = ContainerSink::new(inner, &o).unwrap();
+    fail.set(2); // the STREAM_END record goes through, MANIFEST and END fail
+    assert_eq!(sink.finish(), Err(Error::Io));
+    sink.finish().unwrap();
+    let recs = records(&sink.into_inner().data);
     assert_eq!(recs.iter().map(|r| r.kind).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
 }

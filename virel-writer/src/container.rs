@@ -51,6 +51,8 @@ pub struct ContainerSink<S: Sink> {
     stream_id: u32,
     sequence: u32,
     finished: bool,
+    /// The STREAM_END record is written; the MANIFEST and END records may still be missing.
+    stream_ended: bool,
     /// Bytes written to `inner`: the container-relative offset of the next record.
     offset: u64,
     payload_bytes: u64,
@@ -115,6 +117,7 @@ impl<S: Sink> ContainerSink<S> {
             stream_id: o.stream_id,
             sequence: 0,
             finished: false,
+            stream_ended: false,
             offset: (CONTAINER_HEADER + RECORD_HEADER + length) as u64,
             payload_bytes: 0,
             resync: false,
@@ -127,7 +130,7 @@ impl<S: Sink> ContainerSink<S> {
     }
 
     fn data(&mut self, parts: &[&[u8]], mut flags: u8) -> Result<()> {
-        if self.finished {
+        if self.stream_ended {
             return Err(Error::State);
         }
         if parts.len() > MAX_PARTS {
@@ -139,9 +142,9 @@ impl<S: Sink> ContainerSink<S> {
             len += p.len() as u64;
             crc = crc32c_update(crc, p);
         }
-        if self.resync && len > 0 {
+        let resync = self.resync && len > 0;
+        if resync {
             flags |= F_RESYNC;
-            self.resync = false;
         }
         let (t0, t1) = if len > 0 { (self.record_start, self.record_end) } else { (0, 0) };
         let header =
@@ -150,6 +153,9 @@ impl<S: Sink> ContainerSink<S> {
         all[0] = &header;
         all[1..=parts.len()].copy_from_slice(parts);
         self.inner.write_parts(&all[..=parts.len()])?;
+        if resync {
+            self.resync = false; // only once written: a retried record keeps it
+        }
         self.sequence = self.sequence.checked_add(1).ok_or(Error::Invalid)?;
         self.offset += RECORD_HEADER as u64 + len;
         self.payload_bytes += len;
@@ -161,13 +167,15 @@ impl<S: Sink> ContainerSink<S> {
 
     /// Ends the stream (an empty DATA record with STREAM_END) and the container (a MANIFEST,
     /// then the END record naming it). Nothing may be written afterwards; finishing again does
-    /// nothing.
+    /// nothing once it succeeded, and after a failure writes what is missing.
     pub fn finish(&mut self) -> Result<()> {
         if self.finished {
             return Ok(());
         }
-        self.data(&[], F_STREAM_END)?;
-        self.finished = true;
+        if !self.stream_ended {
+            self.data(&[], F_STREAM_END)?;
+            self.stream_ended = true;
+        }
         // manifest (§3.5): one stream, no record index
         let (t0, t1) = if self.times_known { (self.stream_start, self.stream_end) } else { (0, 0) };
         let mut m = [0u8; 96];
@@ -192,6 +200,7 @@ impl<S: Sink> ContainerSink<S> {
         let eh = record_header(KIND_END, 0, 0, 0, end.len() as u64, crc32c(&end), 0, 0);
         self.inner.write_parts(&[&mh, &m[..n], &eh, &end])?;
         self.offset += (2 * RECORD_HEADER + n + end.len()) as u64;
+        self.finished = true;
         Ok(())
     }
 
