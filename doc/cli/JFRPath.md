@@ -35,6 +35,8 @@ Access type metadata (structure, fields, annotations).
 Access chunk-level information from the recording.
 - **Returns**: Chunk metadata (offset, size, duration, compression status)
 - **Example**: `chunks`
+- **Pipeline**: `chunks | count()` (in jfr-shell a root word followed by `|`, `/` or `[` is a query,
+  not the command of the same name; `chunks|count()` without spaces works too)
 - **Specific chunk**: `chunks/1` (by the `index` that `chunks` lists: 1-based, in file order)
 - **Field of a chunk**: `chunks/1/size`
 
@@ -147,8 +149,11 @@ Tab completion offers such names already in backticks.
 
 Against `null`, `=` and `!=` are presence checks: `[field = null]` matches events where the field
 is missing or null (a missing step on a nested path included), `[field != null]` events where it is
-present. A path that crosses an array needs an index (`frames/0/lineNumber`); without one it does
-not resolve, and reads as missing. The `any:`/`all:`/`none:` forms keep their own rules: there a
+present. Against `null`, a path that crosses an array needs an index (`frames/0/lineNumber`);
+without one it does not resolve, and reads as missing. Any other comparison on a path that crosses
+an array without an index tests the elements, as [List/Array Matching](#listarray-matching)
+describes: `[stackTrace/frames/lineNumber > 0]` is `[any:stackTrace/frames/lineNumber > 0]`, or
+the mode `show --list-match` names. The `any:`/`all:`/`none:` forms keep their own rules: there a
 missing list or element matches nothing.
 
 **Examples**:
@@ -220,7 +225,7 @@ events/jdk.FileRead[not (bytesRead<100)]
 - `contains(field, "substr")` - Check if string contains substring
 - `startsWith(field, "prefix")` - Check if string starts with prefix
 - `endsWith(field, "suffix")` - Check if string ends with suffix
-- `matches(field, "regex")` - Check if string matches regex
+- `matches(field, "regex")` - Check if the whole string matches regex (`~` matches anywhere)
 - `matches(field, "regex", "i")` - Case-insensitive regex match
 
 **Examples**:
@@ -311,6 +316,11 @@ For list and array fields, control how filters apply to elements:
 ```
 
 The condition applies when the field path resolves to a list; each element is tested in turn.
+
+Without a prefix, a comparison on a path that crosses an array uses the default mode: `any`, or
+the one `show --list-match any|all|none` names. `[stackTrace/frames/lineNumber > 0]` is
+`[any:stackTrace/frames/lineNumber > 0]`, and with `--list-match all` it is `[all:...]`. A
+comparison against `null` is not one of these: it checks whether the path itself resolves.
 
 **Examples**:
 ```
@@ -530,7 +540,8 @@ Group results by key and apply aggregation function with optional sorting.
   crosses — one group per element; an indexed path (`frames[0]`) selects a single element per
   event; a slice (`frames[0:2]`) fans out over the selected range. A template or expression
   evaluates to one key per event; an event where it evaluates to nothing contributes no group.
-- `agg` - Aggregation function (default: `count`)
+- `agg` - Aggregation function: `count` (default), `sum`, `avg`, `min` or `max`. Any other name is
+  an error.
 - `value` - Value path for sum/avg/min/max (accepts array indexing too)
 - `sortBy` - Sort results by `key` (grouping key) or `value` (aggregated value)
 - `asc` - Sort ascending (default: `false`, descending)
@@ -557,7 +568,7 @@ events/jdk.FileRead | groupBy(path, agg=sum, value=bytesRead)                   
 events/jdk.ExecutionSample | groupBy(sampledThread/javaName, agg=count)                # Count by thread name
 events/jdk.ExecutionSample | groupBy(stackTrace/frames[0]/lineNumber, agg=count)   # Count by top frame line
 events/jdk.FileRead | groupBy("${path}:${bytesRead}", agg=count)                # Composed template key
-events/jdk.FileRead | groupBy(bytesRead / 1024, agg=count)                      # Bucketing by expression
+events/jdk.FileRead | groupBy(bytesRead / 10, agg=count)                        # Computed key (exact division gives a whole number, others a decimal)
 events/jdk.FileRead | groupBy(path, agg=avg, value=bytesRead)                   # Avg bytes by path
 events/jdk.FileRead | groupBy(path, agg=min, value=bytesRead)                   # Min bytes by path
 events/jdk.FileRead | groupBy(path, agg=max, value=bytesRead)                   # Max bytes by path
@@ -834,6 +845,12 @@ Templates are equivalent to string concatenation but more readable:
 - Any expression can be embedded in `${...}`
 - Null values render as empty strings
 
+**Templates and shell variables.** The shells also read `${name}` as a shell variable. In a query,
+a `${name}` inside a string literal is a shell variable only when one of that name is defined, so
+`select("File: ${path}" as d)` keeps its template while there is no shell variable `path`. Write
+`$${path}` to keep a template even when such a variable exists. Outside string literals, `${name}`
+is always a shell variable and an undefined one is an error.
+
 **Built-in Functions**:
 
 **if(condition, trueValue, falseValue)** - Conditional expression
@@ -922,6 +939,10 @@ events/jdk.ExecutionSample | select(
 **Expression Evaluation**:
 - Field references in expressions access the current row's data
 - Arithmetic operations convert values to numbers (null becomes 0)
+- `+`, `-` and `*` on two whole numbers give a whole number, exactly (`startTime + duration` keeps
+  every nanosecond); only on overflow is the result a double
+- `/` gives a whole number when the division is exact (`bytesRead / 1024` on 589824 is `576`),
+  otherwise a decimal
 - String concatenation converts all values to strings
 - Division by zero returns NaN
 - Functions receive evaluated arguments
@@ -1404,10 +1425,13 @@ In the interactive shell, use these commands:
 - `use <id|alias>` (or `session`) - Switch session
 - `close [<id|alias>|--all]` - Close session(s)
 - `info [<id|alias>]` - Show session info
-- `show <expr> [options]` - Execute JfrPath query
+- `show <expr> [options]` - Execute JfrPath query. Options (`--limit N`, `--format`, `--tree`,
+  `--depth N`, `--list-match any|all|none`) are read outside string literals, brackets and
+  parentheses, so `[path ~ "--tree"]` is a pattern; an unknown option or a bad value is an error.
+  An option value may be a variable: `--limit ${n}`
 - `metadata [options]` - List types
 - `metadata class <name> [options]` - Inspect class
-- `chunks [options]` - List chunks
+- `chunks [options]` - List chunks (`chunks | count()`, `chunks/1` and `chunks[...]` are queries)
 - `chunk <index> show` - Show specific chunk
 - `index [--sidecar]` / `index status` - Build the recording's index, or show which index answers
   ([The recording index](#the-recording-index))

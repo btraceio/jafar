@@ -45,18 +45,39 @@ final class MatchEngine {
           return false;
         }
       } else if (p instanceof io.jafar.shell.jfrpath.JfrPath.ExprPredicate ep) {
-        if (!evalBoolExpr(map, ep.expr)) return false;
+        if (!evalBoolExpr(map, ep.expr, defaultListMatchMode)) return false;
       }
     }
     return true;
   }
 
+  /** {@link #evalBoolExpr(Map, JfrPath.BoolExpr, JfrPath.MatchMode)} with the {@code any} mode. */
   static boolean evalBoolExpr(
       Map<String, Object> root, io.jafar.shell.jfrpath.JfrPath.BoolExpr expr) {
+    return evalBoolExpr(root, expr, JfrPath.MatchMode.ANY);
+  }
+
+  /**
+   * Evaluates a bracket expression. A comparison whose path crosses an array without an index
+   * ({@code stackTrace/frames/lineNumber > 0}) is decided over the array's elements with {@code
+   * listMode}, as the {@code any:}/{@code all:}/{@code none:} forms decide it: {@code any} is the
+   * documented default and {@code show --list-match} sets it. Such a path used to read as missing,
+   * so the comparison matched no event whatever the mode. A {@code null} literal stays a presence
+   * check of the path itself.
+   */
+  static boolean evalBoolExpr(
+      Map<String, Object> root,
+      io.jafar.shell.jfrpath.JfrPath.BoolExpr expr,
+      JfrPath.MatchMode listMode) {
     if (expr instanceof io.jafar.shell.jfrpath.JfrPath.CompExpr ce) {
       Object val = evalValueExpr(root, ce.lhs);
       // Unwrap simple types before comparison
       val = PathValues.unwrapSimpleType(val);
+      if (val == null
+          && ce.literal != null
+          && ce.lhs instanceof io.jafar.shell.jfrpath.JfrPath.PathRef pr) {
+        return deepMatch(root, pr.path, 0, ce.op, ce.literal, listMode);
+      }
       return compare(val, ce.op, ce.literal);
     } else if (expr instanceof io.jafar.shell.jfrpath.JfrPath.FuncBoolExpr fb) {
       String n = fb.name.toLowerCase(java.util.Locale.ROOT);
@@ -88,7 +109,10 @@ final class MatchEngine {
           if (args.size() >= 3
               && "i".equalsIgnoreCase(String.valueOf(resolveArg(root, args.get(2)))))
             flags = java.util.regex.Pattern.CASE_INSENSITIVE;
-          return s != null && compiledPattern(re, flags).matcher(String.valueOf(s)).find();
+          // The whole value, as documented and as HdumpPath's matches() reads it; '~' is the
+          // operator that matches anywhere. This used find(), so matches(name, "ork") matched
+          // "worker-1" and the two were the same test.
+          return s != null && compiledPattern(re, flags).matcher(String.valueOf(s)).matches();
         }
         case "exists" -> {
           ensureArgs(args, 1);
@@ -142,12 +166,12 @@ final class MatchEngine {
         default -> throw new IllegalArgumentException("Unknown function in filter: " + fb.name);
       }
     } else if (expr instanceof io.jafar.shell.jfrpath.JfrPath.LogicalExpr le) {
-      boolean l = evalBoolExpr(root, le.left);
+      boolean l = evalBoolExpr(root, le.left, listMode);
       if (le.op == io.jafar.shell.jfrpath.JfrPath.LogicalExpr.Lop.AND)
-        return l && evalBoolExpr(root, le.right);
-      else return l || evalBoolExpr(root, le.right);
+        return l && evalBoolExpr(root, le.right, listMode);
+      else return l || evalBoolExpr(root, le.right, listMode);
     } else if (expr instanceof io.jafar.shell.jfrpath.JfrPath.NotExpr ne) {
-      return !evalBoolExpr(root, ne.inner);
+      return !evalBoolExpr(root, ne.inner, listMode);
     }
     return false;
   }

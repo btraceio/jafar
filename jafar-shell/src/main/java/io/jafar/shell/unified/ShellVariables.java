@@ -165,7 +165,8 @@ final class ShellVariables {
       return store(store, name, new MapValue(merged));
     }
 
-    String text = substitute(expr);
+    // A quoted value is text; anything else may be a query, whose literals can hold templates
+    String text = isQuoted(expr) ? substitute(expr) : substituteQuery(expr);
     if (isQuoted(text)) {
       return store(store, name, new ScalarValue(text.substring(1, text.length() - 1)));
     }
@@ -380,6 +381,21 @@ final class ShellVariables {
   /** {@code echo <text>} with {@code ${var}} substitution. */
   List<String> echo(String text) {
     return List.of(substitute(text));
+  }
+
+  /**
+   * {@code ${var}} substitution of a query line: string templates in its literals are left alone
+   * ({@link VariableSubstitutor#substituteQuery}).
+   */
+  String substituteQuery(String text) {
+    if (!VariableSubstitutor.hasVariables(text)) {
+      return text;
+    }
+    try {
+      return new VariableSubstitutor(scopes.session(), scopes.global()).substituteQuery(text);
+    } catch (Exception e) {
+      throw new IllegalArgumentException("Variable substitution failed: " + e.getMessage());
+    }
   }
 
   /** {@code ${var}} substitution over both scopes; a failure carries the reason. */

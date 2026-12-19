@@ -304,8 +304,9 @@ class JfrPathSelectOpTest {
     assertEquals(2, out.get(0).size());
     assertTrue(out.get(0).containsKey("kilobytes"));
     assertTrue(out.get(0).containsKey("doubleDuration"));
-    assertEquals(2.0, (Double) out.get(0).get("kilobytes"), 0.001);
-    assertEquals(2000.0, (Double) out.get(0).get("doubleDuration"), 0.001);
+    // Whole numbers stay whole: an exact division and a product of longs are longs.
+    assertEquals(2L, out.get(0).get("kilobytes"));
+    assertEquals(2000L, out.get(0).get("doubleDuration"));
   }
 
   @Test
@@ -446,7 +447,7 @@ class JfrPathSelectOpTest {
     assertTrue(out.get(0).containsKey("kb"));
     assertTrue(out.get(0).containsKey("duration"));
     assertEquals("/tmp/file.txt", out.get(0).get("path"));
-    assertEquals(2.0, (Double) out.get(0).get("kb"), 0.001);
+    assertEquals(2L, out.get(0).get("kb"));
     assertEquals(100L, out.get(0).get("duration"));
   }
 
@@ -593,7 +594,7 @@ class JfrPathSelectOpTest {
     List<Map<String, Object>> out = eval.evaluate(session, q);
 
     assertEquals(1, out.size());
-    assertEquals("/tmp/test.log: 4.0 KB", out.get(0).get("summary"));
+    assertEquals("/tmp/test.log: 4 KB", out.get(0).get("summary"));
   }
 
   @Test

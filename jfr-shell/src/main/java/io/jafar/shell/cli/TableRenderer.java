@@ -22,15 +22,9 @@ public final class TableRenderer {
       int sample2 = Math.min(rows.size(), 1000);
       for (int i = 0; i < sample2; i++) cols.addAll(rows.get(i).keySet());
     }
-    // Remove complex-valued columns (Maps with >1 entry) — shown in detail pane only
-    cols.removeIf(
-        col -> {
-          for (int i = 0; i < sample; i++) {
-            Object v = rows.get(i).get(col);
-            if (v instanceof Map<?, ?> m && m.size() > 1) return true;
-          }
-          return false;
-        });
+    // Every column is printed, a map one too: they used to be removed ("shown in detail pane
+    // only"), but this renderer has no detail pane, so select(sampledThread) printed empty rows and
+    // groupBy(sampledThread) printed counts without their keys. A map is shown inline (toCell).
     List<String> headers = new ArrayList<>(cols);
     // Determine which columns should never truncate (special-case: "fields")
     boolean[] noTruncate = new boolean[headers.size()];
@@ -133,7 +127,7 @@ public final class TableRenderer {
         int count = arrayLength(m.get("frames"));
         return count >= 0 ? "<" + count + " frames>" : "<stackTrace>";
       }
-      return "<" + m.size() + " fields>";
+      return inline(m, 2);
     }
     if (v instanceof Collection<?> coll) {
       return "<" + coll.size() + " items>";
@@ -142,6 +136,32 @@ public final class TableRenderer {
       return "<" + Array.getLength(v) + " items>";
     }
     return String.valueOf(v);
+  }
+
+  /**
+   * A map on one line, {@code {javaName=main, javaThreadId=1}}: nested maps to {@code depth}
+   * levels, then {@code <N fields>}; lists and arrays as {@code <N items>}. The column width cuts
+   * it.
+   */
+  private static String inline(Map<?, ?> m, int depth) {
+    if (depth <= 0) {
+      return "<" + m.size() + " fields>";
+    }
+    StringBuilder sb = new StringBuilder("{");
+    boolean first = true;
+    for (Map.Entry<?, ?> e : m.entrySet()) {
+      if (!first) sb.append(", ");
+      first = false;
+      Object v = e.getValue();
+      String cell;
+      if (v instanceof Map<?, ?> nested && nested.size() != 1 && !nested.containsKey("frames")) {
+        cell = inline(nested, depth - 1);
+      } else {
+        cell = toCell(v);
+      }
+      sb.append(e.getKey()).append('=').append(cell);
+    }
+    return sb.append('}').toString();
   }
 
   private static int arrayLength(Object v) {

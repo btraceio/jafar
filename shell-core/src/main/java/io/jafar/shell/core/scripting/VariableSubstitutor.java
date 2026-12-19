@@ -92,6 +92,77 @@ public final class VariableSubstitutor {
   }
 
   /**
+   * Substitutes the {@code ${var}} references of a query line, leaving its string templates alone.
+   *
+   * <p>Query languages use {@code ${...}} inside string literals for templates ({@code
+   * select("File: ${path}" as d)}), with the same syntax as a shell variable. This substitution
+   * resolves the overlap:
+   *
+   * <ul>
+   *   <li>outside string literals, {@code ${name}} is a shell variable, and an undefined name is an
+   *       error, as in {@link #substitute};
+   *   <li>inside a string literal, {@code ${name}} is substituted when a variable of that name is
+   *       defined, and otherwise left for the query to read as a template;
+   *   <li>{@code $${...}} anywhere is never substituted: it becomes {@code ${...}}, a template even
+   *       when a variable of that name exists.
+   * </ul>
+   *
+   * <p>Before this, every {@code ${name}} in a query went through {@link #substitute}, so a
+   * template naming a field failed with "Undefined variable".
+   */
+  public String substituteQuery(String input) throws Exception {
+    if (input == null || !input.contains("${")) {
+      return input;
+    }
+    StringBuilder out = new StringBuilder(input.length());
+    char quote = 0;
+    int i = 0;
+    while (i < input.length()) {
+      char c = input.charAt(i);
+      if (c == '$' && input.startsWith("$${", i)) {
+        int close = input.indexOf('}', i + 3);
+        int end = close < 0 ? input.length() : close + 1;
+        out.append(input, i + 1, end); // drop the escaping '$'
+        i = end;
+        continue;
+      }
+      if (c == '$' && input.startsWith("${", i)) {
+        Matcher m = VAR_PATTERN.matcher(input).region(i, input.length());
+        if (m.lookingAt()) {
+          Value value = resolve(m.group(1));
+          if (value != null) {
+            out.append(extractValue(value, m.group(2), m.group(3)));
+            i = m.end();
+            continue;
+          }
+          if (quote == 0) {
+            throw new IllegalArgumentException("Undefined variable: " + m.group(1));
+          }
+        }
+        // Inside a literal, an undefined name or a non-name ('${bytesRead / 1024}') is a template
+        out.append(c);
+        i++;
+        continue;
+      }
+      if (quote != 0) {
+        if (c == '\\' && i + 1 < input.length()) {
+          out.append(c).append(input.charAt(i + 1));
+          i += 2;
+          continue;
+        }
+        if (c == quote) {
+          quote = 0;
+        }
+      } else if (c == '"' || c == '\'') {
+        quote = c;
+      }
+      out.append(c);
+      i++;
+    }
+    return out.toString();
+  }
+
+  /**
    * Checks if the input contains any variable references.
    *
    * @param input the input string
