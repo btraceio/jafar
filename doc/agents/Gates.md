@@ -701,7 +701,8 @@ written for.
   event type the recording lacks (`Event type '…' not found`) is not counted.
 - *The shells agree* — `show <query> --format json` gives the same answer in both shells, on the
   committed recording and on the two-chunk `tck-test.jfr`. Answers are compared canonically: keys
-  sorted, decimals to 10 significant digits, whole numbers exactly (2 is not 2.0), rows sorted
+  in the order printed (a column order is part of the answer; sorting them hid groupBy printing
+  `count, key` streamed and `key, count` on rows), decimals to 10 significant digits, whole numbers exactly (2 is not 2.0), rows sorted
   unless the query orders them, a file the shell wrote (a flame graph) by its SHA-256.
 - *Routes agree* — the first pipeline operator runs streamed over events, the rest on rows
   (`JfrPathEvaluator`). `| head(1000000000)` in front of it, or the base query in a variable and

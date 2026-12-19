@@ -409,7 +409,8 @@ events/jdk.FileRead | stats(bytesRead)
 
 Compute percentiles at specified quantiles (0.0 to 1.0).
 
-**Returns**: Columns `pXX` for each quantile (e.g., `p50`, `p90`, `p99`)
+**Returns**: One row: `count` (the number of values), then a `pXX` column for each quantile, in the
+order given (e.g., `p50`, `p90`, `p99`)
 
 **Examples**:
 ```

@@ -164,10 +164,7 @@ final class RowOps {
 
     List<Map<String, Object>> result = new ArrayList<>();
     for (var entry : groups.entrySet()) {
-      Map<String, Object> out = new LinkedHashMap<>();
-      out.put("key", entry.getKey());
-      out.put(aggFunc, entry.getValue().getResult());
-      result.add(out);
+      result.add(groupRow(entry.getKey(), aggFunc, entry.getValue().getResult()));
     }
 
     // Sort results if sortBy is specified
@@ -176,6 +173,18 @@ final class RowOps {
     }
 
     return result;
+  }
+
+  /**
+   * One {@code groupBy} result row, {@code key} then the aggregate, as JFRPath.md documents it.
+   * Both routes build their rows here: the streamed one used a {@code HashMap}, which printed
+   * {@code count} before {@code key}.
+   */
+  static Map<String, Object> groupRow(Object key, String aggFunc, Object result) {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("key", key);
+    row.put(aggFunc, result);
+    return row;
   }
 
   /**
@@ -279,16 +288,7 @@ final class RowOps {
       }
     }
     Collections.sort(values);
-
-    Map<String, Object> result = new LinkedHashMap<>();
-    result.put("count", (long) values.size());
-    for (double q : qs) {
-      // null with no values, as Aggregations.aggregateQuantiles has it: NaN is no JSON (#305)
-      result.put(
-          Aggregations.pcol(q),
-          values.isEmpty() ? null : Aggregations.quantileNearestRank(values, q));
-    }
-    return List.of(result);
+    return List.of(Aggregations.quantileRow(values, qs));
   }
 
   static List<Map<String, Object>> applyLen(List<Map<String, Object>> rows, List<String> path) {

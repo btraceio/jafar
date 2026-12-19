@@ -490,17 +490,21 @@ final class Aggregations {
       for (Object v : vals) if (v instanceof Number n) values.add(n.doubleValue());
     }
     java.util.Collections.sort(values);
-    Map<String, Object> row = new HashMap<>();
-    row.put("count", values.size());
+    return List.of(quantileRow(values, qs));
+  }
+
+  /**
+   * One {@code quantiles()} row over {@code sortedValues}: {@code count}, then a {@code pNN} column
+   * per quantile in the order asked, null with no values (NaN is no JSON, #305). Both routes build
+   * it here: the streamed one used a {@code HashMap}, which printed {@code p90} first.
+   */
+  static Map<String, Object> quantileRow(List<Double> sortedValues, List<Double> qs) {
+    Map<String, Object> row = new java.util.LinkedHashMap<>();
+    row.put("count", (long) sortedValues.size());
     for (Double q : qs) {
-      if (values.isEmpty()) {
-        row.put(pcol(q), null);
-        continue;
-      }
-      double qv = quantileNearestRank(values, q);
-      row.put(pcol(q), qv);
+      row.put(pcol(q), sortedValues.isEmpty() ? null : quantileNearestRank(sortedValues, q));
     }
-    return List.of(row);
+    return row;
   }
 
   List<Map<String, Object>> aggregateSketch(JFRSession session, Query query, List<String> valuePath)
@@ -695,10 +699,7 @@ final class Aggregations {
 
     List<Map<String, Object>> result = new ArrayList<>();
     for (Map.Entry<Object, GroupAccumulator> entry : groups.entrySet()) {
-      Map<String, Object> row = new HashMap<>();
-      row.put("key", entry.getKey());
-      row.put(aggFunc, entry.getValue().getResult());
-      result.add(row);
+      result.add(RowOps.groupRow(entry.getKey(), aggFunc, entry.getValue().getResult()));
     }
 
     // Sort results if sortBy is specified

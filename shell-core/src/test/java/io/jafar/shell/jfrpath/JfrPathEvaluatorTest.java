@@ -95,7 +95,8 @@ class JfrPathEvaluatorTest {
     List<Map<String, Object>> qrows = eval.evaluate(session, qq);
     assertEquals(1, qrows.size());
     Map<String, Object> qr = qrows.get(0);
-    assertEquals(2, qr.get("count"));
+    // a long, as on rows and in count(): the streamed route alone gave an int
+    assertEquals(2L, qr.get("count"));
     assertEquals(1000.0, (Double) qr.get("p50"), 0.0001);
     assertEquals(1500.0, (Double) qr.get("p90"), 0.0001);
   }

@@ -683,10 +683,10 @@ next, and concludes.
 jfr> ? why is this workload slow
 > events/jdk.ExecutionSample | groupBy(sampledThread/javaName) | top(3, by=count)
   3 rows
-| count | key      |
-+-------+----------+
-| 8412  | main     |
-| 210   | worker-1 |
+| key      | count |
++----------+-------+
+| main     | 8412  |
+| worker-1 | 210   |
 
 The samples concentrate on one thread, so the next step is that thread's call sites
 rather than more parallelism.

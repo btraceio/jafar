@@ -59,7 +59,29 @@ class ExploratoryFindingsTest {
     List<Map<String, Object>> streamed = run(base + pipeline);
     List<Map<String, Object>> rows = run(base + " | head(1000000000)" + pipeline);
     assertEquals(streamed, rows, base + pipeline + ": streamed vs. on rows");
+    // Map.equals ignores the order of the columns, which the shells print
+    assertEquals(columns(streamed), columns(rows), base + pipeline + ": column order");
     return streamed;
+  }
+
+  private static List<List<String>> columns(List<Map<String, Object>> rows) {
+    return rows.stream().map(r -> List.copyOf(r.keySet())).toList();
+  }
+
+  // --- a result row's columns come in the documented order on both routes ---
+
+  @Test
+  void groupByAndQuantilesPrintTheirColumnsInTheDocumentedOrder() throws Exception {
+    // the streamed route built both rows in a HashMap: count before key, p90 before count
+    assertEquals(
+        List.of(List.of("key", "count")),
+        columns(bothRoutes(" | groupBy(t/javaName)")).subList(0, 1));
+    assertEquals(
+        List.of(List.of("key", "sum")),
+        columns(bothRoutes(" | groupBy(name, agg=sum, value=n)")).subList(0, 1));
+    assertEquals(
+        List.of(List.of("count", "p50", "p90", "p99")),
+        columns(bothRoutes(" | quantiles(0.5, 0.9, 0.99, path=n)")));
   }
 
   // --- a projected path's first operator works on its 'value' rows, as on rows ---

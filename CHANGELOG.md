@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `matches(field, "re")` still matches the whole value.
 
 ### Fixed
+- **Result columns print in one order, whatever route a query takes.** As a pipeline's first stage,
+  `groupBy` printed `count, key` and `quantiles` `p90, count, p50`, built in a `HashMap`; after
+  `| head(…)` or on a variable they printed `key, count` and `count, p50, p90`. Both now print the
+  documented order: `key` then the aggregate, and `count` then the quantiles as asked. Events
+  decorated by `decorateByTime`/`decorateByKey` printed their fields in an order that changed from
+  run to run (a `HashSet` ordered them by their values' hashes); they now print the event's fields
+  in order, then the `$decorator.` fields. The exploratory suite now compares column order, which
+  it had sorted away.
 - **`groupBy`, `sortBy`, `top` and `select` see the values of a projected path.** As the first
   stage after `events/<type>/<field>`, they read the whole events instead of the projected values:
   `events/jdk.ExecutionSample/sampledThread/javaName | groupBy(value)` failed with
