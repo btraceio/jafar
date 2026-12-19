@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
@@ -357,7 +358,13 @@ func (s *Stream) DecodedBytes() ([]byte, error) {
 // removed. identity and gzip are supported. Decompression stops with an error
 // once the output exceeds limit bytes.
 func (s *Stream) DecodedBytesLimit(limit int64) ([]byte, error) {
-	raw := s.Extract()
+	return s.decode(s.Extract(), limit, false)
+}
+
+// decode undoes the content encoding of raw. cut says the bytes may end
+// early, as a run before a gap does: gzip output is then kept up to where the
+// input stops.
+func (s *Stream) decode(raw []byte, limit int64, cut bool) ([]byte, error) {
 	switch enc := s.ContentEncoding(); enc {
 	case "identity":
 		return raw, nil
@@ -368,7 +375,7 @@ func (s *Stream) DecodedBytesLimit(limit int64) ([]byte, error) {
 		}
 		defer zr.Close()
 		out, err := io.ReadAll(io.LimitReader(zr, limit+1))
-		if err != nil {
+		if err != nil && !(cut && errors.Is(err, io.ErrUnexpectedEOF)) {
 			return nil, fmt.Errorf("stream %d: %w", s.ID, err)
 		}
 		if int64(len(out)) > limit {
@@ -378,6 +385,84 @@ func (s *Stream) DecodedBytesLimit(limit int64) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("stream %d: content-encoding %s is not supported (identity, gzip)", s.ID, enc)
 	}
+}
+
+// Run is a run of a stream's surviving DATA records: consecutive sequence
+// numbers, no gap inside; see Stream.Runs.
+type Run struct {
+	stream  *Stream
+	records []*containerRecord
+}
+
+// Runs returns the runs of the stream's surviving DATA records, in sequence
+// order (§3.7: "An incomplete stream extracts as the surviving records'
+// payloads in order, with its gaps reported"). A gap starts a new run, and so
+// does the record after one cut short. A record that fails its payload CRC is
+// left out, as a gap. Of repeated sequence numbers the first record in file
+// order is used. A complete stream is a single run equal to Extract. Same
+// rule as the Java parser's VirelContainer.Stream.runs.
+func (s *Stream) Runs() []*Run {
+	var out []*Run
+	var cur []*containerRecord
+	for _, r := range s.bySequence() {
+		if !r.crcOK {
+			continue
+		}
+		if n := len(cur); n > 0 {
+			prev := cur[n-1]
+			if r.sequence == prev.sequence {
+				continue // a repeat: the first one stays
+			}
+			if r.sequence != prev.sequence+1 || prev.truncated {
+				out = append(out, &Run{stream: s, records: cur})
+				cur = nil
+			}
+		}
+		cur = append(cur, r)
+	}
+	if len(cur) > 0 {
+		out = append(out, &Run{stream: s, records: cur})
+	}
+	return out
+}
+
+// FirstSequence is the sequence number of the run's first record; 0 when the
+// run starts the stream.
+func (r *Run) FirstSequence() int64 { return r.records[0].sequence }
+
+// LastSequence is the sequence number of the run's last record.
+func (r *Run) LastSequence() int64 { return r.records[len(r.records)-1].sequence }
+
+// EndsStream reports whether the run's last record carries STREAM_END and is
+// not cut short.
+func (r *Run) EndsStream() bool {
+	last := r.records[len(r.records)-1]
+	return last.flags&recordFlagStreamEnd != 0 && !last.truncated
+}
+
+// Extract returns the run's payload bytes in sequence order, as stored.
+func (r *Run) Extract() []byte {
+	var out []byte
+	for _, rec := range r.records {
+		out = append(out, r.stream.buf[rec.payloadStart:rec.payloadEnd]...)
+	}
+	return out
+}
+
+// DecodedBytesLimit returns the run's bytes with the stream's content
+// encoding undone, at most limit of them. gzip can be decoded only from the
+// start of the stream, so only a run with FirstSequence 0 decodes; if the run
+// ends before the gzip data does, the output up to there is returned.
+func (r *Run) DecodedBytesLimit(limit int64) ([]byte, error) {
+	if enc := r.stream.ContentEncoding(); enc != "identity" && r.FirstSequence() != 0 {
+		return nil, fmt.Errorf("stream %d: a %s run that starts at sequence %d, after a gap, cannot be decoded",
+			r.stream.ID, enc, r.FirstSequence())
+	}
+	return r.stream.decode(r.Extract(), limit, !r.EndsStream())
+}
+
+func (r *Run) String() string {
+	return fmt.Sprintf("sequences %d..%d", r.FirstSequence(), r.LastSequence())
 }
 
 func (s *Stream) String() string {
@@ -637,12 +722,22 @@ func decodeDescriptor(d []byte) ([]string, map[string][]string, error) {
 // that are not chunk streams, are incomplete, or are in a content encoding that
 // is unsupported or does not decode are left out; a container with none is an
 // error.
-func containerChunkStreams(c *Container, name string) ([]byte, []int, error) {
+func containerChunkStreams(c *Container, name string, diagnose func(string, ...any)) ([]byte, []int, []bool, error) {
 	var out []byte
 	var ends []int
+	var recovered []bool
 	var skipped []string
+	add := func(b []byte, rec bool) bool {
+		if len(b) == 0 {
+			return false
+		}
+		out = append(out, b...)
+		ends = append(ends, len(out))
+		recovered = append(recovered, rec)
+		return true
+	}
 	for _, s := range c.Streams {
-		if !s.isChunkStream() || !s.Complete() {
+		if !s.isChunkStream() {
 			skipped = append(skipped, s.String())
 			continue
 		}
@@ -650,25 +745,38 @@ func containerChunkStreams(c *Container, name string) ([]byte, []int, error) {
 			skipped = append(skipped, fmt.Sprintf("%s (content-encoding %s)", s, s.ContentEncoding()))
 			continue
 		}
-		b, err := s.DecodedBytes()
-		if err != nil {
-			skipped = append(skipped, fmt.Sprintf("%s (%v)", s, err))
+		if s.Complete() {
+			b, err := s.DecodedBytes()
+			if err != nil {
+				skipped = append(skipped, fmt.Sprintf("%s (%v)", s, err))
+				continue
+			}
+			add(b, false)
 			continue
 		}
-		if len(b) == 0 {
-			continue
+		runs := s.Runs()
+		diagnose("VIREL container %s: %s is incomplete; reading the chunks in its %d surviving run(s)", name, s, len(runs))
+		any := false
+		for _, run := range runs {
+			b, err := run.DecodedBytesLimit(MaxDecodedBytes)
+			if err != nil {
+				diagnose("VIREL container %s: stream %d, %s: not parsed: %v", name, s.ID, run, err)
+				continue
+			}
+			any = add(b, true) || any
 		}
-		out = append(out, b...)
-		ends = append(ends, len(out))
+		if !any {
+			skipped = append(skipped, fmt.Sprintf("%s (no run decodes)", s))
+		}
 	}
 	if len(out) == 0 {
-		msg := fmt.Sprintf("VIREL container %s holds no complete virel or jfr stream", name)
+		msg := fmt.Sprintf("VIREL container %s holds no readable virel or jfr stream", name)
 		if len(skipped) > 0 {
 			msg += ": " + strings.Join(skipped, "; ")
 		}
-		return nil, nil, fmt.Errorf("%s", msg)
+		return nil, nil, nil, fmt.Errorf("%s", msg)
 	}
-	return out, ends, nil
+	return out, ends, recovered, nil
 }
 
 // Container returns the VIREL container the parser reads, or nil when its data
@@ -684,12 +792,17 @@ func (p *Parser) openContainer() error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", p.name, err)
 	}
-	chunks, ends, err := containerChunkStreams(c, p.name)
+	chunks, ends, recovered, err := containerChunkStreams(c, p.name, func(f string, a ...any) {
+		if p.Diagnostics != nil {
+			p.Diagnostics(fmt.Sprintf(f, a...))
+		}
+	})
 	if err != nil {
 		return err
 	}
 	p.container = c
 	p.data = chunks
 	p.streamEnds = ends
+	p.streamRecovered = recovered
 	return nil
 }

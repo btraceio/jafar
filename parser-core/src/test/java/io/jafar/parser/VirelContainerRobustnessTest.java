@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -316,5 +317,128 @@ class VirelContainerRobustnessTest {
     long[] first = c.damagedSpans().get(0).clone();
     c.damagedSpans().get(0)[0] = -1;
     assertArrayEquals(first, c.damagedSpans().get(0));
+  }
+
+  // ---- finding 10: incomplete streams are read as their surviving records (spec §3.7) ----
+
+  /**
+   * A gap between two whole chunks: the chunks on either side of it are read, which the reader used
+   * to refuse ("holds no complete virel or jfr stream").
+   */
+  @Test
+  void gapBetweenChunksReadsBothSides() throws Exception {
+    byte[] fin = fixture("fin.virl");
+    byte[] stream = fixture("stream.virl");
+    byte[] d =
+        new VircBuilder()
+            .stream(1, "format", "virel")
+                .data(1, 0, false, fin)
+                // sequence 1 is lost
+                .data(1, 2, true, stream)
+                .end()
+                .bytes();
+    VirelContainer c = VirelContainer.read(d, d.length);
+    assertFalse(c.stream(1).complete());
+    assertEquals(2, c.stream(1).runs().size());
+    assertEquals(
+        sum(counts(write("fin.virl", fin)), counts(write("stream.virl", stream))),
+        counts(write("gap.virc", d)));
+  }
+
+  /**
+   * A gap inside a chunk: the chunk before it is read up to its last whole event (spec §3.9.4), the
+   * bytes after the gap are skipped up to the next chunk header, and that chunk is read whole.
+   */
+  @Test
+  void gapInsideAChunkResyncsAtTheNextChunk() throws Exception {
+    byte[] multi = fixture("multi.virl");
+    int first = (int) java.nio.ByteBuffer.wrap(multi).getLong(8); // the first chunk's size
+    assertTrue(first > 3000 && first < multi.length, "fixture layout: " + first);
+    byte[] d =
+        new VircBuilder()
+            .stream(1, "format", "virel")
+                .data(1, 0, false, Arrays.copyOfRange(multi, 0, 1000))
+                // sequence 1, bytes 1000..2000 of the first chunk, is lost
+                .data(1, 2, true, Arrays.copyOfRange(multi, 2000, multi.length))
+                .end()
+                .bytes();
+    Map<String, Long> cutFirst = counts(write("cut.virl", Arrays.copyOfRange(multi, 0, 1000)));
+    Map<String, Long> second =
+        counts(write("second.virl", Arrays.copyOfRange(multi, first, multi.length)));
+    assertTrue(second.getOrDefault("virel.bench.event", 0L) > 0, second.toString());
+    assertEquals(sum(cutFirst, second), counts(write("gapchunk.virc", d)));
+  }
+
+  /**
+   * A JFR chunk with a gap in it cannot be read: it is skipped, and the other streams are read
+   * without an error.
+   */
+  @Test
+  void jfrChunkWithAGapIsSkipped() throws Exception {
+    byte[] fin = fixture("fin.virl");
+    byte[] jfr = fixture("ap-cpu.jfr");
+    byte[] d =
+        new VircBuilder()
+            .stream(1, "format", "virel").data(1, 0, true, fin).stream(2, "format", "jfr")
+                .data(2, 0, false, Arrays.copyOfRange(jfr, 0, 5000))
+                .data(2, 2, true, Arrays.copyOfRange(jfr, 10000, jfr.length))
+                .end()
+                .bytes();
+    assertEquals(counts(write("fin.virl", fin)), counts(write("jfrgap.virc", d)));
+  }
+
+  /**
+   * A gzip stream cut short decodes from its start up to where its bytes stop; what decoded is read
+   * (here the whole of fin.virl and the start of stream.virl).
+   */
+  @Test
+  void gzipStreamCutShortDecodesItsStart() throws Exception {
+    byte[] fin = fixture("fin.virl");
+    byte[] stream = fixture("stream.virl");
+    ByteArrayOutputStream z = new ByteArrayOutputStream();
+    try (GZIPOutputStream w = new GZIPOutputStream(z)) {
+      w.write(fin);
+      w.write(stream);
+    }
+    byte[] gz = z.toByteArray();
+    byte[] d =
+        new VircBuilder()
+            .stream(1, "format", "virel", "content-encoding", "gzip")
+                .data(1, 0, false, Arrays.copyOfRange(gz, 0, gz.length * 9 / 10))
+                .end()
+                .bytes();
+    VirelContainer.Run run = VirelContainer.read(d, d.length).stream(1).runs().get(0);
+    byte[] decoded = run.decodedBytes(1 << 20);
+    assertTrue(decoded.length > fin.length && decoded.length < fin.length + stream.length);
+    Map<String, Long> got = counts(write("gzcut.virc", d));
+    assertTrue(got.getOrDefault("virel.bench.event", 0L) > 300, got.toString());
+  }
+
+  /**
+   * Runs: a gap starts a new one, a record that fails its payload CRC counts as a gap, a repeated
+   * sequence number keeps its first record, and a gzip run after a gap does not decode.
+   */
+  @Test
+  void runsSplitAtGapsAndBadRecords() throws Exception {
+    byte[] d =
+        new VircBuilder()
+            .stream(1, "format", "virel", "content-encoding", "gzip")
+                .data(1, 0, false, new byte[] {0})
+                .data(1, 1, false, new byte[] {1})
+                .data(1, 1, false, new byte[] {9})
+                .data(1, 3, false, new byte[] {3})
+                .data(1, 4, false, new byte[] {4})
+                .data(1, 5, true, new byte[] {5})
+                .end()
+                .bytes();
+    // each 1-byte record is 57 bytes; before the 64-byte END: sequence 5, then 4
+    d[d.length - 64 - 57 - 1] ^= (byte) 0xFF; // the payload of sequence 4
+    VirelContainer.Stream s = VirelContainer.read(d, d.length).stream(1);
+    List<VirelContainer.Run> runs = s.runs();
+    assertEquals("[sequences 0..1, sequences 3..3, sequences 5..5]", runs.toString());
+    assertArrayEquals(new byte[] {0, 1}, runs.get(0).extract());
+    assertTrue(runs.get(2).endsStream());
+    IOException e = assertThrows(IOException.class, () -> runs.get(1).decodedBytes(1 << 20));
+    assertTrue(e.getMessage().contains("after a gap"), e.getMessage());
   }
 }

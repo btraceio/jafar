@@ -199,6 +199,10 @@ type Parser struct {
 	// streamEnds are the end offsets in data of the container streams it was
 	// joined from, ascending; nil for a chunk sequence.
 	streamEnds []int
+	// streamRecovered says, for each entry of streamEnds, whether it is a run
+	// recovered from an incomplete container stream: there the walk skips
+	// what is not a readable chunk instead of failing (§3.7, §3.9.4).
+	streamRecovered []bool
 	// Diagnostics receives the problems a walk reads past rather than fails
 	// on: a foreign chunk bridged over, a chunk cut short. Nil discards them.
 	Diagnostics func(msg string)
@@ -286,21 +290,26 @@ func (p *Parser) forEachChunk(fn func(*ChunkHeader, []byte) error) error {
 			offset += next
 			continue
 		}
-		if err := checkMagic(p.data[offset:limit], p.name, offset); err != nil {
-			return err
+		recovered := p.streamRecovered != nil && p.streamRecovered[streamIndex]
+		header, err := p.chunkHeaderAt(offset, limit, index)
+		if err == nil && recovered && (header.Size > int64(limit-offset) || header.isUnfinishedTail(int64(limit-offset))) {
+			// In a run recovered from an incomplete container stream, a chunk
+			// that runs past the run ends at a gap: a JFR chunk cannot be read
+			// without its end (§3.9.4).
+			err = errors.New("the chunk runs past the run, into a gap")
 		}
-		needed := chunkHeaderSize
-		if isNativeMagic(p.data[offset:]) {
-			needed = nativeHeaderSize
-		}
-		if remaining := limit - offset; remaining < needed {
-			return fmt.Errorf("%s: truncated chunk %d: %d byte(s) left, %d needed for a chunk header",
-				p.name, index, remaining, needed)
-		}
-		r := newReader(p.data[offset:limit])
-		header, err := readChunkHeader(r, index, int64(offset))
 		if err != nil {
-			return fmt.Errorf("%s: %w", p.name, err)
+			if !recovered {
+				return err
+			}
+			next := limit
+			if q := nextImplementedChunk(p.data[offset+1 : limit]); q >= 0 {
+				next = offset + 1 + q
+			}
+			p.diagnose("bytes %d..%d of a run recovered from an incomplete VIREL container stream are not read: no readable chunk at %d (%v)",
+				offset, next, offset, err)
+			offset = next
+			continue
 		}
 		if header.isUnfinishedTail(int64(limit - offset)) {
 			// The producer is still writing this chunk; every chunk before it is complete.
@@ -342,6 +351,27 @@ func (p *Parser) forEachChunk(fn func(*ChunkHeader, []byte) error) error {
 		index++
 	}
 	return nil
+}
+
+// chunkHeaderAt reads the header of the chunk at offset, whose stream ends at
+// limit.
+func (p *Parser) chunkHeaderAt(offset, limit, index int) (*ChunkHeader, error) {
+	if err := checkMagic(p.data[offset:limit], p.name, offset); err != nil {
+		return nil, err
+	}
+	needed := chunkHeaderSize
+	if isNativeMagic(p.data[offset:limit]) {
+		needed = nativeHeaderSize
+	}
+	if remaining := limit - offset; remaining < needed {
+		return nil, fmt.Errorf("%s: truncated chunk %d: %d byte(s) left, %d needed for a chunk header",
+			p.name, index, remaining, needed)
+	}
+	header, err := readChunkHeader(newReader(p.data[offset:limit]), index, int64(offset))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", p.name, err)
+	}
+	return header, nil
 }
 
 // diagnose reports a problem the walk reads past to Diagnostics, if set.

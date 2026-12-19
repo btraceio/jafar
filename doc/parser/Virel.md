@@ -9,7 +9,7 @@ untyped parser. Nothing has to be configured: the parser tells them apart from J
 | File | Magic | What Jafar does |
 |------|-------|-----------------|
 | `.virl` native chunk stream | `VIRL` | Parses its chunks like JFR chunks (below). VIRL and JFR chunks may be concatenated in one file. |
-| `.virc` container | `VIRC\r\n\x1a\n` | Parses its complete `virel` and `jfr` streams, concatenated in stream id order. Other streams are left out. |
+| `.virc` container | `VIRC\r\n\x1a\n` | Parses its `virel` and `jfr` streams, concatenated in stream id order; an incomplete one by its surviving records. Other streams are left out. |
 
 ```java
 try (UntypedJafarParser p = UntypedJafarParser.open(Paths.get("recording.virl"))) { // or .virc
@@ -96,15 +96,36 @@ manifest offset names no MANIFEST record right before it still closes the contai
 disagreement is listed in `errors()` (Go: `Errors`), where every problem is listed once.
 
 When a container is parsed, each chunk is read within the stream that holds it: an unterminated
-streaming chunk at the end of one stream ends there instead of running into the next. Incomplete
-chunk streams, and streams whose content encoding is not supported or does not decode, are skipped
-with a warning; a container with no complete chunk stream is an error that lists its streams.
+streaming chunk at the end of one stream ends there instead of running into the next. Streams whose
+content encoding is not supported or does not decode are skipped with a warning.
+
+An incomplete chunk stream (a sequence gap, a payload CRC mismatch, a truncated last record, no
+closing record) is read from its surviving records, as spec §3.7 allows: "An incomplete stream
+extracts as the surviving records' payloads in order, with its gaps reported". The surviving DATA
+records are split into runs of consecutive sequence numbers (`Stream.runs()`, Go: `Stream.Runs()`);
+a record whose payload CRC fails is a gap, a repeated sequence number keeps its first record, and
+the record after a truncated one starts a new run. Each run is read as its own bounded stream:
+
+* a chunk that lies wholly inside a run is read as usual;
+* a VIREL native chunk that a gap cuts is read up to its last whole event, as when the data ends
+  inside it (spec §3.9.4);
+* where a run has no readable chunk (it starts inside a chunk, a chunk header is damaged, a JFR
+  chunk runs past the run's end, or the run ends inside an unfinished chunk), the reader moves to
+  the next VIREL or JFR chunk header in the run and warns (Go: `Parser.Diagnostics`) with the byte
+  span it left unread;
+* a `gzip` stream decodes only from its first record (sequence 0): a run after a gap cannot be
+  decoded and is skipped with a warning, and a first run that is cut short keeps the output decoded
+  before the cut.
+
+A run's bytes are not byte-exact against the file the producer wrote: the bytes in the gaps are
+missing. A container with no readable chunk stream is an error that lists its streams.
 
 ## Limits
 
 * `zstd` content encoding is not supported: such a stream is skipped.
-* The events of an incomplete container stream are not read: the spec (§3.7) allows extracting the
-  surviving records, but they are not byte-exact.
+* In an incomplete container stream, the events after a gap inside a chunk are not read, nor are
+  any of a JFR chunk a gap cuts or of a `gzip` run after a gap: the reader resumes at the next chunk
+  header it finds.
 * The container manifest is not consulted; streams are found by walking the records.
 * A container is read fully into memory, also when it is parsed from an `InputStream`. Chunk offsets
   reported for a container refer to its concatenated chunk streams, not to the file.
