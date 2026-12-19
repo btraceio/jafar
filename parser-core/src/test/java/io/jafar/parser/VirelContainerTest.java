@@ -181,6 +181,12 @@ class VirelContainerTest {
   }
 
   @Test
+  void containerWithAnEmptyCompleteStreamIsAnEmptyRecording() throws Exception {
+    // the stream ended (STREAM_END, MANIFEST, END) before its first chunk
+    assertTrue(counts(fixture("empty.virc")).isEmpty());
+  }
+
+  @Test
   void unknownContainerMajorIsRefused() throws Exception {
     byte[] d = bytes("mixed.virc");
     d[9] = 1;
