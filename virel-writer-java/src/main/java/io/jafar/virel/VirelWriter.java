@@ -21,8 +21,8 @@ import java.util.Set;
  *
  * <pre>{@code
  * try (VirelWriter w = new VirelWriter(VirelSink.file(path))) {
- *   w.defineClass("long", 1);
- *   w.defineEvent("demo.Tick", 100, VirelField.of("startTime", 1), VirelField.of("value", 1));
+ *   w.defineClass("long", 10);
+ *   w.defineEvent("demo.Tick", 100, VirelField.of("startTime", 10), VirelField.of("value", 10));
  *   w.beginChunk(ChunkOptions.builder().startNanos(System.currentTimeMillis() * 1_000_000).build());
  *   w.beginEvent(100).putLong(ticks).putLong(42).endEvent();
  *   w.endChunk(durationNanos);
@@ -43,11 +43,23 @@ public final class VirelWriter implements Closeable {
   /** The registered END_OF_PARTITION event type id (spec section 4.4), named {@code virel.eos}. */
   public static final long TYPE_END_OF_PARTITION = 8;
 
+  /**
+   * The first id of the SYSTEM/RESERVED range (spec section 5.3): ids from here up, as unsigned
+   * 64-bit numbers, are format-internal and refused.
+   */
+  public static final long TYPE_RESERVED_FROM = 1L << 62;
+
   /** The super type of event types. */
   public static final String EVENT = "jdk.jfr.Event";
 
   /** The default output buffer size. */
   public static final int DEFAULT_BUFFER_SIZE = 64 * 1024;
+
+  /** The largest output buffer size. */
+  public static final int MAX_BUFFER_SIZE = 1 << 30;
+
+  // the largest array the writer allocates (some VMs refuse Integer.MAX_VALUE)
+  private static final int MAX_ARRAY = Integer.MAX_VALUE - 8;
 
   private static final int HEADER = 76;
   private static final int PAD = 4;
@@ -97,6 +109,9 @@ public final class VirelWriter implements Closeable {
   // ids checked by beginEvent and beginPool: a direct-mapped cache, so they allocate nothing
   private final long[] known = new long[16];
   private int knownValid;
+  // every declared id, sorted: checkType's lookup on a cache miss, without boxing
+  private long[] declared = new long[16];
+  private int declaredCount;
   private byte[] stringTable = new byte[1024];
   private int stringTableLen;
   private byte[] tree = new byte[1024];
@@ -117,8 +132,12 @@ public final class VirelWriter implements Closeable {
   private int entryCountAt;
   private int entries;
   private boolean closed;
-  private boolean endWritten; // END_OF_PARTITION of the open chunk is in the buffer
+  // END_OF_PARTITION of the open chunk is written: no record may follow it, and a retried endChunk
+  // does not write it again
+  private boolean endWritten;
   private boolean endedFinal;
+  // the last chunk ended has a finalized header (STREAMING cleared) that close can mark FINAL
+  private boolean lastFinalized;
   private long chunkStartNanos;
 
   /** A writer to {@code sink} with a {@value #DEFAULT_BUFFER_SIZE}-byte buffer. */
@@ -128,23 +147,29 @@ public final class VirelWriter implements Closeable {
 
   /**
    * A writer to {@code sink} that hands bytes over in blocks of about {@code bufferSize} (at least
-   * 256). An event larger than the buffer grows it. The writer owns the sink: if this constructor
-   * throws, it closes the sink, so {@code new VirelWriter(VirelSink.file(path), size)} leaks
-   * nothing.
+   * 256, at most {@value #MAX_BUFFER_SIZE}). An event larger than the buffer grows it. The writer
+   * owns the sink: if this constructor throws, it closes the sink, so {@code new
+   * VirelWriter(VirelSink.file(path), size)} leaks nothing.
    */
   public VirelWriter(VirelSink sink, int bufferSize) {
     if (sink == null) {
       throw new NullPointerException("sink");
     }
-    if (bufferSize < 256) {
+    if (bufferSize < 256 || bufferSize > MAX_BUFFER_SIZE) {
       closeQuietly(sink);
-      throw new IllegalArgumentException("VIREL writer: buffer size below 256");
+      throw new IllegalArgumentException(
+          "VIREL writer: buffer size " + bufferSize + " not in [256, " + MAX_BUFFER_SIZE + "]");
     }
     this.sink = sink;
     this.flushAt = bufferSize;
-    this.buf = new byte[bufferSize + 1024];
-    for (String s : FIXED) {
-      intern(s);
+    try {
+      this.buf = new byte[bufferSize + 1024];
+      for (String s : FIXED) {
+        intern(s);
+      }
+    } catch (RuntimeException | Error e) {
+      closeQuietly(sink); // OutOfMemoryError included
+      throw e;
     }
   }
 
@@ -168,7 +193,12 @@ public final class VirelWriter implements Closeable {
     if (i != null) {
       return i;
     }
-    int n = Bytes.utf8Length(s);
+    long len = Bytes.utf8Length(s);
+    if (len > Bytes.PADDED_MAX) {
+      // the metadata event that carries it cannot exceed 256 MiB
+      throw new IllegalArgumentException("VIREL writer: a type or field name exceeds 256 MiB");
+    }
+    int n = (int) len;
     if (stringTableLen + 1 + 9 + n > stringTable.length) {
       stringTable =
           Arrays.copyOf(stringTable, Math.max(stringTable.length * 2, stringTableLen + 10 + n));
@@ -231,9 +261,25 @@ public final class VirelWriter implements Closeable {
     if (classIds.contains(id)) {
       throw new IllegalArgumentException("VIREL writer: type id " + id + " already declared");
     }
+    if (!idAllowed(name, id, fields.length)) {
+      throw new IllegalArgumentException(
+          "VIREL writer: type id "
+              + Long.toUnsignedString(id)
+              + " is reserved (0 and 1 bootstrap, 8 virel.eos without fields, from 2^62 system)");
+    }
+    for (VirelField f : fields) {
+      // checked before anything is interned: a declaration that throws changes nothing
+      if (Bytes.utf8Length(f.name) > Bytes.PADDED_MAX) {
+        throw new IllegalArgumentException("VIREL writer: a field name exceeds 256 MiB");
+      }
+    }
+    if (Bytes.utf8Length(name) > Bytes.PADDED_MAX
+        || (superType != null && Bytes.utf8Length(superType) > Bytes.PADDED_MAX)) {
+      throw new IllegalArgumentException("VIREL writer: a type name exceeds 256 MiB");
+    }
     // interned in the order the Rust writer (virel-writer/) uses, so both write the same bytes
     int nameIndex = intern(name);
-    int idIndex = intern(Long.toString(id));
+    int idIndex = intern(Long.toUnsignedString(id));
     int superIndex = superType == null ? -1 : intern(superType);
     int zero = intern("0");
     int one = intern("1");
@@ -254,7 +300,7 @@ public final class VirelWriter implements Closeable {
       treePut(S_NAME);
       treePut(intern(f.name));
       treePut(S_CLASS);
-      treePut(intern(Long.toString(f.classId)));
+      treePut(intern(Long.toUnsignedString(f.classId)));
       if (f.pooled) {
         // the reference writer writes "0"; readers take the attribute's presence
         treePut(S_POOL);
@@ -270,8 +316,35 @@ public final class VirelWriter implements Closeable {
       fieldClassIds.add(f.classId);
     }
     classIds.add(id);
+    addDeclared(id);
     classCount++;
     return this;
+  }
+
+  /**
+   * Whether a class may take {@code id}: not a bootstrap id (0 metadata, 1 checkpoint) nor one in
+   * the SYSTEM/RESERVED range (spec section 5.3), and END_OF_PARTITION only as {@code virel.eos}
+   * without fields (spec section 4.4).
+   */
+  private static boolean idAllowed(String name, long id, int fieldCount) {
+    if (id == 0 || id == 1) {
+      return false;
+    }
+    if (id == TYPE_END_OF_PARTITION) {
+      return "virel.eos".equals(name) && fieldCount == 0;
+    }
+    return Long.compareUnsigned(id, TYPE_RESERVED_FROM) < 0;
+  }
+
+  private void addDeclared(long id) {
+    if (declaredCount == declared.length) {
+      declared = Arrays.copyOf(declared, declaredCount * 2);
+    }
+    int at = Arrays.binarySearch(declared, 0, declaredCount, id);
+    at = -at - 1; // not declared yet
+    System.arraycopy(declared, at, declared, at + 1, declaredCount - at);
+    declared[at] = id;
+    declaredCount++;
   }
 
   /** Whether type {@code id} is declared. */
@@ -284,7 +357,7 @@ public final class VirelWriter implements Closeable {
     if ((knownValid & (1 << slot)) != 0 && known[slot] == id) {
       return;
     }
-    if (!classIds.contains(id)) {
+    if (Arrays.binarySearch(declared, 0, declaredCount, id) < 0) {
       throw new IllegalArgumentException("VIREL writer: type id " + id + " is not declared");
     }
     known[slot] = id;
@@ -294,9 +367,17 @@ public final class VirelWriter implements Closeable {
   // ------------------------------------------------------------------ output
 
   private void ensure(int n) {
-    if (pos + n > buf.length) {
-      buf = Arrays.copyOf(buf, Math.max(buf.length * 2, pos + n));
+    if (pos + (long) n > buf.length) {
+      grow(n);
     }
+  }
+
+  private void grow(int n) {
+    long need = pos + (long) n;
+    if (need > MAX_ARRAY) {
+      throw new IllegalArgumentException("VIREL writer: the buffered record exceeds 2 GiB");
+    }
+    buf = Arrays.copyOf(buf, (int) Math.min(MAX_ARRAY, Math.max(buf.length * 2L, need)));
   }
 
   private void flushOut() throws IOException {
@@ -379,6 +460,7 @@ public final class VirelWriter implements Closeable {
     chunkStart = flushed;
     chunkStartNanos = o.startNanos;
     endWritten = false;
+    lastFinalized = false;
     streaming = o.streaming;
     lastSnapshot = 0;
     byte[] h = header;
@@ -450,7 +532,8 @@ public final class VirelWriter implements Closeable {
    * filled in: size, last snapshot, duration and FINAL-CHUNK (if {@code finalChunk}) first,
    * STREAMING cleared last, so a concurrent reader never sees size 0 with STREAMING clear (spec
    * section 3.9.6). Set {@code finalChunk} on the last chunk only: no chunk may follow it. If the
-   * sink fails, calling it again retries without writing END_OF_PARTITION twice.
+   * sink fails, the chunk stays open but takes no more events or snapshots; calling it again
+   * retries, header patches included, without writing END_OF_PARTITION twice.
    */
   public void endChunk(long durationNanos, boolean finalize, boolean finalChunk)
       throws IOException {
@@ -474,23 +557,28 @@ public final class VirelWriter implements Closeable {
       ((ContainerSink) sink).chunkEnd(end);
     }
     flushOut();
-    inChunk = false;
-    endedFinal = finalChunk;
-    if (streaming && !(finalize && sink.canPatch())) {
-      sink.flush();
-      return;
+    boolean patch = !streaming || (finalize && sink.canPatch());
+    if (patch) {
+      // both patches are idempotent: a retry after a failure redoes them
+      byte[] h = header;
+      Bytes.putLong(h, 8, flushed - chunkStart);
+      Bytes.putLong(h, 16, lastSnapshot);
+      Bytes.putLong(h, 40, durationNanos);
+      h[67] |= FLAG_STREAMING;
+      if (finalChunk) {
+        h[67] |= FLAG_FINAL;
+      } else {
+        h[67] &= ~FLAG_FINAL;
+      }
+      sink.patch(chunkStart + 8, h, 8, 60);
+      h[67] &= ~FLAG_STREAMING;
+      sink.patch(chunkStart + 67, h, 67, 1);
     }
-    byte[] h = header;
-    Bytes.putLong(h, 8, flushed - chunkStart);
-    Bytes.putLong(h, 16, lastSnapshot);
-    Bytes.putLong(h, 40, durationNanos);
-    if (finalChunk) {
-      h[67] |= FLAG_FINAL;
-    }
-    sink.patch(chunkStart + 8, h, 8, 60);
-    h[67] &= ~FLAG_STREAMING;
-    sink.patch(chunkStart + 67, h, 67, 1);
     sink.flush();
+    inChunk = false;
+    endWritten = false;
+    endedFinal = finalChunk;
+    lastFinalized = patch;
   }
 
   // ------------------------------------------------------------------ events
@@ -499,12 +587,16 @@ public final class VirelWriter implements Closeable {
    * Starts an event of type {@code typeId}. Write its fields with the {@code put*} methods, in
    * declaration order, then {@link #endEvent}.
    *
-   * @throws IllegalArgumentException when the type is not declared
+   * @throws IllegalArgumentException when the type is not declared, or is END_OF_PARTITION
    */
   public VirelWriter beginEvent(long typeId) throws IOException {
-    if (closed || !inChunk || frame != F_NONE) {
+    if (closed || !inChunk || frame != F_NONE || endWritten) {
       checkOpen();
-      throw new IllegalStateException("VIREL writer: event outside a chunk, or inside another");
+      throw new IllegalStateException(
+          "VIREL writer: event outside a chunk, inside another, or after the chunk's end");
+    }
+    if (typeId == TYPE_END_OF_PARTITION) {
+      throw new IllegalArgumentException("VIREL writer: endChunk writes END_OF_PARTITION");
     }
     checkType(typeId);
     if (pos >= flushAt) {
@@ -593,7 +685,27 @@ public final class VirelWriter implements Closeable {
       return putNullString();
     }
     value();
-    int n = Bytes.utf8Length(s);
+    int chars = s.length();
+    ensure(1 + 9 + chars);
+    // one pass for ASCII, where the length in bytes is the length in chars
+    byte[] b = buf;
+    int q = Bytes.putVarint(b, pos + 1, chars);
+    int bits = 0;
+    for (int i = 0; i < chars; i++) {
+      char c = s.charAt(i);
+      bits |= c;
+      b[q + i] = (byte) c;
+    }
+    if (bits < 0x80) {
+      b[pos] = 3; // UTF-8
+      pos = q + chars;
+      return this;
+    }
+    long len = Bytes.utf8Length(s);
+    if (len > Bytes.PADDED_MAX) {
+      throw new IllegalArgumentException("VIREL writer: a string exceeds 256 MiB");
+    }
+    int n = (int) len;
     ensure(1 + 9 + n);
     buf[pos++] = 3; // UTF-8
     pos = Bytes.putVarint(buf, pos, n);
@@ -605,6 +717,7 @@ public final class VirelWriter implements Closeable {
   public VirelWriter putStringUtf8(byte[] b, int off, int len) {
     value();
     Bytes.checkRange(b, off, len);
+    checkValueLength(len);
     ensure(1 + 9 + len);
     buf[pos++] = 3;
     pos = Bytes.putVarint(buf, pos, len);
@@ -625,6 +738,7 @@ public final class VirelWriter implements Closeable {
   public VirelWriter putBytes(byte[] b, int off, int len) {
     value();
     Bytes.checkRange(b, off, len);
+    checkValueLength(len);
     ensure(1 + 9 + len);
     buf[pos++] = 6;
     pos = Bytes.putVarint(buf, pos, len);
@@ -652,6 +766,13 @@ public final class VirelWriter implements Closeable {
     }
   }
 
+  /** A value longer than a record may be: refused before any of its bytes is written. */
+  private static void checkValueLength(int len) {
+    if (len > Bytes.PADDED_MAX) {
+      throw new IllegalArgumentException("VIREL writer: a value exceeds 256 MiB");
+    }
+  }
+
   /** A pooled field of another type: a key into that type's pool (0 = null). */
   public VirelWriter putRef(long key) {
     return putLong(key);
@@ -668,8 +789,9 @@ public final class VirelWriter implements Closeable {
    */
   public VirelWriter beginSnapshot(long startTicks, boolean flush) throws IOException {
     checkOpen();
-    if (!inChunk || frame != F_NONE) {
-      throw new IllegalStateException("VIREL writer: snapshot outside a chunk, or inside an event");
+    if (!inChunk || frame != F_NONE || endWritten) {
+      throw new IllegalStateException(
+          "VIREL writer: snapshot outside a chunk, inside an event, or after the chunk's end");
     }
     if (pos >= flushAt) {
       flushOut();
@@ -770,30 +892,51 @@ public final class VirelWriter implements Closeable {
 
   /**
    * Drops an unfinished event or snapshot, ends an open chunk (duration 0, finalized when the sink
-   * can patch, as the final chunk), and closes the sink, also when ending the chunk fails. Later
-   * calls throw {@link IllegalStateException}; closing again does nothing.
+   * can patch, as the final chunk), and closes the sink, also when ending the chunk fails. With no
+   * chunk open, marks the last chunk FINAL-CHUNK when it was finalized and the sink can patch, so
+   * the stream reads as ended cleanly (spec section 3.9.6, finalization). The first failure is
+   * thrown, a later one added to it as suppressed. Later calls throw {@link IllegalStateException};
+   * closing again does nothing.
    */
   @Override
   public void close() throws IOException {
     if (closed) {
       return;
     }
-    closed = true;
+    Throwable failure = null;
     try {
       abortEvent();
       abortSnapshot();
       if (inChunk) {
-        closed = false; // endChunk checks it
-        try {
-          endChunk(0, true, true);
-        } finally {
-          closed = true;
-        }
+        endChunk(0, true, true);
       } else {
         flushOut();
+        if (lastFinalized && !endedFinal && sink.canPatch()) {
+          header[67] |= FLAG_FINAL;
+          sink.patch(chunkStart + 67, header, 67, 1);
+          endedFinal = true;
+        }
       }
+    } catch (IOException | RuntimeException | Error e) {
+      failure = e;
     } finally {
+      closed = true;
+    }
+    try {
       sink.close();
+    } catch (IOException | RuntimeException | Error e) {
+      if (failure == null) {
+        failure = e;
+      } else {
+        failure.addSuppressed(e);
+      }
+    }
+    if (failure instanceof IOException) {
+      throw (IOException) failure;
+    } else if (failure instanceof RuntimeException) {
+      throw (RuntimeException) failure;
+    } else if (failure instanceof Error) {
+      throw (Error) failure;
     }
   }
 }

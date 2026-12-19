@@ -919,7 +919,7 @@ re-publish the shells or the LLM plugins.
 | Plane | Tag | Publishes |
 |---|---|---|
 | shell | `vX.Y.Z` | `jafar-shell` (the interactive shell), `jfr-shell-jdk`, `jfr-shell-jafar` plugins |
-| core | `core/vX.Y.Z` | `jafar-parser` (+core/codegen), `jafar-tools`, `jafar-gradle-plugin`; also tags `go-parser/vX.Y.Z` |
+| core | `core/vX.Y.Z` | `jafar-parser` (+core/codegen), `jafar-tools`, `jafar-gradle-plugin`, `jafar-virel-writer`; also tags `go-parser/vX.Y.Z` |
 | mcp | `mcp/vX.Y.Z` | `jafar-mcp` |
 | llm-anthropic | `llm-anthropic/vX.Y.Z` | `llm-anthropic` |
 | llm-openai | `llm-openai/vX.Y.Z` | `llm-openai` |

@@ -37,8 +37,9 @@ set -euo pipefail
 #
 # Planes (tag shape -> plane name):
 #   vX.Y.Z                -> shell          (the project's original line)
-#   core/vX.Y.Z           -> core           (parser, tools, gradle plugin; also
-#                                            go-parser/vX.Y.Z at the same commit)
+#   core/vX.Y.Z           -> core           (parser, tools, gradle plugin, virel
+#                                            writer; also go-parser/vX.Y.Z at the
+#                                            same commit)
 #   mcp/vX.Y.Z            -> mcp            (jafar-mcp, the jfr-mcp module)
 #   llm-anthropic/vX.Y.Z  -> llm-anthropic
 #   llm-openai/vX.Y.Z     -> llm-openai

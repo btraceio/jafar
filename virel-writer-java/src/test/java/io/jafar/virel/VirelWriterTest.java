@@ -226,25 +226,25 @@ class VirelWriterTest {
   @Test
   void callsOutOfSequenceAreRejected() throws Exception {
     VirelWriter w = new VirelWriter(VirelSink.memory());
-    w.defineClass("long", 1);
-    assertThrows(IllegalArgumentException.class, () -> w.defineClass("again", 1));
-    assertThrows(IllegalStateException.class, () -> w.beginEvent(1));
+    w.defineClass("long", 10);
+    assertThrows(IllegalArgumentException.class, () -> w.defineClass("again", 10));
+    assertThrows(IllegalStateException.class, () -> w.beginEvent(10));
     assertThrows(IllegalStateException.class, () -> w.beginSnapshot(0, false));
     assertThrows(IllegalStateException.class, () -> w.endChunk(0));
     w.beginChunk(ChunkOptions.builder().build());
     assertThrows(IllegalStateException.class, () -> w.defineClass("late", 2));
     assertThrows(IllegalStateException.class, () -> w.beginChunk(ChunkOptions.builder().build()));
     assertThrows(IllegalStateException.class, w::endEvent);
-    assertThrows(IllegalStateException.class, () -> w.beginPool(1));
+    assertThrows(IllegalStateException.class, () -> w.beginPool(10));
     w.beginSnapshot(0, false);
     assertThrows(IllegalStateException.class, () -> w.poolEntry(1));
-    w.beginPool(1);
+    w.beginPool(10);
     assertThrows(IllegalArgumentException.class, () -> w.poolEntry(0));
     assertThrows(IllegalStateException.class, () -> w.endChunk(0));
     w.endSnapshot();
-    w.beginEvent(1);
+    w.beginEvent(10);
     assertThrows(IllegalStateException.class, w::flush);
-    assertThrows(IllegalStateException.class, () -> w.beginEvent(1));
+    assertThrows(IllegalStateException.class, () -> w.beginEvent(10));
     w.abortEvent();
     w.endChunk(0);
     assertThrows(
@@ -253,16 +253,16 @@ class VirelWriterTest {
         IllegalArgumentException.class, () -> ContainerOptions.builder().streamId(0).build());
   }
 
-  /** A writer with its types: long 1, string 2, event 100 {startTime, value long, text string}. */
+  /** A writer with its types: long 10, string 2, event 100 {startTime, value long, text string}. */
   private static VirelWriter textWriter(VirelSink sink, int bufferSize) {
     VirelWriter w = new VirelWriter(sink, bufferSize);
-    w.defineClass("long", 1);
+    w.defineClass("long", 10);
     w.defineClass("java.lang.String", 2);
     w.defineEvent(
         "t.Text",
         100,
-        VirelField.of("startTime", 1),
-        VirelField.of("value", 1),
+        VirelField.of("startTime", 10),
+        VirelField.of("value", 10),
         VirelField.of("text", 2));
     return w;
   }
@@ -432,12 +432,18 @@ class VirelWriterTest {
     final List<byte[]> patchBytes = new ArrayList<>();
     int writes;
     int failWrites; // the next writes that fail
+    int failWriteAt; // n > 0: the n-th write from now fails
+    int failPatches; // the next patches that fail
+    boolean failClose;
     boolean closed;
 
     @Override
     public void write(byte[] b, int off, int len) throws java.io.IOException {
       if (failWrites > 0) {
         failWrites--;
+        throw new java.io.IOException("spy: failing write");
+      }
+      if (failWriteAt > 0 && --failWriteAt == 0) {
         throw new java.io.IOException("spy: failing write");
       }
       writes++;
@@ -450,15 +456,286 @@ class VirelWriterTest {
     }
 
     @Override
-    public void patch(long offset, byte[] b, int off, int len) {
+    public void patch(long offset, byte[] b, int off, int len) throws java.io.IOException {
+      if (failPatches > 0) {
+        failPatches--;
+        throw new java.io.IOException("spy: failing patch");
+      }
       patches.add(new long[] {offset, len});
       patchBytes.add(java.util.Arrays.copyOfRange(b, off, off + len));
     }
 
-    @Override
-    public void close() {
-      closed = true;
+    /** The bytes written, with every patch applied. */
+    byte[] applied() {
+      byte[] out = written.toByteArray();
+      for (int i = 0; i < patches.size(); i++) {
+        byte[] p = patchBytes.get(i);
+        System.arraycopy(p, 0, out, (int) patches.get(i)[0], p.length);
+      }
+      return out;
     }
+
+    @Override
+    public void close() throws java.io.IOException {
+      closed = true;
+      if (failClose) {
+        throw new java.io.IOException("spy: failing close");
+      }
+    }
+  }
+
+  /** The number of END_OF_PARTITION events (83 00 08) in {@code out}. */
+  private static int endsOfPartition(byte[] out) {
+    int ends = 0;
+    for (int i = 0; i + 3 <= out.length; i++) {
+      if ((out[i] & 0xff) == 0x83 && out[i + 1] == 0 && out[i + 2] == 8) {
+        ends++;
+      }
+    }
+    return ends;
+  }
+
+  /** Container records as {offset, kind, flags, length}. */
+  private static List<int[]> records(byte[] data) {
+    ByteBuffer b = ByteBuffer.wrap(data);
+    List<int[]> recs = new ArrayList<>();
+    int p = 32;
+    while (p < b.capacity()) {
+      int len = (int) b.getLong(p + 24);
+      recs.add(new int[] {p, b.getShort(p + 4), b.get(p + 21), len});
+      p += 56 + len;
+    }
+    return recs;
+  }
+
+  @Test
+  void bootstrapReservedAndEndOfPartitionIdsAreRefused() throws Exception {
+    MemorySink mem = VirelSink.memory();
+    VirelWriter w = textWriter(mem, 1024);
+    for (long id : new long[] {0, 1, 1L << 62, -1, Long.MIN_VALUE}) {
+      assertThrows(IllegalArgumentException.class, () -> w.defineClass("x", id), "id " + id);
+    }
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> w.defineEvent("virel.eos", 8, VirelField.of("v", 10)),
+        "END_OF_PARTITION with fields");
+    assertThrows(IllegalArgumentException.class, () -> w.defineClass("my.eight", 8));
+    w.defineClass("dyn", (1L << 62) - 1);
+    w.beginChunk(ChunkOptions.builder().streaming(true).build());
+    assertThrows(
+        IllegalArgumentException.class, () -> w.beginEvent(VirelWriter.TYPE_END_OF_PARTITION));
+    w.endChunk(0);
+    assertEquals(1, endsOfPartition(mem.toByteArray()));
+  }
+
+  @Test
+  void endChunkAfterAFailedWriteTakesNoRecordsAndRetriesOnce() throws Exception {
+    Spy spy = new Spy();
+    VirelWriter w = textWriter(spy, 1024);
+    w.beginChunk(ChunkOptions.builder().build());
+    w.beginEvent(100).putLong(1).putLong(2).putString("x").endEvent();
+    spy.failWrites = 1;
+    assertThrows(java.io.IOException.class, () -> w.endChunk(5, true, true));
+    assertThrows(IllegalStateException.class, () -> w.beginEvent(100), "after END_OF_PARTITION");
+    assertThrows(IllegalStateException.class, () -> w.beginSnapshot(0, false));
+    w.endChunk(5, true, true);
+    byte[] out = spy.applied();
+    assertEquals(1, endsOfPartition(out));
+    ByteBuffer b = ByteBuffer.wrap(out);
+    assertEquals(out.length, b.getLong(8), "size");
+    assertEquals(0x02, out[67] & 0x06, "FINAL-CHUNK set, STREAMING cleared");
+    Path file = writeTemp("retry.virl", out);
+    assertEquals(
+        java.util.Arrays.asList(
+            line("t.Text", "startTime", 1, "value", 2, "text", "x"), "virel.eos"),
+        read(file));
+  }
+
+  @Test
+  void endChunkAfterAFailedPatchRetriesThePatch() throws Exception {
+    Spy spy = new Spy();
+    VirelWriter w = textWriter(spy, 1024);
+    w.beginChunk(ChunkOptions.builder().build());
+    for (int n = 1; n <= 2; n++) {
+      // the first patch (size, FINAL) or the second (STREAMING cleared) fails
+      spy.failPatches = n;
+      assertThrows(java.io.IOException.class, () -> w.endChunk(5, true, true), "patch " + n);
+      spy.failPatches = 0;
+    }
+    w.endChunk(5, true, true);
+    assertFalse(w.inChunk());
+    byte[] out = spy.applied();
+    ByteBuffer b = ByteBuffer.wrap(out);
+    assertEquals(out.length, b.getLong(8), "size");
+    assertEquals(5, b.getLong(40), "duration");
+    assertEquals(0x02, out[67] & 0x06, "FINAL-CHUNK set, STREAMING cleared");
+  }
+
+  @Test
+  void closeMarksTheLastFinalizedChunkFinal() throws Exception {
+    MemorySink mem = VirelSink.memory();
+    try (VirelWriter w = textWriter(mem, 1024)) {
+      for (int i = 0; i < 2; i++) {
+        w.beginChunk(ChunkOptions.builder().build());
+        w.beginEvent(100).putLong(1).putLong(2).putString("x").endEvent();
+        w.endChunk(5);
+      }
+    }
+    byte[] out = mem.toByteArray();
+    int second = (int) ByteBuffer.wrap(out).getLong(8);
+    assertEquals(0, out[67] & 0x06, "the first chunk is not final");
+    assertEquals(0x02, out[second + 67] & 0x06, "the last chunk is FINAL-CHUNK on close");
+  }
+
+  @Test
+  void aTypeCheckCacheMissAllocatesNothing() throws Exception {
+    MemorySink mem = VirelSink.memory();
+    try (VirelWriter w = new VirelWriter(mem, 1 << 20)) {
+      w.defineClass("long", 10);
+      // 1000 and 1016 share a cache slot: every event misses
+      w.defineEvent("t.A", 1000, VirelField.of("startTime", 10));
+      w.defineEvent("t.B", 1016, VirelField.of("startTime", 10));
+      w.beginChunk(ChunkOptions.builder().streaming(true).build());
+      for (int i = 0; i < 20_000; i++) {
+        w.beginEvent((i & 1) == 0 ? 1000 : 1016).putLong(i).endEvent();
+      }
+      com.sun.management.ThreadMXBean t =
+          (com.sun.management.ThreadMXBean)
+              java.lang.management.ManagementFactory.getThreadMXBean();
+      long tid = Thread.currentThread().getId();
+      long before = t.getThreadAllocatedBytes(tid);
+      for (int i = 0; i < 1000; i++) {
+        w.beginEvent((i & 1) == 0 ? 1000 : 1016).putLong(i).endEvent();
+      }
+      long allocated = t.getThreadAllocatedBytes(tid) - before;
+      assertTrue(allocated < 1024, "allocated " + allocated + " bytes for 1000 events");
+      w.endChunk(0);
+    }
+  }
+
+  @Test
+  void aBufferTooLargeIsRefusedAndTheSinkClosed() {
+    Spy spy = new Spy();
+    assertThrows(IllegalArgumentException.class, () -> new VirelWriter(spy, Integer.MAX_VALUE));
+    assertTrue(spy.closed);
+  }
+
+  @Test
+  void aValueOverTheRecordLimitIsRefusedBeforeItIsWritten() throws Exception {
+    MemorySink mem = VirelSink.memory();
+    VirelWriter w = textWriter(mem, 1024);
+    w.beginChunk(ChunkOptions.builder().streaming(true).build());
+    w.beginEvent(100).putLong(1).putLong(2);
+    byte[] big = new byte[(1 << 28) + 1];
+    assertThrows(IllegalArgumentException.class, () -> w.putBytes(big, 0, big.length));
+    assertThrows(IllegalArgumentException.class, () -> w.putStringUtf8(big, 0, big.length));
+    w.putString("kept").endEvent();
+    w.endChunk(0);
+    Path file = writeTemp("big.virl", mem.toByteArray());
+    assertEquals(
+        java.util.Arrays.asList(
+            line("t.Text", "startTime", 1, "value", 2, "text", "kept"), "virel.eos"),
+        read(file));
+  }
+
+  @Test
+  void aNameOverTheMetadataLimitIsRefusedAndChangesNothing() throws Exception {
+    MemorySink a = VirelSink.memory();
+    MemorySink b = VirelSink.memory();
+    VirelWriter wa = textWriter(a, 1024);
+    VirelWriter wb = textWriter(b, 1024);
+    char[] c = new char[(1 << 28) / 3 + 1];
+    java.util.Arrays.fill(c, '\u0800'); // 3 bytes each in UTF-8: over 256 MiB
+    String name = new String(c);
+    assertThrows(IllegalArgumentException.class, () -> wa.defineClass(name, 300));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> wa.defineClass("t.N", 301, null, VirelField.of(name, 10)));
+    for (VirelWriter w : new VirelWriter[] {wa, wb}) {
+      w.beginChunk(ChunkOptions.builder().streaming(true).build());
+      w.endChunk(0);
+    }
+    assertArrayEquals(b.toByteArray(), a.toByteArray(), "the failed declarations left nothing");
+  }
+
+  @Test
+  void stringsAroundTheAsciiFastPathReadBack() throws Exception {
+    MemorySink mem = VirelSink.memory();
+    String a127 = new String(new char[127]).replace('\0', 'a');
+    String[] values = {
+      "", a127, a127 + "a", a127 + "\u00e9", "\u00e9" + a127 + a127, "x\ud800", "\u007f\u0080"
+    };
+    try (VirelWriter w = textWriter(mem, 1024)) {
+      w.beginChunk(ChunkOptions.builder().streaming(true).build());
+      for (int i = 0; i < values.length; i++) {
+        w.beginEvent(100).putLong(i).putLong(i).putString(values[i]).endEvent();
+      }
+    }
+    List<String> expected = new ArrayList<>();
+    for (int i = 0; i < values.length; i++) {
+      String v = values[i].replace("\ud800", "\ufffd");
+      expected.add(line("t.Text", "startTime", i, "value", i, "text", v));
+    }
+    expected.add("virel.eos");
+    Collections.sort(expected);
+    assertEquals(expected, read(writeTemp("ascii.virl", mem.toByteArray())));
+  }
+
+  @Test
+  void aChunkRecordRetriedAfterAFailedWriteKeepsResync() throws Exception {
+    Spy inner = new Spy();
+    ContainerSink c = new ContainerSink(inner, ContainerOptions.builder().build());
+    VirelWriter w = textWriter(c, 1024);
+    for (int i = 0; i < 2; i++) {
+      w.beginChunk(ChunkOptions.builder().streaming(true).build());
+      w.beginEvent(100).putLong(1).putLong(2).putString("x").endEvent();
+      if (i == 1) {
+        inner.failWrites = 1;
+        assertThrows(java.io.IOException.class, () -> w.endChunk(5, false, true));
+      }
+      w.endChunk(5, false, i == 1);
+    }
+    w.close();
+    byte[] data = inner.written.toByteArray();
+    int starts = 0;
+    for (int[] r : records(data)) {
+      if (r[1] == 2 && r[3] >= 4 && data[r[0] + 56] == 'V' && data[r[0] + 57] == 'I') {
+        starts++;
+        assertEquals(8, r[2] & 8, "RESYNC on a chunk start");
+      }
+    }
+    assertEquals(2, starts);
+  }
+
+  @Test
+  void finishingAContainerAfterAFailedManifestWriteCompletesIt() throws Exception {
+    Spy inner = new Spy();
+    ContainerSink c = new ContainerSink(inner, ContainerOptions.builder().build());
+    inner.failWriteAt = 2; // STREAM_END goes through, MANIFEST and END fail
+    assertThrows(java.io.IOException.class, c::finish);
+    c.finish();
+    int[] kinds = records(inner.written.toByteArray()).stream().mapToInt(r -> r[1]).toArray();
+    assertArrayEquals(new int[] {1, 2, 3, 4}, kinds, "STREAM, STREAM_END, MANIFEST, END");
+  }
+
+  @Test
+  void closeKeepsTheFirstFailureAndSuppressesTheSinkCloseFailure() throws Exception {
+    Spy spy = new Spy();
+    VirelWriter w = textWriter(spy, 1024);
+    w.beginChunk(ChunkOptions.builder().streaming(true).build());
+    spy.failWrites = 10;
+    spy.failClose = true;
+    java.io.IOException e = assertThrows(java.io.IOException.class, w::close);
+    assertEquals("spy: failing write", e.getMessage());
+    assertEquals(1, e.getSuppressed().length);
+    assertEquals("spy: failing close", e.getSuppressed()[0].getMessage());
+    Spy inner = new Spy();
+    ContainerSink c = new ContainerSink(inner, ContainerOptions.builder().build());
+    inner.failWrites = 10;
+    inner.failClose = true;
+    java.io.IOException f = assertThrows(java.io.IOException.class, c::close);
+    assertEquals("spy: failing write", f.getMessage());
+    assertEquals("spy: failing close", f.getSuppressed()[0].getMessage());
   }
 
   @Test
@@ -506,13 +783,13 @@ class VirelWriterTest {
   void typeIdsAreDeclaredOnceAndBeforeUseAndAFailedDeclarationChangesNothing() throws Exception {
     MemorySink mem = VirelSink.memory();
     VirelWriter w = new VirelWriter(mem);
-    w.defineClass("long", 1);
-    assertThrows(IllegalArgumentException.class, () -> w.defineClass("again", 1));
+    w.defineClass("long", 10);
+    assertThrows(IllegalArgumentException.class, () -> w.defineClass("again", 10));
     assertThrows(
         IllegalArgumentException.class,
-        () -> w.defineClass("t.Bad", 50, null, VirelField.of("a", 1), null));
+        () -> w.defineClass("t.Bad", 50, null, VirelField.of("a", 10), null));
     assertFalse(w.isDeclared(50), "a declaration that throws declares nothing");
-    w.defineEvent("t.E", 100, VirelField.of("startTime", 1), VirelField.of("s", 2));
+    w.defineEvent("t.E", 100, VirelField.of("startTime", 10), VirelField.of("s", 2));
     assertThrows(
         IllegalArgumentException.class,
         () -> w.beginChunk(ChunkOptions.builder().build()),
@@ -706,7 +983,7 @@ class VirelWriterTest {
       w.beginChunk(ChunkOptions.builder().streaming(true).build());
       w.flush();
       int before = mem.size();
-      byte[] big = new byte[1 << 28];
+      byte[] big = new byte[(1 << 28) - 4]; // a value under the limit, an event over it
       w.beginEvent(100).putLong(1).putLong(1).putStringUtf8(big, 0, big.length);
       assertThrows(IllegalArgumentException.class, w::endEvent);
       w.flush();

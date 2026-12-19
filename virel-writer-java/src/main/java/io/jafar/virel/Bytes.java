@@ -54,9 +54,9 @@ final class Bytes {
    * The length of {@code s} in UTF-8, with every unpaired surrogate counted as U+FFFD (3 bytes), as
    * {@link #putUtf8} writes it.
    */
-  static int utf8Length(String s) {
+  static long utf8Length(String s) {
     int n = s.length();
-    int len = n;
+    long len = n;
     for (int i = 0; i < n; i++) {
       char c = s.charAt(i);
       if (c >= 0x80) {
@@ -114,7 +114,11 @@ final class Bytes {
 
   /** {@code s} as UTF-8, unpaired surrogates as U+FFFD. */
   static byte[] utf8(String s) {
-    byte[] b = new byte[utf8Length(s)];
+    long n = utf8Length(s);
+    if (n > Integer.MAX_VALUE - 8) {
+      throw new IllegalArgumentException("a string longer than 2 GiB in UTF-8");
+    }
+    byte[] b = new byte[(int) n];
     putUtf8(b, 0, s);
     return b;
   }

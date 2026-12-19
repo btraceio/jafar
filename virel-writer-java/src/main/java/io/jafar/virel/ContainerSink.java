@@ -42,6 +42,7 @@ public final class ContainerSink implements VirelSink {
 
   private int sequence;
   private boolean finished;
+  private boolean streamEnded; // the STREAM_END record is written; MANIFEST and END may not be
   private long offset; // container-relative offset of the next record
   private long payloadBytes;
   private boolean resync;
@@ -132,15 +133,15 @@ public final class ContainerSink implements VirelSink {
   }
 
   private void data(byte[] b, int off, int len, int flags) throws IOException {
-    if (finished) {
+    if (streamEnded) {
       throw new IllegalStateException("VIREL container: stream already finished");
     }
     if (sequence == -1) {
       throw new IllegalStateException("VIREL container: record sequence exhausted");
     }
-    if (resync && len > 0) {
+    boolean first = resync && len > 0;
+    if (first) {
       flags |= F_RESYNC;
-      resync = false;
     }
     long t0 = len > 0 ? recordStart : 0;
     long t1 = len > 0 ? recordEnd : 0;
@@ -150,6 +151,9 @@ public final class ContainerSink implements VirelSink {
     System.arraycopy(b, off, scratch, RECORD_HEADER, len);
     header(scratch, 0, KIND_DATA, streamId, sequence, flags, len, t0, t1);
     inner.write(scratch, 0, RECORD_HEADER + len);
+    if (first) {
+      resync = false; // only once written: a retried record keeps it
+    }
     sequence++;
     offset += RECORD_HEADER + len;
     payloadBytes += len;
@@ -196,14 +200,17 @@ public final class ContainerSink implements VirelSink {
 
   /**
    * Ends the stream (an empty DATA record with STREAM_END) and the container (a MANIFEST, then the
-   * END record naming it). Nothing may be written afterwards. Repeated calls do nothing.
+   * END record naming it). Nothing may be written afterwards. Repeated calls do nothing once it
+   * succeeded; after a failure they write what is missing.
    */
   public void finish() throws IOException {
     if (finished) {
       return;
     }
-    data(scratch, 0, 0, F_STREAM_END);
-    finished = true;
+    if (!streamEnded) {
+      data(scratch, 0, 0, F_STREAM_END);
+      streamEnded = true;
+    }
     // manifest (spec 3.5): one stream, no record index
     long t0 = timesKnown ? streamStart : 0;
     long t1 = timesKnown ? streamEnd : 0;
@@ -230,16 +237,26 @@ public final class ContainerSink implements VirelSink {
     header(m, p, KIND_END, 0, 0, 0, 8, 0, 0);
     inner.write(m, 0, p + RECORD_HEADER + 8);
     offset += p + RECORD_HEADER + 8;
+    finished = true;
     inner.flush();
   }
 
-  /** {@link #finish()}, then closes the inner sink (also when finishing fails). */
+  /**
+   * {@link #finish()}, then closes the inner sink (also when finishing fails). The first failure is
+   * thrown, a later one added to it as suppressed.
+   */
   @Override
   public void close() throws IOException {
     try {
       finish();
-    } finally {
-      inner.close();
+    } catch (IOException | RuntimeException | Error e) {
+      try {
+        inner.close();
+      } catch (IOException | RuntimeException | Error s) {
+        e.addSuppressed(s);
+      }
+      throw e;
     }
+    inner.close();
   }
 }

@@ -24,18 +24,19 @@ streaming chunk's end by walking to its END_OF_PARTITION event, so a live reader
 and a chunk cut short by a crash stays readable. A finalized chunk gets its size, last snapshot,
 duration and FINAL-CHUNK patched in when it ends, and STREAMING cleared last (spec section
 3.9.6). `flush()` hands the buffered events to the sink and flushes it. On a sink that can patch,
-`endChunk(duration, true, ...)` finalizes a streaming chunk too. A channel opened with `APPEND`
-is not patchable: where positional writes go there is system-dependent.
+`endChunk(duration, true, ...)` finalizes a streaming chunk too. Do not give `VirelSink.channel`
+a channel opened with `APPEND`: the sink cannot tell, and where its header patches go is
+system-dependent (on Linux, at the end of the file).
 
 ## Use
 
 ```java
 try (VirelWriter w = new VirelWriter(VirelSink.file(Paths.get("app.virl")))) {
-  w.defineClass("long", 1);
+  w.defineClass("long", 10);
   w.defineClass("java.lang.String", 2);
   w.defineEvent("app.Request", 100,
-      VirelField.of("startTime", 1),           // ticks since the chunk start
-      VirelField.of("duration", 1),
+      VirelField.of("startTime", 10),          // ticks since the chunk start
+      VirelField.of("duration", 10),
       VirelField.of("path", 2).pooled());      // a key into the string pool
   long start = System.nanoTime();
   w.beginChunk(ChunkOptions.builder()
@@ -54,8 +55,10 @@ try (VirelWriter w = new VirelWriter(VirelSink.file(Paths.get("app.virl")))) {
   have super type `jdk.jfr.Event` (`defineEvent`). `virel.eos` (END_OF_PARTITION, id 8) is
   declared for you. A type id is declared once; a field may name a type declared later, but every
   field's type must be declared when a chunk starts; events and pools of undeclared types are
-  refused. A declaration that throws changes nothing.
-- Fields are written in declaration order. `putLong` covers every integral type.
+  refused. Ids 0 and 1 (bootstrap) and ids from 2^62 (reserved) are refused (spec section 5.3);
+  id 8 is `virel.eos` only, written by `endChunk`. A declaration that throws changes nothing.
+- Fields are written in declaration order. `putLong` covers `long`, `int`, `short` and `char`
+  (varints); `putByte`, `putBoolean`, `putFloat` and `putDouble` cover the rest.
   - `putString` writes an inline string as UTF-8 (an unpaired surrogate as U+FFFD).
   - `putStringRef` and `putRef` write pool keys; 0 means null.
   - `putBytes` writes VIREL BYTES (string tag 6).
@@ -65,15 +68,20 @@ try (VirelWriter w = new VirelWriter(VirelSink.file(Paths.get("app.virl")))) {
   - A call out of sequence is an `IllegalStateException`. Examples: an event outside a chunk, a
     type declared inside one, a field value outside an event or pool entry, a chunk after the
     final one, a finalized chunk on a sink that cannot patch, any call after `close()`.
-  - A bad value is an `IllegalArgumentException`. Examples: a duplicate or undeclared type id,
-    pool key 0, an event over 256 MiB, which is dropped.
+  - A bad value is an `IllegalArgumentException`. Examples: a duplicate, undeclared or reserved
+    type id, pool key 0, a value over 256 MiB, an event over 256 MiB, which is dropped.
   - A value that throws is checked before any of its bytes are written: the event stays as it
-    was. `endChunk` retried after a sink failure does not write END_OF_PARTITION twice.
+    was.
+  - After a sink failure in `endChunk` the chunk takes no more events or snapshots; calling
+    `endChunk` again retries, header patches included, without writing END_OF_PARTITION twice.
+    `ContainerSink.finish()` retried after a failure writes the records still missing.
 - `FINAL-CHUNK` (`endChunk(d, finalize, true)`) goes on the last chunk only.
 - `close()` drops an unfinished event or snapshot, ends an open chunk as the final chunk with
   duration 0, and closes the sink, also when ending the chunk fails (a `ContainerSink` writes its
-  STREAM_END, MANIFEST and END records). The writer owns its sink: a constructor that throws
-  closes it.
+  STREAM_END, MANIFEST and END records); the first failure is thrown, a later one added to it as
+  suppressed. With no chunk open, it marks the last chunk FINAL-CHUNK when that chunk was
+  finalized on a sink that can patch, so the stream reads as ended cleanly. The writer owns its
+  sink: a constructor that throws closes it.
 - `MemorySink.reset()` forgets the bytes held but keeps counting offsets, so the writer goes on;
   reset between chunks.
 - Not thread-safe: one writer per thread, or synchronize around each event.
