@@ -74,7 +74,7 @@ release the failed run created.
 only** (that is the point of the split: a tag re-ships what changed in it, not every artifact at
 a shared root version):
 1. Publish that plane to Maven Central (Sonatype): shell = jafar-shell + the two backend
-   plugins; core = jafar-parser/jafar-tools + jafar-gradle-plugin (and tags go-parser/vX.Y.Z);
+   plugins; core = jafar-parser/jafar-tools/jafar-virel-writer + jafar-gradle-plugin (and tags go-parser/vX.Y.Z);
    mcp = jafar-mcp (and the `jfr-mcp` relocation POM); the llm planes = their one artifact
 2. Move only that plane's entries: open a PR with the jfr-shell-plugins.json plugin-catalog
    update (per-plugin, never a downgrade; add it to the merge queue once Maven Central serves the
@@ -222,7 +222,7 @@ If automated workflow fails, you can manually release:
 ```bash
 # 1. Publish the main artifacts (same set the workflow publishes)
 SONATYPE_USERNAME=xxx SONATYPE_PASSWORD=xxx \
-  ./gradlew :parser:shadowJar :parser:publishAllPublicationsToMavenCentralRepository :tools:shadowJar :tools:publishAllPublicationsToMavenCentralRepository :jfr-shell:shadowJar :jfr-shell:publishAllPublicationsToMavenCentralRepository :jfr-mcp:shadowJar :jfr-mcp:publishAllPublicationsToMavenCentralRepository :llm-anthropic:shadowJar :llm-anthropic:publishAllPublicationsToMavenCentralRepository
+  ./gradlew :parser:shadowJar :parser:publishAllPublicationsToMavenCentralRepository :tools:shadowJar :tools:publishAllPublicationsToMavenCentralRepository :virel-writer-java:publishAllPublicationsToMavenCentralRepository :jfr-shell:shadowJar :jfr-shell:publishAllPublicationsToMavenCentralRepository :jfr-mcp:shadowJar :jfr-mcp:publishAllPublicationsToMavenCentralRepository :llm-anthropic:shadowJar :llm-anthropic:publishAllPublicationsToMavenCentralRepository
 
 # 1b. Publish backend plugins
 ./gradlew :jfr-shell-jdk:publishAllPublicationsToMavenCentralRepository :jfr-shell-jafar:publishAllPublicationsToMavenCentralRepository --no-daemon --stacktrace
@@ -245,7 +245,7 @@ cutting its next tag.
 | Plane | Tag shape | Publishes | Cost | Branch policy |
 |---|---|---|---|---|
 | shell | `vX.Y.Z` | `jafar-shell` (fat), `jfr-shell-jdk`, `jfr-shell-jafar` | ~10 MiB | release branches (`release/X.Y._`): minor/major from the default branch, patches continue the line |
-| core | `core/vX.Y.Z` | `jafar-parser` (+parser-core/codegen), `jafar-tools`, `jafar-gradle-plugin`; tags `go-parser/vX.Y.Z` | ~1 MiB | tags from the default branch, patches included |
+| core | `core/vX.Y.Z` | `jafar-parser` (+parser-core/codegen), `jafar-tools`, `jafar-virel-writer`, `jafar-gradle-plugin`; tags `go-parser/vX.Y.Z` | ~1 MiB | tags from the default branch, patches included |
 | mcp | `mcp/vX.Y.Z` | `jafar-mcp`; `jfr-mcp`, a POM that relocates to it | ~14 MiB | tags from the default branch |
 | llm-anthropic | `llm-anthropic/vX.Y.Z` | `llm-anthropic` | ~29 MiB | tags from the default branch |
 | llm-openai | `llm-openai/vX.Y.Z` | `llm-openai` | ~0.1 MiB | tags from the default branch |

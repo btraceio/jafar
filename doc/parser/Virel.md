@@ -58,6 +58,12 @@ STREAM_END. `stream.extract()` returns a stream's bytes as stored, `decodedBytes
 When a container is parsed, incomplete chunk streams are skipped with a warning; a container with
 no complete chunk stream is an error that lists its streams.
 
+## Writing
+
+[`virel-writer-java/`](../../virel-writer-java/README.md) (`io.btrace:jafar-virel-writer`) writes
+native chunks, finalized or streaming, to a file, an output stream or memory, optionally in a
+container.
+
 ## Limits
 
 * `zstd` content encoding is not supported.
