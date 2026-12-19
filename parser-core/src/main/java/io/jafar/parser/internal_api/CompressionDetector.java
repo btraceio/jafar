@@ -1,10 +1,5 @@
 package io.jafar.parser.internal_api;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-
 /**
  * Detects well-known compression formats by inspecting the first bytes of a file.
  *
@@ -29,27 +24,6 @@ final class CompressionDetector {
       this.label = label;
       this.hint = hint;
     }
-  }
-
-  /**
-   * Reads the first four bytes of {@code path} and returns the detected compression format, or
-   * {@link Format#NONE} if none is recognised.
-   *
-   * @param path the file to inspect
-   * @return detected format
-   * @throws IOException if the file cannot be read
-   */
-  static Format detect(Path path) throws IOException {
-    byte[] magic = new byte[4];
-    int read = 0;
-    try (InputStream in = Files.newInputStream(path)) {
-      while (read < magic.length) {
-        int n = in.read(magic, read, magic.length - read);
-        if (n < 0) break;
-        read += n;
-      }
-    }
-    return detect(magic, read);
   }
 
   /**

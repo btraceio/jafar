@@ -127,7 +127,10 @@ public final class StreamingChunkParser implements AutoCloseable {
     if (closed) {
       throw new IOException("Parser is closed");
     }
-    CompressionDetector.Format fmt = CompressionDetector.detect(path);
+    // One read of the leading bytes answers both questions: compressed, and VIREL container.
+    byte[] head = new byte[8];
+    int got = readHead(path, head);
+    CompressionDetector.Format fmt = CompressionDetector.detect(head, got);
     if (fmt != CompressionDetector.Format.NONE) {
       throw new IOException(
           "JFR file is "
@@ -138,13 +141,28 @@ public final class StreamingChunkParser implements AutoCloseable {
               + path
               + ")");
     }
-    if (VirelContainer.isContainer(path)) {
+    if (VirelContainer.isContainer(head, got)) {
       parseContainer(VirelContainer.read(path), path.toString(), listener);
       return;
     }
     try (RecordingStream stream = new RecordingStream(path, contextFactory.newContext())) {
       parse(stream, listener);
     }
+  }
+
+  /** Reads up to {@code head.length} leading bytes of {@code path}; returns how many were read. */
+  private static int readHead(Path path, byte[] head) throws IOException {
+    int read = 0;
+    try (InputStream in = java.nio.file.Files.newInputStream(path)) {
+      while (read < head.length) {
+        int n = in.read(head, read, head.length - read);
+        if (n < 0) {
+          break;
+        }
+        read += n;
+      }
+    }
+    return read;
   }
 
   /** A container's chunk streams, concatenated, and where each of them ends. */

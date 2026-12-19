@@ -13,8 +13,9 @@ const chunkHeaderSize = 68
 // magicBE is "FLR\0" read as a big-endian 32 bit integer.
 const magicBE int32 = 0x464C5200
 
-// VIREL native chunks (https://github.com/btraceio/virel,
-// doc/TraceContainerFormat.md §3.9) keep the JFR header layout of offsets 4..67
+// VIREL native chunks
+// (https://github.com/btraceio/virel/blob/main/doc/TraceContainerFormat.md
+// §3.9) keep the JFR header layout of offsets 4..67
 // under the magic "VIRL" and add a 64-bit writer id. Same constants as the Java
 // parser's ChunkHeader.
 const (
@@ -218,6 +219,14 @@ func readChunkHeader(r *reader, index int, offset int64) (*ChunkHeader, error) {
 			return nil, r.err
 		}
 		h.Streaming = flagsLow&flagStreaming != 0 && h.Size == 0
+		if flagsLow&flagStreaming != 0 && !h.Streaming && h.Size > nativeHeaderSize &&
+			h.Size <= int64(len(r.data)) && h.ConstantPoolOffset == 0 {
+			// Caught mid-finalization (spec §3.9.6): the size is written, and
+			// authoritative, but the other posthoc fields, written in no fixed
+			// order, may not be yet. The last state snapshot is then found by
+			// the same walk as for a streaming chunk, within the declared size.
+			_, _, h.ConstantPoolOffset = walkEvents(r.data[:h.Size])
+		}
 		if h.Streaming || h.Size > int64(len(r.data)) {
 			// A streaming chunk's header is never patched: its extent and its
 			// last state snapshot are found by walking its size-prefixed events
@@ -241,8 +250,21 @@ func readChunkHeader(r *reader, index int, offset int64) (*ChunkHeader, error) {
 	if r.err != nil {
 		return nil, r.err
 	}
-	if headerSize := int64(h.HeaderSize()); h.Size < headerSize {
+	headerSize := int64(h.HeaderSize())
+	if h.Size < headerSize {
 		return nil, fmt.Errorf("chunk %d: size %d is smaller than the chunk header (%d bytes)", index, h.Size, headerSize)
+	}
+	// Zero is kept: an unfinished chunk has no metadata or checkpoint yet, and
+	// the code that follows the offset decides whether that is acceptable.
+	// Anything else has to point past the header and inside the chunk. Same
+	// check as the Java parser's ChunkHeader.offsetInChunk.
+	for _, o := range [...]struct {
+		what  string
+		value int64
+	}{{"constant pool", h.ConstantPoolOffset}, {"metadata", h.MetadataOffset}} {
+		if o.value != 0 && (o.value < headerSize || o.value >= h.Size) {
+			return nil, fmt.Errorf("chunk %d: %s offset %d is outside the chunk (size %d)", index, o.what, o.value, h.Size)
+		}
 	}
 	if h.Frequency <= 0 {
 		return nil, fmt.Errorf("chunk %d: invalid tick frequency %d", index, h.Frequency)

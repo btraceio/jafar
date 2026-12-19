@@ -20,14 +20,14 @@ import java.util.zip.GZIPInputStream;
  * A VIREL container ({@code VIRC} file): a header and records that frame streams of any payload
  * format side by side - native VIREL, JFR, Go traces, Perfetto, OTLP - without converting them.
  *
- * <p>This reader implements container major 0 of the VIREL draft specification
- * (https://github.com/btraceio/virel, {@code doc/TraceContainerFormat.md} §3, whose container
- * numerics are still marked PROPOSED there): it validates the header and every record by their
- * CRC-32C, recovers past damage by scanning for the next valid record, merges each stream's
- * descriptors, and extracts any stream byte-exactly. It never interprets payload bytes; the chunk
- * streams ({@code virel} and {@code jfr}) are what the Jafar parser then reads, see {@link
- * #chunkStreams()}. The manifest is not consulted: it only accelerates reading, and the records are
- * authoritative (spec §3.5).
+ * <p>This reader implements container major 0 of the VIREL draft specification (<a
+ * href="https://github.com/btraceio/virel/blob/main/doc/TraceContainerFormat.md">{@code
+ * doc/TraceContainerFormat.md}</a> §3, whose container numerics are still marked PROPOSED there):
+ * it validates the header and every record by their CRC-32C, recovers past damage by scanning for
+ * the next valid record, merges each stream's descriptors, and extracts any stream byte-exactly. It
+ * never interprets payload bytes; the chunk streams ({@code virel} and {@code jfr}) are what the
+ * Jafar parser then reads, see {@link #chunkStreams()}. The manifest is not consulted: it only
+ * accelerates reading, and the records are authoritative (spec §3.5).
  *
  * <p>The whole container is held in memory, so it must be smaller than 2 GiB.
  */
@@ -47,6 +47,9 @@ public final class VirelContainer {
 
   static final int KIND_DATA = 2;
   static final int KIND_END = 4;
+
+  /** Record kind MANIFEST (spec §3.3.1). */
+  static final int KIND_MANIFEST = 3;
 
   /** Record flags (spec §3.3). */
   static final int FLAG_STREAM_END = 1;
@@ -90,6 +93,7 @@ public final class VirelContainer {
     int flags;
     int payloadStart;
     int payloadEnd;
+    int headerSize;
     boolean truncated;
     boolean crcOk = true;
   }
@@ -168,7 +172,9 @@ public final class VirelContainer {
     }
 
     /**
-     * The stream's content encoding: {@code identity} (default), {@code gzip} or {@code zstd}.
+     * The stream's content encoding as its descriptor names it: {@code identity} (the default),
+     * {@code gzip}, {@code zstd} or another name. This reader decodes only {@code identity} and
+     * {@code gzip}; see {@link #encodingSupported()}.
      *
      * @return the encoding
      */
@@ -437,12 +443,42 @@ public final class VirelContainer {
       throw new IOException("VIREL container: header CRC mismatch");
     }
     List<Record> records = walk(headerSize);
-    boolean end = false;
-    for (Record r : records) {
-      end |= r.kind == KIND_END && !r.truncated && r.crcOk && r.payloadEnd == data.length;
-    }
-    clean = end;
+    clean = !records.isEmpty() && isEnd(records, records.size() - 1);
     collectStreams(records);
+  }
+
+  /**
+   * Whether {@code records[i]} is a valid END record (spec §3.3.1): CLOSED and intact, stream id 0,
+   * a 56-byte header and an 8-byte payload, and nothing after it. Its payload names the offset of
+   * the MANIFEST record, which immediately precedes END, or 0. The manifest is not read, so an
+   * offset that names no MANIFEST record there does not make the container unclean; it is reported
+   * in {@link #errors()}, as the spec asks of a manifest that disagrees with the records (§3.5).
+   */
+  private boolean isEnd(List<Record> records, int i) {
+    Record r = records.get(i);
+    if (r.kind != KIND_END
+        || r.truncated
+        || !r.crcOk
+        || r.streamId != 0
+        || r.headerSize != RECORD_HEADER
+        || r.payloadEnd - r.payloadStart != 8
+        || r.payloadEnd != data.length) {
+      return false;
+    }
+    long manifest = ByteBuffer.wrap(data).getLong(r.payloadStart);
+    if (manifest != 0) {
+      Record prior = i > 0 ? records.get(i - 1) : null;
+      if (prior == null || prior.kind != KIND_MANIFEST || prior.offset != manifest) {
+        errors.add(
+            "END record @"
+                + r.offset
+                + " names a MANIFEST record @"
+                + manifest
+                + ", but the record before it is "
+                + (prior == null ? "none" : "kind " + prior.kind + " @" + prior.offset));
+      }
+    }
+    return true;
   }
 
   /**
@@ -474,8 +510,11 @@ public final class VirelContainer {
    * @param head the leading bytes of a file
    * @param length how many of them are valid
    * @return {@code true} for a VIREL container
+   * @throws IllegalArgumentException if {@code length} is negative or larger than {@code
+   *     head.length}
    */
   public static boolean isContainer(byte[] head, int length) {
+    checkLength(head, length);
     if (length < SIGNATURE.length) {
       return false;
     }
@@ -485,6 +524,13 @@ public final class VirelContainer {
       }
     }
     return true;
+  }
+
+  private static void checkLength(byte[] bytes, int length) {
+    if (length < 0 || length > bytes.length) {
+      throw new IllegalArgumentException(
+          "length " + length + " is outside the array of " + bytes.length + " byte(s)");
+    }
   }
 
   /**
@@ -532,12 +578,16 @@ public final class VirelContainer {
   /**
    * Reads a container held in memory.
    *
-   * @param data the container's bytes; not copied
+   * @param data the container's bytes; used in place when {@code length == data.length}, otherwise
+   *     the first {@code length} bytes are copied
    * @param length how many of them belong to the container
    * @return the container
    * @throws IOException if the bytes are not a container, or of an unsupported container major
+   * @throws IllegalArgumentException if {@code length} is negative or larger than {@code
+   *     data.length}
    */
   public static VirelContainer read(byte[] data, int length) throws IOException {
+    checkLength(data, length);
     return new VirelContainer(length == data.length ? data : java.util.Arrays.copyOf(data, length));
   }
 
@@ -571,14 +621,19 @@ public final class VirelContainer {
   /**
    * Byte ranges {@code [first, next)} that recovery skipped because no valid record started there.
    *
-   * @return the damaged spans
+   * @return the damaged spans; each call returns new arrays
    */
   public List<long[]> damagedSpans() {
-    return Collections.unmodifiableList(damaged);
+    List<long[]> out = new ArrayList<>(damaged.size());
+    for (long[] span : damaged) {
+      out.add(span.clone());
+    }
+    return Collections.unmodifiableList(out);
   }
 
   /**
-   * Problems found with records (payload CRC mismatches).
+   * Problems found with records (payload CRC mismatches, an END record whose manifest offset names
+   * no MANIFEST record), each listed once.
    *
    * @return the problems, in file order
    */
@@ -607,7 +662,9 @@ public final class VirelContainer {
 
   /**
    * The streams whose payload is a chunk stream the Jafar parser reads: format {@code virel} (VIRL
-   * native chunks) or {@code jfr}, in stream id order.
+   * native chunks) or {@code jfr} with {@code stream} record framing, in stream id order. A stream
+   * of either format with {@code message} framing is left out: each of its DATA records is a
+   * separate document, not part of one chunk stream.
    *
    * @return the chunk streams
    */
@@ -652,14 +709,16 @@ public final class VirelContainer {
     while (p < data.length) {
       Record r = recordAt(p);
       if (r == null) {
+        // The record recovery re-attaches at is the one the scan found: reading it again would
+        // check its payload CRC, and report a mismatch, a second time.
         long q = p + 1;
-        while ((q = nextMagic(q)) >= 0 && recordAt(q) == null) {
+        while ((q = nextMagic(q)) >= 0 && (r = recordAt(q)) == null) {
           q++;
         }
-        long next = q >= 0 ? q : data.length;
-        damaged.add(new long[] {p, next});
-        p = next;
-        continue;
+        damaged.add(new long[] {p, q >= 0 ? q : data.length});
+        if (r == null) {
+          break;
+        }
       }
       out.add(r);
       p = r.payloadEnd;
@@ -729,6 +788,7 @@ public final class VirelContainer {
     if (headerSize < RECORD_HEADER || (long) p + headerSize > data.length) {
       return null;
     }
+    r.headerSize = headerSize;
     r.payloadStart = p + headerSize;
     if (state == STATE_CLOSED) {
       // The dynamic CRC covers bytes 20..51 as written with state = CLOSED.

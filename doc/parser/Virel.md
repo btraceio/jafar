@@ -1,6 +1,8 @@
 # Reading VIREL recordings
 
-[VIREL](https://github.com/btraceio/virel) (spec: `doc/TraceContainerFormat.md`, draft 0.1) defines
+[VIREL](https://github.com/btraceio/virel) (spec:
+[`doc/TraceContainerFormat.md`](https://github.com/btraceio/virel/blob/main/doc/TraceContainerFormat.md),
+draft 0.1) defines
 two file kinds. Jafar reads both, in the Java parser (typed and untyped), the jfr-shell, and the Go
 untyped parser. Nothing has to be configured: the parser tells them apart from JFR by their magic.
 
@@ -47,12 +49,19 @@ A native chunk is the JFR chunk grammar with these differences (spec §3.9, §4)
   left out. A warning is logged (Go: `Parser.Diagnostics`). Unlike a JFR chunk the JVM is still
   writing, such a chunk is not reported through `onUnfinishedChunk` (Go: `UnfinishedChunk()`).
 * **Chunk-relative ticks**: event tick values count from the chunk start, so
-  `ChunkInfo.asEpochNanos` converts them against `startNanos` with no `startTicks` bias.
+  `Control.ChunkInfo.asEpochNanos` converts them against `startNanos` with no `startTicks` bias.
 * **Metadata**: the metadata event names its encoding; only encoding 0 (xml-v2) is read. The
   string type `virel.String` is read as `java.lang.String`. A `constantPool` attribute marks a
   pooled field whatever its value; pooled string fields keep their string encoding.
 * **State snapshots** (checkpoints): the flag byte (FLUSH, TYPE_SUMMARY_PRESENT) is honoured and
   the type summary skipped. A chunk may have no snapshot. Pool key 0 is null.
+* **Mid-finalization** (spec §3.9.6): a chunk whose size is written while its STREAMING flag is
+  still set and its last-snapshot offset is still 0 has its last state snapshot found by walking
+  its events, as for a streaming chunk, so its pools are read.
+* **Unresolved pool references** (spec §4.4): in a native chunk, a reference to a pool key no state
+  snapshot defines - for example one defined in the lost tail of a cut chunk - reads as null and
+  is reported, once per pool, as a warning (Go: `Parser.Diagnostics`); it does not fail the parse.
+  String references that do not resolve stay an error, as in JFR chunks.
 * **`BYTES` string encoding** (tag 6): read as a string with one char per byte (ISO-8859-1), so
   `getBytes(StandardCharsets.ISO_8859_1)` gives the bytes back.
 
@@ -74,10 +83,17 @@ Hostile or damaged input is bounded:
 * `decodedBytes()` stops with an error once gzip output passes 1 GiB, or the system property
   `jafar.virel.maxDecodedBytes` (Go: the variable `MaxDecodedBytes`); `decodedBytes(limit)` (Go:
   `DecodedBytesLimit`) takes the limit as an argument.
+* A length outside the array passed to `isContainer(byte[], int)` or `read(byte[], int)` is an
+  `IllegalArgumentException`.
 * An OPEN record is valid only as the last record (spec §3.7). One with a valid record header after
   it is damage: recovery re-attaches at that header and the span is in `damagedSpans()`. A
   container stored as the payload of a trailing OPEN record would look the same and is read as
   damage too.
+
+A container is cleanly closed (`clean()`, Go: `Clean`) when its last record is a valid END record:
+CLOSED and intact, stream id 0, a 56-byte header and an 8-byte payload (spec §3.3.1). An END whose
+manifest offset names no MANIFEST record right before it still closes the container; the
+disagreement is listed in `errors()` (Go: `Errors`), where every problem is listed once.
 
 When a container is parsed, each chunk is read within the stream that holds it: an unterminated
 streaming chunk at the end of one stream ends there instead of running into the next. Incomplete

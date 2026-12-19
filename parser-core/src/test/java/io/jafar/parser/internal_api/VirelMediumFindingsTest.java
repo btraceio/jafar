@@ -2,6 +2,7 @@ package io.jafar.parser.internal_api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -109,5 +110,28 @@ class VirelMediumFindingsTest {
     assertFalse(MutableMetadataLookup.isNativeChunk(context));
     ((MutableMetadataLookup) context.getMetadataLookup()).setNativeChunk(true);
     assertTrue(MutableMetadataLookup.isNativeChunk(context));
+  }
+
+  /**
+   * In a native chunk, a pool reference that does not resolve is reported once per pool and reads
+   * as null without failing the parse (VIREL spec §3.9.4, §4.4); key 0 is null and is not reported.
+   * A JFR chunk reports nothing. (A low finding of the same review.)
+   */
+  @Test
+  void unresolvedNativeReferenceIsReported() {
+    for (boolean nativeChunk : new boolean[] {true, false}) {
+      for (boolean asMap : new boolean[] {true, false}) {
+        ParserContext context = new UntypedParserContextFactory().newContext();
+        ((MutableMetadataLookup) context.getMetadataLookup()).setNativeChunk(nativeChunk);
+        RecordingStream stream =
+            new RecordingStream(
+                new BufferedRecordingStreamReader(CustomByteBuffer.wrap(new byte[16])), context);
+        MutableConstantPool pool = new MutableConstantPool(stream, 42, 0);
+        for (long id : new long[] {0, 7, 8}) {
+          assertNull(asMap ? pool.getAsMap(id) : pool.get(id));
+          assertEquals(nativeChunk && id != 0, pool.unresolvedReported(), "id " + id);
+        }
+      }
+    }
   }
 }
