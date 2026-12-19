@@ -54,7 +54,9 @@ public interface VirelSink extends Closeable {
 
   /**
    * An open file channel, written from its current position. Takes finalized and streaming chunks;
-   * {@link #close()} leaves the channel open.
+   * {@link #close()} leaves the channel open. Not a channel opened with {@code APPEND}: where
+   * positional writes go on such a channel is system-dependent ({@link FileChannel#write(
+   * java.nio.ByteBuffer, long)}), so finalized headers could land at the end of the file.
    */
   static VirelSink channel(FileChannel channel) throws IOException {
     return new FileSink(channel, false);
@@ -68,8 +70,13 @@ public interface VirelSink extends Closeable {
     return new StreamSink(out);
   }
 
-  /** A growing in-memory buffer. Takes finalized and streaming chunks. */
+  /** A growing in-memory buffer (64 KiB at first). Takes finalized and streaming chunks. */
   static MemorySink memory() {
     return new MemorySink(64 * 1024);
+  }
+
+  /** A growing in-memory buffer of {@code initialCapacity} bytes at first (at least 256). */
+  static MemorySink memory(int initialCapacity) {
+    return new MemorySink(initialCapacity);
   }
 }

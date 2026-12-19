@@ -1,17 +1,23 @@
 package io.jafar.virel;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.zip.Checksum;
 
 /**
  * Frames everything written to it as one stream of a VIREL container ({@code .virc}, spec section
  * 3).
  *
  * <p>It writes the 32-byte container header and a STREAM record with the stream's descriptor on
- * creation, then one DATA record per {@link #write}: a {@link VirelWriter} writes once per flush,
- * so its buffer size sets the record size. {@link #finish()} (or {@link #close()}) writes an empty
- * DATA record with STREAM_END and the END record. Every record is CLOSED and carries its payload
- * CRC-32C; a container cut short keeps every record before the cut.
+ * creation, then a DATA record per {@link #write}. A {@link VirelWriter} hands a chunk that fits
+ * its buffer over in one write, so it becomes one DATA record (spec 3.4.3: "one chunk" per record);
+ * a larger chunk is split at event boundaries. The record that starts a chunk is marked RESYNC, and
+ * records carry the chunk's start time and, on its last record, its end time, when the writer knows
+ * them. {@link #finish()} (or {@link #close()}) writes an empty DATA record with STREAM_END, a
+ * MANIFEST (one stream, no record index) and the END record naming it. Every record is CLOSED,
+ * written to the inner sink in one write, and carries its payload CRC-32C; a container cut short
+ * keeps every record before the cut. The bytes are those the Rust writer ({@code virel-writer/})
+ * writes for the same chunks.
  *
  * <p>A container is append only: it takes streaming chunks only ({@link #canPatch()} is false).
  */
@@ -21,66 +27,108 @@ public final class ContainerSink implements VirelSink {
   private static final int RECORD_HEADER = 56;
   private static final int KIND_STREAM = 1;
   private static final int KIND_DATA = 2;
+  private static final int KIND_MANIFEST = 3;
   private static final int KIND_END = 4;
   private static final int F_STREAM_END = 1;
   private static final int F_PAYLOAD_CRC = 2;
+  private static final int F_RESYNC = 8;
 
   private final VirelSink inner;
   private final int streamId;
-  private final byte[] header = new byte[RECORD_HEADER];
+  private final Checksum crc = Crc32c.create();
+
+  /** The record being written: header, then payload; one write to {@link #inner}. */
+  private byte[] scratch = new byte[RECORD_HEADER + 1024];
+
   private int sequence;
   private boolean finished;
+  private long offset; // container-relative offset of the next record
+  private long payloadBytes;
+  private boolean resync;
+  private long recordStart;
+  private long recordEnd;
+  private long streamStart;
+  private long streamEnd;
+  private boolean timesKnown = true;
 
-  /** Writes the container header and the STREAM record to {@code inner}. */
+  /**
+   * Writes the container header and the STREAM record to {@code inner}. If that fails, {@code
+   * inner} is closed.
+   */
   public ContainerSink(VirelSink inner, ContainerOptions options) throws IOException {
+    if (inner == null || options == null) {
+      throw new NullPointerException(inner == null ? "inner" : "options");
+    }
     this.inner = inner;
     this.streamId = options.streamId;
-    byte[] h = new byte[CONTAINER_HEADER];
-    System.arraycopy(SIGNATURE, 0, h, 0, SIGNATURE.length);
-    // major 0, minor 0 at 8..12
-    Bytes.putShort(h, 12, CONTAINER_HEADER);
-    Bytes.putLong(h, 16, options.containerId);
-    Bytes.putInt(h, 28, Crc32c.of(h, 0, 28));
-    inner.write(h, 0, h.length);
-
-    // descriptor: count, then (varint length, key, varint length, value)*
-    VarBytes d = new VarBytes(64);
-    int count = options.label == null ? 1 : 2;
-    d.putVarint(count);
-    d.putString("format");
-    d.putString(options.format);
-    if (options.label != null) {
-      d.putString("label");
-      d.putString(options.label);
+    boolean ok = false;
+    try {
+      // descriptor: count, then (varint length, key, varint length, value)*
+      byte[] format = Bytes.utf8(options.format);
+      byte[] label = options.label == null ? null : Bytes.utf8(options.label);
+      int max = 9 + 9 + 6 + 9 + format.length + (label == null ? 0 : 9 + 5 + 9 + label.length);
+      byte[] d = new byte[CONTAINER_HEADER + RECORD_HEADER + max];
+      int p = CONTAINER_HEADER + RECORD_HEADER;
+      p = Bytes.putVarint(d, p, label == null ? 1 : 2);
+      p = string(d, p, Bytes.utf8("format"));
+      p = string(d, p, format);
+      if (label != null) {
+        p = string(d, p, Bytes.utf8("label"));
+        p = string(d, p, label);
+      }
+      int len = p - CONTAINER_HEADER - RECORD_HEADER;
+      System.arraycopy(SIGNATURE, 0, d, 0, SIGNATURE.length);
+      // major 0, minor 0 at 8..12
+      Bytes.putShort(d, 12, CONTAINER_HEADER);
+      Bytes.putLong(d, 16, options.containerId);
+      Bytes.putInt(d, 28, crc(d, 0, 28));
+      header(d, CONTAINER_HEADER, KIND_STREAM, options.streamId, 0, 0, len, 0, 0);
+      inner.write(d, 0, p); // the container header and the STREAM record, as one write
+      offset = p;
+      ok = true;
+    } finally {
+      if (!ok) {
+        inner.close();
+      }
     }
-    record(KIND_STREAM, options.streamId, 0, 0, d.buf, 0, d.len);
   }
 
-  private void record(int kind, int stream, int seq, int flags, byte[] payload, int off, int len)
-      throws IOException {
-    byte[] h = header;
-    h[0] = 'V';
-    h[1] = 'R';
-    h[2] = 'E';
-    h[3] = 'C';
-    Bytes.putShort(h, 4, kind);
-    Bytes.putShort(h, 6, RECORD_HEADER);
-    Bytes.putInt(h, 8, stream);
-    Bytes.putInt(h, 12, seq);
-    Bytes.putInt(h, 16, Crc32c.of(h, 0, 16));
-    h[20] = 0; // state CLOSED
-    h[21] = (byte) (flags | F_PAYLOAD_CRC);
-    h[22] = 0;
-    h[23] = 0;
-    Bytes.putLong(h, 24, len);
-    Bytes.putLong(h, 32, 0); // t0 unknown
-    Bytes.putLong(h, 40, 0); // t1 unknown
-    Bytes.putInt(h, 48, Crc32c.of(payload, off, len));
-    Bytes.putInt(h, 52, Crc32c.of(h, 20, 32));
-    inner.write(h, 0, RECORD_HEADER);
-    if (len > 0) {
-      inner.write(payload, off, len);
-    }
+  private static int string(byte[] d, int p, byte[] s) {
+    p = Bytes.putVarint(d, p, s.length);
+    System.arraycopy(s, 0, d, p, s.length);
+    return p + s.length;
+  }
+
+  private int crc(byte[] b, int off, int len) {
+    crc.reset();
+    crc.update(b, off, len);
+    return (int) crc.getValue();
+  }
+
+  /**
+   * A CLOSED record header at {@code at}, before its {@code len}-byte payload (spec 3.3): static
+   * part with its CRC, dynamic part with its CRC.
+   */
+  private void header(
+      byte[] h, int at, int kind, int stream, int seq, int flags, int len, long t0, long t1) {
+    h[at] = 'V';
+    h[at + 1] = 'R';
+    h[at + 2] = 'E';
+    h[at + 3] = 'C';
+    Bytes.putShort(h, at + 4, kind);
+    Bytes.putShort(h, at + 6, RECORD_HEADER);
+    Bytes.putInt(h, at + 8, stream);
+    Bytes.putInt(h, at + 12, seq);
+    Bytes.putInt(h, at + 16, crc(h, at, 16));
+    h[at + 20] = 0; // state CLOSED
+    h[at + 21] = (byte) (flags | F_PAYLOAD_CRC);
+    h[at + 22] = 0;
+    h[at + 23] = 0;
+    Bytes.putLong(h, at + 24, len);
+    Bytes.putLong(h, at + 32, t0); // 0 = unknown
+    Bytes.putLong(h, at + 40, t1);
+    Bytes.putInt(h, at + 48, crc(h, at + RECORD_HEADER, len));
+    Bytes.putInt(h, at + 52, crc(h, at + 20, 32));
   }
 
   private void data(byte[] b, int off, int len, int flags) throws IOException {
@@ -90,13 +138,52 @@ public final class ContainerSink implements VirelSink {
     if (sequence == -1) {
       throw new IllegalStateException("VIREL container: record sequence exhausted");
     }
-    record(KIND_DATA, streamId, sequence, flags, b, off, len);
+    if (resync && len > 0) {
+      flags |= F_RESYNC;
+      resync = false;
+    }
+    long t0 = len > 0 ? recordStart : 0;
+    long t1 = len > 0 ? recordEnd : 0;
+    if (scratch.length < RECORD_HEADER + len) {
+      scratch = Arrays.copyOf(scratch, RECORD_HEADER + len);
+    }
+    System.arraycopy(b, off, scratch, RECORD_HEADER, len);
+    header(scratch, 0, KIND_DATA, streamId, sequence, flags, len, t0, t1);
+    inner.write(scratch, 0, RECORD_HEADER + len);
     sequence++;
+    offset += RECORD_HEADER + len;
+    payloadBytes += len;
+    if (t1 != 0) {
+      recordEnd = 0; // the chunk ended with this record
+    }
+  }
+
+  /** A chunk starts: its first record is marked RESYNC and records carry its start time. */
+  void chunkStart(long startNanos) {
+    resync = true;
+    recordStart = startNanos;
+    recordEnd = 0;
+    if (startNanos == 0) {
+      timesKnown = false;
+    } else if (streamStart == 0 || startNanos < streamStart) {
+      streamStart = startNanos;
+    }
+  }
+
+  /** The chunk ends with the next record, which carries its end time (0: unknown). */
+  void chunkEnd(long endNanos) {
+    recordEnd = endNanos;
+    if (endNanos == 0) {
+      timesKnown = false;
+    } else if (endNanos > streamEnd) {
+      streamEnd = endNanos;
+    }
   }
 
   /** Writes one DATA record holding these bytes (none for an empty write). */
   @Override
   public void write(byte[] b, int off, int len) throws IOException {
+    Bytes.checkRange(b, off, len);
     if (len > 0) {
       data(b, off, len, 0);
     }
@@ -108,56 +195,51 @@ public final class ContainerSink implements VirelSink {
   }
 
   /**
-   * Ends the stream (an empty DATA record with STREAM_END) and the container (an END record without
-   * a manifest). Nothing may be written afterwards. Repeated calls do nothing.
+   * Ends the stream (an empty DATA record with STREAM_END) and the container (a MANIFEST, then the
+   * END record naming it). Nothing may be written afterwards. Repeated calls do nothing.
    */
   public void finish() throws IOException {
     if (finished) {
       return;
     }
-    data(new byte[0], 0, 0, F_STREAM_END);
+    data(scratch, 0, 0, F_STREAM_END);
     finished = true;
-    byte[] end = new byte[8]; // manifest offset: none
-    record(KIND_END, 0, 0, 0, end, 0, end.length);
+    // manifest (spec 3.5): one stream, no record index
+    long t0 = timesKnown ? streamStart : 0;
+    long t1 = timesKnown ? streamEnd : 0;
+    byte[] m = new byte[RECORD_HEADER + 10 * 9 + RECORD_HEADER + 8];
+    int p = RECORD_HEADER;
+    long[] fields = {
+      1, // version
+      1, // stream count
+      streamId & 0xFFFFFFFFL,
+      CONTAINER_HEADER, // the stream's STREAM record
+      sequence & 0xFFFFFFFFL, // DATA records, the STREAM_END one included
+      payloadBytes,
+      t0,
+      t1,
+      1, // ENDED
+      0 // no record index
+    };
+    for (long v : fields) {
+      p = Bytes.putVarint(m, p, v);
+    }
+    int n = p - RECORD_HEADER;
+    header(m, 0, KIND_MANIFEST, 0, 0, 0, n, 0, 0);
+    Bytes.putLong(m, p + RECORD_HEADER, offset); // END payload: the manifest's offset
+    header(m, p, KIND_END, 0, 0, 0, 8, 0, 0);
+    inner.write(m, 0, p + RECORD_HEADER + 8);
+    offset += p + RECORD_HEADER + 8;
     inner.flush();
   }
 
-  /** {@link #finish()}, then closes the inner sink. */
+  /** {@link #finish()}, then closes the inner sink (also when finishing fails). */
   @Override
   public void close() throws IOException {
     try {
       finish();
     } finally {
       inner.close();
-    }
-  }
-
-  /** A growing byte buffer for the descriptor. */
-  private static final class VarBytes {
-    byte[] buf;
-    int len;
-
-    VarBytes(int cap) {
-      buf = new byte[cap];
-    }
-
-    void ensure(int n) {
-      if (len + n > buf.length) {
-        buf = java.util.Arrays.copyOf(buf, Math.max(buf.length * 2, len + n));
-      }
-    }
-
-    void putVarint(long v) {
-      ensure(9);
-      len = Bytes.putVarint(buf, len, v);
-    }
-
-    void putString(String s) {
-      byte[] b = s.getBytes(StandardCharsets.UTF_8);
-      putVarint(b.length);
-      ensure(b.length);
-      System.arraycopy(b, 0, buf, len, b.length);
-      len += b.length;
     }
   }
 }

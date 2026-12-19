@@ -42,6 +42,8 @@ def j21LauncherProvider = javaToolchains.launcherFor { languageVersion = JavaLan
 test {
     javaLauncher.set(j21LauncherProvider)
     useJUnitPlatform()
+    // anEventOverTheSizeLimitIsDropped holds a 256 MiB event and the buffer it grows
+    maxHeapSize = '1g'
 }
 
 group = 'io.btrace'
@@ -50,4 +52,8 @@ description = 'Writer for VIREL recordings (native chunks and containers)'
 
 mavenPublishing {
     coordinates('io.btrace', libraryName, version.toString())
+    pom {
+        // the root build names POMs after the project; this one is published as jafar-virel-writer
+        name = libraryName
+    }
 }

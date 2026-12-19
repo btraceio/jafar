@@ -26,8 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Gradle build; CI reads its output back with the Go parser. See `virel-writer/README.md`.
 - **VIREL writer for Java (`io.btrace:jafar-virel-writer`, `virel-writer-java/`).** Writes VIREL
   native chunks, finalized or streaming, to a file, an output stream (socket, pipe) or memory,
-  optionally in a VIRC container. Java 8, no dependencies, no allocation per event; released on the
-  core plane. See `virel-writer-java/README.md`.
+  optionally in a VIRC container. Java 8, no dependencies, no allocation per event (non-ASCII
+  strings included); byte-identical to the Rust writer for the same calls, containers included;
+  released on the core plane. See `virel-writer-java/README.md`.
 - **VIREL recordings.** The parsers read [VIREL](https://github.com/btraceio/virel) native chunk
   streams (`.virl`, magic `VIRL`: 76-byte header, streaming chunks ended by `END_OF_PARTITION`,
   chunk-relative ticks, `BYTES` strings, state-snapshot flags) and VIREL containers (`.virc`), whose

@@ -7,22 +7,25 @@ Jafar's parsers read what it writes.
 
 The native counterpart is [`virel-writer/`](../virel-writer/README.md) (Rust, C ABI). For the same
 calls both write the same bytes. `Demo` in the tests writes the four recordings that
-`virel-writer/examples/demo.c` writes, and the plain files are byte-identical. In a container only
-the record boundaries differ, because each writer hands bytes over at different points.
+`virel-writer/examples/demo.c` writes, and all four, the container included, are byte-identical
+(`RustParityTest`; CI checks that its fixtures are what the Rust demo writes).
 
 ## Shapes
 
 | Sink | Finalized chunks | Streaming chunks |
 |---|---|---|
 | `VirelSink.file(path)`, `VirelSink.channel(fileChannel)` | yes: the header is filled in at `endChunk` | yes |
-| `VirelSink.memory()` (`MemorySink`) | yes | yes |
+| `VirelSink.memory()`, `VirelSink.memory(capacity)` (`MemorySink`) | yes | yes |
 | `VirelSink.stream(outputStream)` (socket, pipe, compressor) | no: `beginChunk` throws | yes |
-| `new ContainerSink(sink, options)` (VIRC around any sink) | no | yes: one DATA record per flush |
+| `new ContainerSink(sink, options)` (VIRC around any sink) | no | yes: one DATA record per chunk that fits the buffer, RESYNC on its first record, a MANIFEST before END |
 
-A streaming chunk's header is written once with size 0. Readers find its end by walking to its
-END_OF_PARTITION event, so a live reader can follow it. `flush()` hands the buffered events to the
-sink and flushes it. On a sink that can patch, `endChunk(duration, true, ...)` finalizes a
-streaming chunk too.
+Every chunk's header is first written in the streaming state, with size 0. Readers find a
+streaming chunk's end by walking to its END_OF_PARTITION event, so a live reader can follow it,
+and a chunk cut short by a crash stays readable. A finalized chunk gets its size, last snapshot,
+duration and FINAL-CHUNK patched in when it ends, and STREAMING cleared last (spec section
+3.9.6). `flush()` hands the buffered events to the sink and flushes it. On a sink that can patch,
+`endChunk(duration, true, ...)` finalizes a streaming chunk too. A channel opened with `APPEND`
+is not patchable: where positional writes go there is system-dependent.
 
 ## Use
 
@@ -40,28 +43,39 @@ try (VirelWriter w = new VirelWriter(VirelSink.file(Paths.get("app.virl")))) {
       .startTicks(start)
       .build());                               // ticks are nanoseconds by default
   w.beginEvent(100).putLong(System.nanoTime() - start).putLong(1200).putStringRef(1).endEvent();
-  w.beginSnapshot(false).beginPool(2).poolEntry(1).putString("/index.html").endSnapshot();
-  w.endChunk(System.nanoTime() - start);
+  w.beginSnapshot(System.nanoTime() - start, false)  // ticks, like events
+      .beginPool(2).poolEntry(1).putString("/index.html").endSnapshot();
+  w.endChunk(System.nanoTime() - start, true, true);  // finalized, the final chunk
 }
 ```
 
 - Types are declared before the chunk that uses them, and apply to every later chunk. Primitives
   are types without fields, named as in JFR (`long`, `int`, `boolean`, `double`, ...). Event types
   have super type `jdk.jfr.Event` (`defineEvent`). `virel.eos` (END_OF_PARTITION, id 8) is
-  declared for you.
+  declared for you. A type id is declared once; a field may name a type declared later, but every
+  field's type must be declared when a chunk starts; events and pools of undeclared types are
+  refused. A declaration that throws changes nothing.
 - Fields are written in declaration order. `putLong` covers every integral type.
-  - `putString` writes an inline string.
+  - `putString` writes an inline string as UTF-8 (an unpaired surrogate as U+FFFD).
   - `putStringRef` and `putRef` write pool keys; 0 means null.
   - `putBytes` writes VIREL BYTES (string tag 6).
 - Pool entries (state snapshots) may follow the events that cite them, within the same chunk.
 - Errors:
   - A sink failure is an `IOException`.
   - A call out of sequence is an `IllegalStateException`. Examples: an event outside a chunk, a
-    type declared inside one, a finalized chunk on a sink that cannot patch.
-  - A bad value is an `IllegalArgumentException`. Examples: a duplicate type id, pool key 0, an
-    event over 256 MiB, which is dropped.
+    type declared inside one, a field value outside an event or pool entry, a chunk after the
+    final one, a finalized chunk on a sink that cannot patch, any call after `close()`.
+  - A bad value is an `IllegalArgumentException`. Examples: a duplicate or undeclared type id,
+    pool key 0, an event over 256 MiB, which is dropped.
+  - A value that throws is checked before any of its bytes are written: the event stays as it
+    was. `endChunk` retried after a sink failure does not write END_OF_PARTITION twice.
+- `FINAL-CHUNK` (`endChunk(d, finalize, true)`) goes on the last chunk only.
 - `close()` drops an unfinished event or snapshot, ends an open chunk as the final chunk with
-  duration 0, and closes the sink (a `ContainerSink` writes its STREAM_END and END records).
+  duration 0, and closes the sink, also when ending the chunk fails (a `ContainerSink` writes its
+  STREAM_END, MANIFEST and END records). The writer owns its sink: a constructor that throws
+  closes it.
+- `MemorySink.reset()` forgets the bytes held but keeps counting offsets, so the writer goes on;
+  reset between chunks.
 - Not thread-safe: one writer per thread, or synchronize around each event.
 
 ## Cost
@@ -69,10 +83,14 @@ try (VirelWriter w = new VirelWriter(VirelSink.file(Paths.get("app.virl")))) {
 Measured on a 2.1 GHz Xeon, JDK 25, in a single thread, into a sink that discards the bytes. Not
 checked by CI.
 
-- 9.5–11 ns per event with three longs and a pooled string. That is 20 million events per round
-  over six rounds, at 19.9 bytes per event.
-- No allocation per event, except for a string with non-ASCII characters. After warm-up, 10
-  million events with an inline ASCII string allocated 0 bytes (`ThreadMXBean.getThreadAllocatedBytes`).
+- 10–15 ns per event with three longs and a pooled string: 20 million events per round, six
+  rounds after two of warm-up, three JVMs. The version before the type and frame checks measured
+  9.6–13 ns in the same session; the ranges overlap.
+- No allocation per event, non-ASCII strings included: after warm-up, 1000 events with a
+  non-ASCII inline string allocate under 1 KiB in total (`ThreadMXBean.getThreadAllocatedBytes`,
+  checked by a test).
+- Container records: CRC-32C is `java.util.zip.CRC32C` on Java 9 and later, a slice-by-8 table
+  on Java 8.
 
 The buffer (64 KiB by default, `new VirelWriter(sink, bufferSize)`) sets how often the sink is
 written. An event larger than the buffer grows it.
@@ -83,5 +101,7 @@ written. An event larger than the buffer grows it.
 ./gradlew :virel-writer-java:test
 ```
 
-The tests write every shape and read it back with parser-core. They also check the header fields,
-the backward snapshot chain, and the container records and CRC-32C.
+The tests write every shape and read it back with parser-core. They also check the header fields
+and the order of the header patches, the backward snapshot chain, the container records (RESYNC,
+times, MANIFEST, END) and CRC-32C, the API contract (undeclared types, values outside a frame,
+closing), and byte parity with the Rust writer.

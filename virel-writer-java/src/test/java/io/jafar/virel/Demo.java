@@ -19,8 +19,9 @@ import java.nio.file.Path;
  *
  * <p>Each chunk: events {@code demo.event} (sequence i, startTime 1000 + 10i, label key i % 4 with
  * 0 = null, note BYTES {0x01, 0xff} when i % 3 == 0 else "inline"); then one snapshot defining
- * labels 1..3, methods main and work, and stack 7 (work@13, main@5), after the events that cite it;
- * then two {@code demo.sample} events citing stack 7.
+ * labels 1..3, methods main and work, and stack 7 (work@13, main@5), after the events that cite it,
+ * at tick 1000 + 10n; then two {@code demo.sample} events citing stack 7. FINAL-CHUNK on each
+ * recording's last chunk.
  */
 final class Demo {
   static final long T_LONG = 100;
@@ -61,7 +62,8 @@ final class Demo {
     w.defineEvent("virel.eos", VirelWriter.TYPE_END_OF_PARTITION);
   }
 
-  static void chunk(VirelWriter w, boolean streaming, int n, long startNanos) throws IOException {
+  static void chunk(VirelWriter w, boolean streaming, int n, long startNanos, boolean last)
+      throws IOException {
     w.beginChunk(
         ChunkOptions.builder()
             .startNanos(startNanos)
@@ -80,7 +82,7 @@ final class Demo {
       w.endEvent();
     }
     // defined after the events that cite it: a forward reference within the chunk
-    w.beginSnapshot(false).beginPool(T_STRING);
+    w.beginSnapshot(1000 + n * 10L, false).beginPool(T_STRING);
     for (int k = 1; k <= 3; k++) {
       w.poolEntry(k).putString("label-" + k);
     }
@@ -93,26 +95,26 @@ final class Demo {
     for (int i = 0; i < 2; i++) {
       w.beginEvent(T_SAMPLE).putLong(5000 + i).putRef(7).endEvent();
     }
-    w.endChunk(123456, !streaming, true);
+    w.endChunk(123456, !streaming, last);
   }
 
   /** Writes the four files into {@code dir}. */
   static void writeAll(Path dir) throws IOException {
     try (VirelWriter w = new VirelWriter(VirelSink.file(dir.resolve("fin.virl")))) {
       define(w);
-      chunk(w, false, 50, 1700000000000000000L);
-      chunk(w, false, 30, 1700000001000000000L);
+      chunk(w, false, 50, 1700000000000000000L, false);
+      chunk(w, false, 30, 1700000001000000000L, true);
     }
     try (OutputStream out = Files.newOutputStream(dir.resolve("stream.virl"));
         VirelWriter w = new VirelWriter(VirelSink.stream(out))) {
       define(w);
-      chunk(w, true, 40, 1700000002000000000L);
+      chunk(w, true, 40, 1700000002000000000L, true);
     }
     MemorySink mem = VirelSink.memory();
     try (VirelWriter w = new VirelWriter(mem)) {
       define(w);
-      chunk(w, true, 20, 1700000003000000000L);
-      chunk(w, false, 10, 1700000004000000000L);
+      chunk(w, true, 20, 1700000003000000000L, false);
+      chunk(w, false, 10, 1700000004000000000L, true);
     }
     Files.write(dir.resolve("mem.virl"), mem.toByteArray());
     ContainerOptions c =
@@ -120,8 +122,8 @@ final class Demo {
     try (VirelWriter w =
         new VirelWriter(new ContainerSink(VirelSink.file(dir.resolve("cont.virc")), c))) {
       define(w);
-      chunk(w, true, 15, 1700000005000000000L);
-      chunk(w, true, 5, 1700000006000000000L);
+      chunk(w, true, 15, 1700000005000000000L, false);
+      chunk(w, true, 5, 1700000006000000000L, true);
     }
   }
 

@@ -193,6 +193,9 @@ jobs:
         if: needs.prepare.outputs.plane == 'core'
         run: |
           ./gradlew :parser-core:publishToMavenLocal :parser-codegen:publishToMavenLocal :parser:publishToMavenLocal --no-daemon --stacktrace
+          # a dry run of the plane's newest artifact before anything reaches Central, so a broken
+          # publication fails here instead of after the parser is published
+          ./gradlew :virel-writer-java:publishToMavenLocal --no-daemon --stacktrace
 
       # Each plane publishes only its own artifacts: a tag re-ships what changed in
       # that tag, not every artifact at the repo's root version (the split releases
@@ -206,7 +209,7 @@ jobs:
       - name: Publish core plane to Maven Central
         if: needs.prepare.outputs.plane == 'core'
         run: |
-          ./gradlew :parser:shadowJar :parser:publishAllPublicationsToMavenCentralRepository :tools:shadowJar :tools:publishAllPublicationsToMavenCentralRepository :virel-writer-java:publishAllPublicationsToMavenCentralRepository --no-daemon --stacktrace
+          ./gradlew :virel-writer-java:publishAllPublicationsToMavenCentralRepository :parser:shadowJar :parser:publishAllPublicationsToMavenCentralRepository :tools:shadowJar :tools:publishAllPublicationsToMavenCentralRepository --no-daemon --stacktrace
 
       # All publications of :jfr-mcp: io.btrace:jafar-mcp (the fat jar) and the POM-only
       # io.btrace:jfr-mcp that relocates the artifact's former coordinates to it

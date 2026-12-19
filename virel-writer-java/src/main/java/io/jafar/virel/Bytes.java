@@ -49,4 +49,81 @@ final class Bytes {
     b[at + 2] = (byte) (((v >>> 14) & 0x7F) | 0x80);
     b[at + 3] = (byte) ((v >>> 21) & 0x7F);
   }
+
+  /**
+   * The length of {@code s} in UTF-8, with every unpaired surrogate counted as U+FFFD (3 bytes), as
+   * {@link #putUtf8} writes it.
+   */
+  static int utf8Length(String s) {
+    int n = s.length();
+    int len = n;
+    for (int i = 0; i < n; i++) {
+      char c = s.charAt(i);
+      if (c >= 0x80) {
+        if (c < 0x800) {
+          len += 1;
+        } else if (Character.isHighSurrogate(c)
+            && i + 1 < n
+            && Character.isLowSurrogate(s.charAt(i + 1))) {
+          len += 2; // 4 bytes for the pair's 2 chars
+          i++;
+        } else {
+          len += 2; // a BMP character, or an unpaired surrogate as U+FFFD
+        }
+      }
+    }
+    return len;
+  }
+
+  /**
+   * Writes {@code s} as UTF-8 at {@code at} ({@link #utf8Length} bytes free), an unpaired surrogate
+   * as U+FFFD. Returns the position after it. Allocates nothing.
+   */
+  static int putUtf8(byte[] b, int at, String s) {
+    int p = at;
+    int n = s.length();
+    for (int i = 0; i < n; i++) {
+      char c = s.charAt(i);
+      if (c < 0x80) {
+        b[p++] = (byte) c;
+      } else if (c < 0x800) {
+        b[p++] = (byte) (0xC0 | (c >>> 6));
+        b[p++] = (byte) (0x80 | (c & 0x3F));
+      } else if (Character.isSurrogate(c)) {
+        if (Character.isHighSurrogate(c)
+            && i + 1 < n
+            && Character.isLowSurrogate(s.charAt(i + 1))) {
+          int cp = Character.toCodePoint(c, s.charAt(++i));
+          b[p++] = (byte) (0xF0 | (cp >>> 18));
+          b[p++] = (byte) (0x80 | ((cp >>> 12) & 0x3F));
+          b[p++] = (byte) (0x80 | ((cp >>> 6) & 0x3F));
+          b[p++] = (byte) (0x80 | (cp & 0x3F));
+        } else {
+          b[p++] = (byte) 0xEF; // U+FFFD
+          b[p++] = (byte) 0xBF;
+          b[p++] = (byte) 0xBD;
+        }
+      } else {
+        b[p++] = (byte) (0xE0 | (c >>> 12));
+        b[p++] = (byte) (0x80 | ((c >>> 6) & 0x3F));
+        b[p++] = (byte) (0x80 | (c & 0x3F));
+      }
+    }
+    return p;
+  }
+
+  /** {@code s} as UTF-8, unpaired surrogates as U+FFFD. */
+  static byte[] utf8(String s) {
+    byte[] b = new byte[utf8Length(s)];
+    putUtf8(b, 0, s);
+    return b;
+  }
+
+  /** Throws unless {@code off} and {@code len} name a range of {@code b}. */
+  static void checkRange(byte[] b, int off, int len) {
+    if (off < 0 || len < 0 || off > b.length - len) {
+      throw new IndexOutOfBoundsException(
+          "range [" + off + ", " + off + " + " + len + ") out of bounds for length " + b.length);
+    }
+  }
 }

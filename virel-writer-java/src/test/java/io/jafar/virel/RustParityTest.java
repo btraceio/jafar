@@ -19,9 +19,10 @@ import org.junit.jupiter.params.provider.ValueSource;
  *
  * <p>{@code rust-demo/} holds what {@code virel-writer/examples/demo.c} writes through the Rust
  * writer ({@code virel-writer/scripts/check.sh} leaves it in {@code target/check/out/}); {@link
- * Demo} makes the same calls through this writer. A container's record boundaries depend on when
- * each writer hands bytes over, so for {@code cont.virc} the stream the records carry is compared.
- * Regenerate the fixtures after a deliberate format change in both writers.
+ * Demo} makes the same calls through this writer. Every file, the container included, is compared
+ * byte for byte. CI checks that the fixtures are what the Rust demo writes now ({@code
+ * .github/workflows/virel-writer.yml}); regenerate them after a deliberate format change in both
+ * writers.
  */
 class RustParityTest {
   @TempDir static Path dir;
@@ -38,13 +39,13 @@ class RustParityTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"fin.virl", "stream.virl", "mem.virl"})
+  @ValueSource(strings = {"fin.virl", "stream.virl", "mem.virl", "cont.virc"})
   void chunksAreByteIdentical(String name) throws Exception {
     assertArrayEquals(Files.readAllBytes(rust(name)), Files.readAllBytes(dir.resolve(name)), name);
   }
 
   @Test
-  void containerStreamsAreByteIdentical() throws Exception {
+  void containerStreamsReadTheSame() throws Exception {
     VirelContainer r = VirelContainer.read(rust("cont.virc"));
     VirelContainer j = VirelContainer.read(dir.resolve("cont.virc"));
     assertTrue(r.clean() && j.clean());
