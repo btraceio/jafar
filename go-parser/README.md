@@ -353,8 +353,13 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   `unfinished_test.go` here and `UnfinishedChunkTest` in Java, which also covers Java's
   `InputStream` path (Go has none).
 * **Skipped VIREL container streams are silent here.** Java logs a warning for an incomplete
-  chunk stream (and a debug line for a non-chunk stream) when it parses a container; here they are
-  only named in the error when no complete chunk stream is left.
+  chunk stream, or one in an unsupported or undecodable content encoding (and a debug line for a
+  non-chunk stream) when it parses a container; here they are only named in the error when no
+  complete chunk stream is left.
+* **A cut VIREL chunk with no whole event is left out here, delivered empty in Java.** A native
+  chunk cut before its first whole event has no metadata to decode: Go skips it, Java calls
+  `onChunkStart` and `onChunkEnd` for it as for any header-only chunk. Both read every whole event
+  of a cut chunk that has one.
 * **Untyped only.** No typed API, no code generation, no annotation processor.
 * **The type filter is per parse here, per handler in Java.** `Options.TypeFilter` governs the one
   `EventFunc` of a `ParseWith` call. Java's `UntypedJafarParser.handle(TypeFilter, EventHandler)`
@@ -481,8 +486,11 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
 (`../doc/parser/Virel.md`). A container is replaced by its complete `virel` and `jfr` streams,
 concatenated in stream id order, on the first walk; `Parser.Container()` then returns it.
 `ReadContainer` lists, checks and extracts a container's streams. `ChunkHeader.Native`,
-`WriterID`, `Streaming` and `StreamingComplete` describe a native chunk. Tests: `virel_test.go`,
-on the fixtures shared with the Java tests in `parser-core/src/test/resources/virel`.
+`WriterID`, `Streaming`, `StreamingComplete` and `Truncated` describe a native chunk. A cut native
+chunk is read up to its last whole event, and a foreign chunk is bridged over; set
+`Parser.Diagnostics` to receive a line for each (Java logs them as warnings). Tests:
+`virel_test.go` and `virel_robust_test.go`, on the fixtures shared with the Java tests in
+`parser-core/src/test/resources/virel`.
 
 ## Not supported
 
@@ -491,8 +499,8 @@ on the fixtures shared with the Java tests in `parser-core/src/test/resources/vi
   one does not.
 * Compressed recording files (gzip, LZ4, zstd). The parser detects them and says
   how to decompress.
-* VIREL: foreign native chunks (another native major), metadata encodings other
-  than 0, `zstd` container streams, and the container manifest; same as Java.
+* VIREL: metadata encodings other than 0, `zstd` container streams (skipped), and
+  the container manifest; same as Java.
 
 ## Development
 

@@ -29,13 +29,25 @@ README.
 
 A native chunk is the JFR chunk grammar with these differences (spec §3.9, §4), all handled:
 
-* **76-byte header**: the JFR header plus a 64-bit writer id. Native major 0 is read; a chunk of
-  another native major, or without the native signature bit, is an error (the spec's foreign-chunk
-  bridging, §3.9.5, is not implemented).
+* **76-byte header**: the JFR header plus a 64-bit writer id. Native major 0 is read.
+* **Foreign chunks** (spec §3.9.5): a `VIRL` chunk of another native major or without the native
+  signature bit, or an `FLR\0` chunk of a JFR major other than 1 or 2, is not read. The parser
+  bridges over it: it scans on for the next `FLR\0` or `VIRL` header of an implemented class
+  (`VIRL` with the signature and major 0, or `FLR\0` with the signature clear and major 1 or 2) and
+  reads on from there, or stops at the end of the data. The span skipped is logged as a warning
+  (Go: `Parser.Diagnostics`). A recording that is only foreign chunks has no chunk to read and is
+  not an error. At a chunk boundary the JFR signature bit is not checked, so no JFR recording read
+  before is refused for it; a scan candidate must have it clear.
 * **Streaming chunks**: a header with size 0 and the STREAMING flag. Its extent is found by walking
-  its events through `END_OF_PARTITION` (type id 8, `virel.eos`). A streaming chunk without that
-  terminator is still being written: as a last chunk it is skipped as an unfinished chunk, like a JFR
-  chunk the JVM is still writing; its events are not read.
+  its events through `END_OF_PARTITION` (type id 8, `virel.eos`).
+* **Cut chunks** (spec §3.9.4: "its content up to the last parseable event SHALL be consumed"): a
+  native chunk the data ends inside - a streaming chunk without `END_OF_PARTITION`, or a finalized
+  chunk that declares more bytes than are left - is read up to its last whole event.
+  `ChunkHeader.truncated` (Go: `Truncated`) is set and `size` runs to the end of that event; its
+  constant pools are the last whole state snapshot's. The torn rest of the data is not read as
+  another chunk. If the metadata event is lost too, nothing in the chunk can be decoded and it is
+  left out. A warning is logged (Go: `Parser.Diagnostics`). Unlike a JFR chunk the JVM is still
+  writing, such a chunk is not reported through `onUnfinishedChunk` (Go: `UnfinishedChunk()`).
 * **Chunk-relative ticks**: event tick values count from the chunk start, so
   `ChunkInfo.asEpochNanos` converts them against `startNanos` with no `startTicks` bias.
 * **Metadata**: the metadata event names its encoding; only encoding 0 (xml-v2) is read. The
@@ -55,12 +67,30 @@ sequences 0..n without gaps, no record is truncated or fails its CRC, and the la
 STREAM_END. `stream.extract()` returns a stream's bytes as stored, `decodedBytes()` with its
 `content-encoding` removed (`identity`, `gzip`).
 
-When a container is parsed, incomplete chunk streams are skipped with a warning; a container with
-no complete chunk stream is an error that lists its streams.
+Hostile or damaged input is bounded:
+
+* A record whose length runs past the end of the file, however large, is read as cut short.
+* `gaps()` lists at most the first 1000 missing sequence numbers (`Stream.MAX_LISTED_GAPS`; Go:
+  `MaxListedGaps`) and `missing()` counts them all: one record with sequence 2^32-1 would otherwise
+  list 4 billion numbers. Completeness is decided without listing them.
+* `decodedBytes()` stops with an error once gzip output passes 1 GiB, or the system property
+  `jafar.virel.maxDecodedBytes` (Go: the variable `MaxDecodedBytes`); `decodedBytes(limit)` (Go:
+  `DecodedBytesLimit`) takes the limit as an argument.
+* An OPEN record is valid only as the last record (spec §3.7). One with a valid record header after
+  it is damage: recovery re-attaches at that header and the span is in `damagedSpans()`. A
+  container stored as the payload of a trailing OPEN record would look the same and is read as
+  damage too.
+
+When a container is parsed, each chunk is read within the stream that holds it: an unterminated
+streaming chunk at the end of one stream ends there instead of running into the next. Incomplete
+chunk streams, and streams whose content encoding is not supported or does not decode, are skipped
+with a warning; a container with no complete chunk stream is an error that lists its streams.
 
 ## Limits
 
-* `zstd` content encoding is not supported.
+* `zstd` content encoding is not supported: such a stream is skipped.
+* The events of an incomplete container stream are not read: the spec (§3.7) allows extracting the
+  surviving records, but they are not byte-exact.
 * The container manifest is not consulted; streams are found by walking the records.
 * A container is read fully into memory, also when it is parsed from an `InputStream`. Chunk offsets
   reported for a container refer to its concatenated chunk streams, not to the file.
