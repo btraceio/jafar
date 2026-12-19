@@ -84,6 +84,17 @@ class ExploratoryFindingsTest {
         columns(bothRoutes(" | quantiles(0.5, 0.9, 0.99, path=n)")));
   }
 
+  @Test
+  void sketchPrintsItsColumnsInTheDocumentedOrder() throws Exception {
+    // both routes merged stats and quantiles into a HashMap: p99, min, avg, max, p90, count, ...
+    List<Map<String, Object>> out = bothRoutes(" | sketch(n)");
+    assertEquals(
+        List.of(List.of("min", "max", "avg", "stddev", "p50", "p90", "p99", "count")),
+        columns(out));
+    assertEquals(4L, out.get(0).get("count"));
+    assertEquals(-3.0, out.get(0).get("min"));
+  }
+
   // --- a projected path's first operator works on its 'value' rows, as on rows ---
 
   @Test

@@ -513,10 +513,28 @@ final class Aggregations {
     Map<String, Object> stats = aggregateStats(session, query, valuePath).get(0);
     Map<String, Object> quants =
         aggregateQuantiles(session, query, valuePath, List.of(0.5, 0.9, 0.99)).get(0);
-    Map<String, Object> out = new HashMap<>();
-    out.putAll(stats);
-    out.putAll(quants);
-    return List.of(out);
+    return List.of(sketchRow(stats, quants));
+  }
+
+  /** The {@code sketch()} columns, in the order JFRPath.md documents. */
+  private static final List<String> SKETCH_COLUMNS =
+      List.of("min", "max", "avg", "stddev", "p50", "p90", "p99", "count");
+
+  /**
+   * One {@code sketch()} row from a {@code stats()} and a p50/p90/p99 {@code quantiles()} row, in
+   * the documented order: {@code min, max, avg, stddev, p50, p90, p99, count}. Both routes build it
+   * here: each merged the two rows into a {@code HashMap}, which printed {@code p99, min, avg, max,
+   * p90, count, p50, stddev}. Both rows count the same numeric values; {@code count} is the stats
+   * row's.
+   */
+  static Map<String, Object> sketchRow(Map<String, Object> stats, Map<String, Object> quantiles) {
+    Map<String, Object> merged = new HashMap<>(quantiles);
+    merged.putAll(stats);
+    Map<String, Object> row = new java.util.LinkedHashMap<>();
+    for (String column : SKETCH_COLUMNS) {
+      row.put(column, merged.get(column));
+    }
+    return row;
   }
 
   List<Map<String, Object>> aggregateSum(

@@ -272,9 +272,10 @@ final class RowOps {
 
   /** {@code stats()} and the p50/p90/p99 {@code quantiles()} of the rows, in one row. */
   static List<Map<String, Object>> applySketch(List<Map<String, Object>> rows, List<String> path) {
-    Map<String, Object> out = new HashMap<>(applyStats(rows, path).get(0));
-    out.putAll(applyQuantiles(rows, path, List.of(0.5, 0.9, 0.99)).get(0));
-    return List.of(out);
+    return List.of(
+        Aggregations.sketchRow(
+            applyStats(rows, path).get(0),
+            applyQuantiles(rows, path, List.of(0.5, 0.9, 0.99)).get(0)));
   }
 
   static List<Map<String, Object>> applyQuantiles(
