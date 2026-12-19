@@ -1908,56 +1908,38 @@ public class CommandDispatcher {
       return;
     }
 
-    // Check for piping from lazy variable: ${var} | pipeline
-    Pattern varPipePattern = Pattern.compile("^\\$\\{([a-zA-Z_][a-zA-Z0-9_]*)\\}\\s*\\|(.+)$");
-    Matcher varPipeMatcher = varPipePattern.matcher(expr.trim());
-    if (varPipeMatcher.matches()) {
-      String varName = varPipeMatcher.group(1);
-      String pipelinePart = varPipeMatcher.group(2).trim();
-
-      // Look up the variable
+    // Piping from a query variable: ${var} | pipeline
+    String[] varPipe = VariablePipe.split(expr);
+    if (varPipe != null) {
+      String varName = varPipe[0];
       Value val = null;
       if (getSessionStore() != null && getSessionStore().contains(varName)) {
         val = getSessionStore().get(varName);
       } else if (globalStore.contains(varName)) {
         val = globalStore.get(varName);
       }
-
       if (val instanceof LazyQueryValue lqv) {
         try {
-          // A projected path (events/<type>/<field>, ...) pipes the values it names, one 'value'
-          // column, as the query typed with its pipeline does; the cached rows are whole events
-          Object cached =
-              ShowShape.of(lqv.query()) == ShowShape.VALUES
-                  ? valueRows(
-                      ShowShape.values(
-                          new JfrPathEvaluator(listMatchMode), lqv.session(), lqv.query(), null))
-                  : lqv.get();
-          if (cached instanceof List<?> cachedList) {
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> rows = (List<Map<String, Object>>) cachedList;
-
-            // Parse the pipeline part using a dummy expression
-            String dummyExpr = "events/_dummy | " + pipelinePart;
-            var dummyQuery = JfrPathParser.parse(dummyExpr);
-            if (dummyQuery.pipeline != null && !dummyQuery.pipeline.isEmpty()) {
-              var eval = new JfrPathEvaluator(listMatchMode);
-              rows = eval.applyToRows(rows, dummyQuery.pipeline);
-              rows = cut(rows, limit);
-              if (isFlameGraph(rows)) {
-                if (!noJsonForm("a flame graph"))
-                  FlameGraphRenderer.render((FlameNode) rows.get(0).get("__flamegraph"), io);
-              } else if ("json".equalsIgnoreCase(format)) {
-                emitJson(fullLine, forOutput(rows, lqv.getQueryString()), limit);
-              } else if ("csv".equalsIgnoreCase(format)) {
-                CsvRenderer.render(forOutput(rows, lqv.getQueryString()), io);
-              } else if ("tui".equalsIgnoreCase(format)) {
-                TuiTableRenderer.render(rows, io);
-              } else {
-                TableRenderer.render(rows, io);
-              }
-              return;
+          // Variables in the pipeline are text, as anywhere in a query: '${v} | head(${n})'
+          String pipeline =
+              new VariableSubstitutor(getSessionStore(), globalStore).substituteQuery(varPipe[1]);
+          List<Map<String, Object>> rows =
+              VariablePipe.rows(lqv.query(), lqv.session(), lqv::get, pipeline, listMatchMode);
+          if (rows != null) {
+            rows = cut(rows, limit);
+            if (isFlameGraph(rows)) {
+              if (!noJsonForm("a flame graph"))
+                FlameGraphRenderer.render((FlameNode) rows.get(0).get("__flamegraph"), io);
+            } else if ("json".equalsIgnoreCase(format)) {
+              emitJson(fullLine, forOutput(rows, lqv.getQueryString()), limit);
+            } else if ("csv".equalsIgnoreCase(format)) {
+              CsvRenderer.render(forOutput(rows, lqv.getQueryString()), io);
+            } else if ("tui".equalsIgnoreCase(format)) {
+              TuiTableRenderer.render(rows, io);
+            } else {
+              TableRenderer.render(rows, io);
             }
+            return;
           }
         } catch (Exception e) {
           io.error("Error piping from variable: " + e.getMessage());
@@ -2778,16 +2760,6 @@ public class CommandDispatcher {
   }
 
   /** One {@code value} row per value: the rows a projected path's values become in a pipeline. */
-  private static List<Map<String, Object>> valueRows(List<Object> values) {
-    List<Map<String, Object>> rows = new ArrayList<>(values.size());
-    for (Object v : values) {
-      Map<String, Object> row = new java.util.LinkedHashMap<>();
-      row.put("value", v);
-      rows.add(row);
-    }
-    return rows;
-  }
-
   private static boolean isFlameGraph(List<Map<String, Object>> rows) {
     return rows.size() == 1 && rows.get(0).containsKey("__flamegraph");
   }

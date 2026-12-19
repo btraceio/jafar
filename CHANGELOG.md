@@ -76,6 +76,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[Ljava.lang.Object;@<identity hash>` and answered 26, 27 or 28 from run to run, and
   `length(<missing field>)` answered 4 (`"null"`). It now answers as `len()` in a filter does: the
   characters of a string, the elements of a list or array, `null` for any other value.
+- **`show ${v}` and `show ${v} | <pipeline>` work in both shells.** jafar-shell substituted a query
+  variable piped into a pipeline as text, its first value, so after
+  `set v = events/jdk.FileRead/bytesRead`, `show ${v} | sum()` failed with "Unknown root: 3879";
+  jfr-shell did the same for `show ${v}` alone. Both now show what the variable's query shows and
+  run the pipeline on it, and substitute variables inside the pipeline (`${v} | head(${n})` failed
+  with "Expected literal" in jfr-shell). In jafar-shell the options of `show` on a recording are
+  read before variables are substituted, so a variable holding option text (`--limit 5`) is no
+  longer read as an option.
 - **Misspelt `asc=` and `direction=` values are errors.** `sortBy(path, asc=truezz)`,
   `top(10, asc=yes)` and `flamegraph(direction=top-downzz)` were accepted and meant the default.
   `asc=` takes `true` or `false`, `direction=` takes `top-down` or `bottom-up`.

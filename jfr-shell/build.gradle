@@ -203,6 +203,14 @@ tasks.register('exploratoryTest', Test) {
     def jarOf = { String prop, Closure<File> built ->
         project.hasProperty(prop) ? file(project.property(prop)).absolutePath : built().absolutePath
     }
+    // The jars a run checks are its inputs: without these, a run with another -P...Jar was
+    // UP-TO-DATE and reported the last run's results
+    ['exploratoryJfrShellJar', 'exploratoryJafarShellJar', 'exploratoryBackendJar'].each { prop ->
+        if (project.hasProperty(prop)) {
+            inputs.file(project.property(prop)).withPropertyName(prop)
+                .withPathSensitivity(PathSensitivity.NONE)
+        }
+    }
     doFirst {
         delete layout.buildDirectory.dir('exploratory')
         systemProperty 'jfr.shell.jar', jarOf('exploratoryJfrShellJar') { shadowJar.archiveFile.get().asFile }

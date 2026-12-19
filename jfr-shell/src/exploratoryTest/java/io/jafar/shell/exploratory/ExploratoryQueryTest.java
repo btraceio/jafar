@@ -169,35 +169,38 @@ class ExploratoryQueryTest {
       entries.add(
           List.of("set " + VAR + " = " + base, "show ${" + VAR + "} " + rest + " --format json"));
     }
-    for (String rec : RECORDINGS.keySet()) {
-      Supplier<List<Outcome>> direct = batch("json", Shell.JFR_SHELL, rec, jsonEntries());
-      Supplier<List<Outcome>> routed = batch("routes", Shell.JFR_SHELL, rec, entries);
-      List<Example> all = examples();
-      for (int i = 0; i < piped.size(); i++) {
-        int n = i;
-        Example e = piped.get(i);
-        int index = all.indexOf(e);
-        boolean ordered = ORDERING.matcher(e.query()).find();
-        for (String route : List.of("head", "variable")) {
-          String key = key("route-" + route, null, rec, e.query());
-          int offset = route.equals("head") ? 0 : 1;
-          tests.add(
-              DynamicTest.dynamicTest(
-                  route + " " + rec + " " + e.where() + " " + e.query(),
-                  () -> {
-                    Outcome a = direct.get().get(index);
-                    Outcome b = routed.get().get(2 * n + offset);
-                    String problem = null;
-                    if (a.failed()) {
-                      problem = null; // the direct query's own failure is the examples check's
-                    } else if (b.failed()) {
-                      problem = "direct answers, the " + route + " route fails: " + b.error();
-                    } else if (!Canonical.of(a.output(), ordered)
-                        .equals(Canonical.of(b.output(), ordered))) {
-                      problem = "answers differ\ndirect:\n" + a + "\n" + route + ":\n" + b;
-                    }
-                    verdict(key, problem);
-                  }));
+    // In each shell: jafar-shell's variable route substituted ${v} as text and was not checked
+    for (Shell shell : Shell.values()) {
+      for (String rec : RECORDINGS.keySet()) {
+        Supplier<List<Outcome>> direct = batch("json", shell, rec, jsonEntries());
+        Supplier<List<Outcome>> routed = batch("routes", shell, rec, entries);
+        List<Example> all = examples();
+        for (int i = 0; i < piped.size(); i++) {
+          int n = i;
+          Example e = piped.get(i);
+          int index = all.indexOf(e);
+          boolean ordered = ORDERING.matcher(e.query()).find();
+          for (String route : List.of("head", "variable")) {
+            String key = key("route-" + route, shell, rec, e.query());
+            int offset = route.equals("head") ? 0 : 1;
+            tests.add(
+                DynamicTest.dynamicTest(
+                    shell + " " + route + " " + rec + " " + e.where() + " " + e.query(),
+                    () -> {
+                      Outcome a = direct.get().get(index);
+                      Outcome b = routed.get().get(2 * n + offset);
+                      String problem = null;
+                      if (a.failed()) {
+                        problem = null; // the direct query's own failure is the examples check's
+                      } else if (b.failed()) {
+                        problem = "direct answers, the " + route + " route fails: " + b.error();
+                      } else if (!Canonical.of(a.output(), ordered)
+                          .equals(Canonical.of(b.output(), ordered))) {
+                        problem = "answers differ\ndirect:\n" + a + "\n" + route + ":\n" + b;
+                      }
+                      verdict(key, problem);
+                    }));
+          }
         }
       }
     }
@@ -267,8 +270,10 @@ class ExploratoryQueryTest {
       }
       for (String rec : RECORDINGS.keySet()) {
         keys.add(key("shells", null, rec, e.query()));
-        keys.add(key("route-head", null, rec, e.query()));
-        keys.add(key("route-variable", null, rec, e.query()));
+        for (Shell shell : Shell.values()) {
+          keys.add(key("route-head", shell, rec, e.query()));
+          keys.add(key("route-variable", shell, rec, e.query()));
+        }
       }
     }
     Set<String> stale = new TreeSet<>(known());

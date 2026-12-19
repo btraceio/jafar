@@ -8,6 +8,7 @@ import io.jafar.shell.cli.JfrCommandLine;
 import io.jafar.shell.cli.MetadataTree;
 import io.jafar.shell.cli.ShowLine;
 import io.jafar.shell.cli.ShowShape;
+import io.jafar.shell.cli.VariablePipe;
 import io.jafar.shell.core.CrossSessionContext;
 import io.jafar.shell.core.FlameNode;
 import io.jafar.shell.core.JsonText;
@@ -1136,6 +1137,11 @@ public final class Shell implements AutoCloseable {
       return;
     }
 
+    if (ref.session instanceof JFRSession jfr) {
+      showJfr(evaluator, jfr, query, ref.outputFormat);
+      return;
+    }
+
     // ${var} first, as in 'objects[shallow > ${min}]', and before the flags are read so that
     // '--limit ${n}' is a number by the time it is parsed
     String cleanQuery;
@@ -1143,11 +1149,6 @@ public final class Shell implements AutoCloseable {
       cleanQuery = variables.substituteQuery(query);
     } catch (IllegalArgumentException e) {
       printError(e.getMessage());
-      return;
-    }
-
-    if (ref.session instanceof JFRSession jfr) {
-      showJfr(evaluator, jfr, cleanQuery, ref.outputFormat);
       return;
     }
 
@@ -1202,22 +1203,40 @@ public final class Shell implements AutoCloseable {
     String format = defaultFormat;
     boolean tree;
     Integer depth = null;
+    String expression;
+    String[] varPipe;
     try {
+      // The options are split from the line as typed, and the variables substituted after: in the
+      // expression, and in each option value ('--limit ${n}'). So '${v} | sum()' is seen before
+      // ${v} becomes the text of its first value
       ShowLine parsed = ShowLine.parse(line, JFR_SHOW_VALUE_OPTIONS, JFR_SHOW_FLAGS);
-      query = parsed.expression();
+      expression = parsed.expression();
+      varPipe = VariablePipe.split(expression);
+      query = varPipe != null ? null : variables.substituteQuery(expression);
       tree = parsed.has("--tree");
       if (parsed.has("--limit")) {
-        limit = ShowLine.count("--limit", parsed.option("--limit"));
+        limit = ShowLine.count("--limit", variables.substitute(parsed.option("--limit")));
       }
       if (parsed.has("--format")) {
-        format = parsed.option("--format").toLowerCase(Locale.ROOT);
+        format = variables.substitute(parsed.option("--format")).toLowerCase(Locale.ROOT);
       }
       if (parsed.has("--depth")) {
-        depth = ShowLine.count("--depth", parsed.option("--depth"));
+        depth = ShowLine.count("--depth", variables.substitute(parsed.option("--depth")));
       }
     } catch (IllegalArgumentException e) {
       printError(e.getMessage());
       return;
+    }
+    if (varPipe != null) {
+      if (showVariablePipe(varPipe, limit, format)) {
+        return;
+      }
+      try {
+        query = variables.substituteQuery(expression);
+      } catch (IllegalArgumentException e) {
+        printError(e.getMessage());
+        return;
+      }
     }
     try {
       // Parsed once here and the parsed query passed on, to evaluate() and to the display shaping
@@ -1246,6 +1265,43 @@ public final class Shell implements AutoCloseable {
       printStackTraceIfInteractive(e);
       flush();
     }
+  }
+
+  /**
+   * {@code show ${v} | <pipeline>} for a query variable bound to a recording: the pipeline runs on
+   * the variable's rows ({@link VariablePipe}), as in jfr-shell. Substituting the variable as text
+   * put its first value in front of the pipeline, so {@code show ${v} | sum()} failed with "Unknown
+   * root: 3879".
+   *
+   * @return false when {@code ${v}} is not such a variable, so the line is substituted as text
+   */
+  private boolean showVariablePipe(String[] varPipe, Integer limit, String format) {
+    if (!(variables.scopes().resolve(varPipe[0]) instanceof EvaluatorLazyValue lazy)) {
+      return false;
+    }
+    try {
+      if (!(lazy.boundSession().session instanceof JFRSession jfr)) {
+        return false;
+      }
+      JfrPath.Query definedAs = lazy.parsedQuery() instanceof JfrPath.Query q ? q : null;
+      // Variables in the pipeline are text, as anywhere in a query: '${v} | head(${n})'
+      String pipeline = variables.substituteQuery(varPipe[1]);
+      List<Map<String, Object>> rows =
+          VariablePipe.rows(definedAs, jfr, lazy::get, pipeline, JfrPath.MatchMode.ANY);
+      if (rows == null) {
+        return false;
+      }
+      if (limit != null) {
+        rows = rows.subList(0, Math.min(limit, rows.size()));
+      }
+      rememberResult(lazy.getQueryString(), rows);
+      printResult(rows, format, jfr.getType(), definedAs);
+    } catch (Exception e) {
+      error("Query error: " + e.getMessage());
+      printStackTraceIfInteractive(e);
+      flush();
+    }
+    return true;
   }
 
   /**
