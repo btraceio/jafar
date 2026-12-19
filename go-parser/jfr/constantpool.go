@@ -19,6 +19,9 @@ type constantPool struct {
 	// first use, since most consumers never resolve deeply.
 	deepCache map[int64]any
 	chunk     *chunkParser
+	// unresolvedReported is whether an unresolved reference into this pool was
+	// reported; see unresolved.
+	unresolvedReported bool
 }
 
 func newConstantPool(chunk *chunkParser, typeID int64, hint int) *constantPool {
@@ -56,6 +59,22 @@ func (p *constantPool) has(id int64) bool {
 	return ok
 }
 
+// unresolved reports a reference to id, which this pool does not hold. In a
+// VIREL native chunk, a reference other than key 0 (null, spec §2) that is
+// still unresolved at the end of its chunk is reported, never silently nil
+// (spec §4.4): its defining snapshot may lie in the lost tail of a truncated
+// chunk (§3.9.4). It is reported once per pool, to Parser.Diagnostics, and is
+// not a parse error, as the spec asks. A JFR chunk keeps reading such a
+// reference as nil. Same rule as the Java parser's MutableConstantPool.
+func (p *constantPool) unresolved(id int64) {
+	if id == 0 || p.unresolvedReported || p.chunk.md == nil || !p.chunk.md.native || p.chunk.diagnose == nil {
+		return
+	}
+	p.unresolvedReported = true
+	p.chunk.diagnose("VIREL native chunk %d: reference %d to the %s pool does not resolve (its defining state snapshot is missing, or in the lost tail of a cut chunk); read as nil, and further unresolved references to this pool are not reported",
+		p.chunk.header.Order, id, p.typeName())
+}
+
 // value returns the decoded constant pool entry, decoding it on first use.
 func (p *constantPool) value(id int64) (any, error) {
 	if v, ok := p.cache[id]; ok {
@@ -66,6 +85,7 @@ func (p *constantPool) value(id int64) (any, error) {
 	}
 	offset, ok := p.offsets.get(id)
 	if !ok {
+		p.unresolved(id)
 		return nil, nil
 	}
 	if p.pending[id] {

@@ -16,8 +16,9 @@ public final class ChunkHeader {
 
   /**
    * Magic number of a VIREL native chunk ({@code VIRL}). The native header keeps the JFR layout of
-   * offsets 4..67 and adds a 64-bit writer id: VIREL spec §3.9.2
-   * (https://github.com/btraceio/virel, doc/TraceContainerFormat.md).
+   * offsets 4..67 and adds a 64-bit writer id: VIREL spec §3.9.2 (<a
+   * href="https://github.com/btraceio/virel/blob/main/doc/TraceContainerFormat.md">{@code
+   * doc/TraceContainerFormat.md}</a>).
    */
   public static final int MAGIC_VIRL = BytePacking.pack(ByteOrder.BIG_ENDIAN, 'V', 'I', 'R', 'L');
 
@@ -196,6 +197,7 @@ public final class ChunkHeader {
     frequency = recording.readLong();
     int features = recording.readInt();
     fileState = features >>> 24;
+    boolean streamingFlag = false;
     if (isNative) {
       int flagsHigh = (features >>> 8) & 0xFF;
       int flagsLow = features & 0xFF;
@@ -217,7 +219,8 @@ public final class ChunkHeader {
       writerId = recording.readLong();
       // The varint regime is mandatory in native major 0 (spec §3.9.2).
       compressed = true;
-      streaming = (flagsLow & FLAG_STREAMING) != 0 && declaredSize == 0;
+      streamingFlag = (flagsLow & FLAG_STREAMING) != 0;
+      streaming = streamingFlag && declaredSize == 0;
     } else {
       writerId = 0;
       compressed = features != 0;
@@ -225,6 +228,12 @@ public final class ChunkHeader {
     }
     boolean complete = true;
     boolean cut = false;
+    if (streamingFlag && !streaming && declaredSize <= left && declaredCpOffset == 0) {
+      // Caught mid-finalization (spec §3.9.6): the size is written, and authoritative, but the
+      // other posthoc fields, written in no fixed order, may not be yet. The last state snapshot is
+      // then found by the same walk as for a streaming chunk, within the declared size.
+      declaredCpOffset = walkEvents(recording, declaredSize)[2];
+    }
     if (streaming || (isNative && declaredSize > left)) {
       // A streaming chunk's header is never patched: its extent and its last state snapshot are
       // found by walking its size-prefixed events through END_OF_PARTITION (spec §3.9.6). A

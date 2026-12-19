@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -46,11 +48,39 @@ class VirelNativeChunkTest {
   @ParameterizedTest
   @ValueSource(strings = {"fin", "stream", "multi", "deferred", "samples"})
   void decodesWhatTheReferenceReaderDecodes(String name) throws Exception {
+    Map<String, AtomicLong> counts = new ConcurrentHashMap<>();
+    assertEquals(expected(name), lines(fixture(name + ".virl"), counts));
+    // every chunk ends with its END_OF_PARTITION event (virel.eos, type id 8)
+    assertTrue(counts.containsKey("virel.eos"), "END_OF_PARTITION events: " + counts);
+  }
+
+  /**
+   * A chunk caught mid-finalization has its size written while STREAMING is still set, and its
+   * other posthoc fields - here the last snapshot offset - not yet (spec §3.9.6): the snapshot is
+   * found by walking the events, so pooled values still resolve as the reference reader resolves
+   * them.
+   */
+  @Test
+  void midFinalizationChunkKeepsItsPools(@TempDir Path tmp) throws Exception {
+    byte[] bytes = Files.readAllBytes(fixture("samples.virl"));
+    bytes[67] |= 0x04; // STREAMING, still set
+    ByteBuffer.wrap(bytes).putLong(16, 0); // last snapshot offset, not written yet
+    Path p = tmp.resolve("midfin.virl");
+    Files.write(p, bytes);
+    assertEquals(expected("samples"), lines(p, new ConcurrentHashMap<>()));
+  }
+
+  private static List<String> expected(String name) throws Exception {
     List<String> expected =
         new ArrayList<>(Files.readAllLines(fixture(name + ".expected"), StandardCharsets.UTF_8));
+    Collections.sort(expected);
+    return expected;
+  }
+
+  /** The events with a payload, formatted as the reference dump formats them, sorted. */
+  private static List<String> lines(Path path, Map<String, AtomicLong> counts) throws Exception {
     List<String> actual = Collections.synchronizedList(new ArrayList<>());
-    Map<String, AtomicLong> counts = new ConcurrentHashMap<>();
-    try (UntypedJafarParser p = UntypedJafarParser.open(fixture(name + ".virl"))) {
+    try (UntypedJafarParser p = UntypedJafarParser.open(path)) {
       p.handle(
           (type, value, ctl) -> {
             counts.computeIfAbsent(type.getName(), k -> new AtomicLong()).incrementAndGet();
@@ -74,12 +104,9 @@ class VirelNativeChunkTest {
           });
       p.run();
     }
-    Collections.sort(expected);
     List<String> sorted = new ArrayList<>(actual);
     Collections.sort(sorted);
-    assertEquals(expected, sorted);
-    // every chunk ends with its END_OF_PARTITION event (virel.eos, type id 8)
-    assertTrue(counts.containsKey("virel.eos"), "END_OF_PARTITION events: " + counts);
+    return sorted;
   }
 
   /** Chunk-relative native ticks convert against the chunk's start, not its start ticks. */

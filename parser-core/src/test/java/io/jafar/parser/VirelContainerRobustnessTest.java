@@ -237,4 +237,84 @@ class VirelContainerRobustnessTest {
     Map<String, Long> expected = counts(write("fin.virl", fin));
     assertTimeoutPreemptively(Duration.ofSeconds(30), () -> assertEquals(expected, counts(p)));
   }
+
+  /**
+   * A record whose payload CRC is wrong, right after damage, is the record recovery re-attaches at;
+   * its mismatch is listed once.
+   */
+  @Test
+  void crcMismatchAfterDamageIsListedOnce() throws Exception {
+    byte[] d =
+        new VircBuilder()
+            .stream(1, "format", "jfr")
+                .raw("XXXX".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+                .data(1, 0, true, new byte[] {1, 2, 3})
+                .end()
+                .bytes();
+    d[d.length - 64 - 1] ^= (byte) 0xFF; // the DATA record's last payload byte, before the END
+    VirelContainer c = VirelContainer.read(d, d.length);
+    assertEquals(1, c.damagedSpans().size(), c.toString());
+    assertEquals(1, c.errors().size(), c.errors().toString());
+    assertTrue(c.errors().get(0).contains("payload CRC mismatch"), c.errors().toString());
+  }
+
+  /** An END record is valid only with stream id 0, a 56-byte header and an 8-byte payload. */
+  @Test
+  void endRecordIsCheckedWhole() throws Exception {
+    byte[][] bad = {
+      base().record(VircBuilder.END, 1, 0, 0, new byte[8], -1, false).bytes(),
+      base().record(VircBuilder.END, 0, 0, 0, new byte[0], -1, false).bytes(),
+      base().record(VircBuilder.END, 0, 0, 0, new byte[9], -1, false).bytes(),
+    };
+    for (byte[] d : bad) {
+      assertFalse(VirelContainer.read(d, d.length).clean());
+    }
+    byte[] d = base().end().bytes();
+    VirelContainer c = VirelContainer.read(d, d.length);
+    assertTrue(c.clean());
+    assertTrue(c.errors().isEmpty(), c.errors().toString());
+  }
+
+  /**
+   * An END whose manifest offset names no MANIFEST record before it still closes the container; the
+   * disagreement is listed (spec §3.5).
+   */
+  @Test
+  void endNamingNoManifestIsListed() throws Exception {
+    byte[] end = java.nio.ByteBuffer.allocate(8).putLong(32).array();
+    byte[] d = base().record(VircBuilder.END, 0, 0, 0, end, -1, false).bytes();
+    VirelContainer c = VirelContainer.read(d, d.length);
+    assertTrue(c.clean());
+    assertEquals(1, c.errors().size(), c.errors().toString());
+    assertTrue(c.errors().get(0).contains("names a MANIFEST record @32"), c.errors().toString());
+  }
+
+  private static VircBuilder base() {
+    return new VircBuilder().stream(1, "format", "jfr").data(1, 0, true, new byte[] {1});
+  }
+
+  /** A length outside the array is an argument error, not an index or allocation failure. */
+  @Test
+  void lengthsOutsideTheArrayAreRejected() {
+    assertThrows(IllegalArgumentException.class, () -> VirelContainer.isContainer(new byte[4], 8));
+    assertThrows(IllegalArgumentException.class, () -> VirelContainer.isContainer(new byte[4], -1));
+    assertThrows(IllegalArgumentException.class, () -> VirelContainer.read(new byte[1], -1));
+    assertThrows(IllegalArgumentException.class, () -> VirelContainer.read(new byte[1], 2));
+  }
+
+  /** The damaged spans a caller is given are copies: changing them changes nothing else. */
+  @Test
+  void damagedSpansAreCopies() throws Exception {
+    byte[] d =
+        new VircBuilder()
+            .stream(1, "format", "jfr")
+                .raw(new byte[] {1, 2, 3, 4})
+                .data(1, 0, true, new byte[] {1})
+                .end()
+                .bytes();
+    VirelContainer c = VirelContainer.read(d, d.length);
+    long[] first = c.damagedSpans().get(0).clone();
+    c.damagedSpans().get(0)[0] = -1;
+    assertArrayEquals(first, c.damagedSpans().get(0));
+  }
 }

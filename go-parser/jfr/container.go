@@ -11,8 +11,9 @@ import (
 	"strings"
 )
 
-// A VIREL container (https://github.com/btraceio/virel,
-// doc/TraceContainerFormat.md §3, draft 0.1) is a format-agnostic framed file:
+// A VIREL container
+// (https://github.com/btraceio/virel/blob/main/doc/TraceContainerFormat.md §3,
+// draft 0.1) is a format-agnostic framed file:
 // a 32-byte header, then self-describing records that carry the bytes of one or
 // more streams. A parser opened on a container parses its complete "virel" and
 // "jfr" streams, concatenated in stream id order. Same reader as the Java
@@ -28,9 +29,10 @@ const (
 	containerHeaderSize = 32
 	recordHeaderSize    = 56
 
-	recordKindStream = 1
-	recordKindData   = 2
-	recordKindEnd    = 4
+	recordKindStream   = 1
+	recordKindData     = 2
+	recordKindManifest = 3
+	recordKindEnd      = 4
 
 	recordFlagStreamEnd  = 1
 	recordFlagPayloadCRC = 2
@@ -39,8 +41,8 @@ const (
 	recordStateClosed = 0x00
 )
 
-// ContainerChunkFormats are the stream formats a parser reads as chunks.
-var ContainerChunkFormats = []string{"virel", "jfr"}
+// containerChunkFormats are the stream formats a parser reads as chunks.
+var containerChunkFormats = [...]string{"virel", "jfr"}
 
 // repeatableKeys may occur more than once in a stream descriptor (§3.4).
 var repeatableKeys = map[string]bool{"clock-anchor": true, "derived-from": true}
@@ -69,9 +71,12 @@ type Container struct {
 	// the next valid record.
 	DamagedSpans [][2]int64
 	// Errors lists the problems found in records that were otherwise read, such
-	// as a payload CRC mismatch.
+	// as a payload CRC mismatch or an END record whose manifest offset names no
+	// MANIFEST record, each once.
 	Errors []string
-	// Streams are the container's streams in stream id order.
+	// Streams are the container's streams in stream id order. Stream and
+	// ChunkStreams read this slice: a caller that changes it changes what they
+	// return.
 	Streams []*Stream
 
 	data []byte
@@ -101,6 +106,7 @@ type containerRecord struct {
 	flags        int
 	payloadStart int
 	payloadEnd   int
+	headerSize   int
 	truncated    bool
 	crcOK        bool
 }
@@ -129,13 +135,39 @@ func ReadContainer(data []byte) (*Container, error) {
 		return nil, fmt.Errorf("VIREL container: header CRC mismatch")
 	}
 	records := c.walk(headerSize)
-	for _, r := range records {
-		if r.kind == recordKindEnd && !r.truncated && r.crcOK && r.payloadEnd == len(data) {
-			c.Clean = true
-		}
-	}
+	c.Clean = len(records) > 0 && c.isEnd(records, len(records)-1)
 	c.collectStreams(records)
 	return c, nil
+}
+
+// isEnd reports whether records[i] is a valid END record (§3.3.1): CLOSED and
+// intact, stream id 0, a 56-byte header and an 8-byte payload, and nothing
+// after it. Its payload names the offset of the MANIFEST record, which
+// immediately precedes END, or 0. The manifest is not read, so an offset that
+// names no MANIFEST record there does not make the container unclean; it is
+// listed in Errors, as the spec asks of a manifest that disagrees with the
+// records (§3.5). Same check as the Java parser's VirelContainer.isEnd.
+func (c *Container) isEnd(records []*containerRecord, i int) bool {
+	r := records[i]
+	if r.kind != recordKindEnd || r.truncated || !r.crcOK || r.streamID != 0 ||
+		r.headerSize != recordHeaderSize || r.payloadEnd-r.payloadStart != 8 || r.payloadEnd != len(c.data) {
+		return false
+	}
+	manifest := int64(binary.BigEndian.Uint64(c.data[r.payloadStart:]))
+	if manifest != 0 {
+		var prior *containerRecord
+		if i > 0 {
+			prior = records[i-1]
+		}
+		if prior == nil || prior.kind != recordKindManifest || prior.offset != manifest {
+			before := "none"
+			if prior != nil {
+				before = fmt.Sprintf("kind %d @%d", prior.kind, prior.offset)
+			}
+			c.Errors = append(c.Errors, fmt.Sprintf("END record @%d names a MANIFEST record @%d, but the record before it is %s", r.offset, manifest, before))
+		}
+	}
+	return true
 }
 
 // Stream returns the stream with the given id, or nil.
@@ -162,7 +194,7 @@ func (c *Container) ChunkStreams() []*Stream {
 
 func (s *Stream) isChunkStream() bool {
 	f := s.Format()
-	for _, cf := range ContainerChunkFormats {
+	for _, cf := range containerChunkFormats {
 		if f == cf {
 			return !s.MessageFraming()
 		}
@@ -382,10 +414,16 @@ func (c *Container) walk(start int) []*containerRecord {
 	for p < len(c.data) {
 		r := c.recordAt(p)
 		if r == nil {
+			// The record recovery re-attaches at is the one the scan found:
+			// reading it again would check its payload CRC, and report a
+			// mismatch, a second time.
 			q := p + 1
 			for {
 				q = c.nextMagic(q)
-				if q < 0 || c.recordAt(q) != nil {
+				if q < 0 {
+					break
+				}
+				if r = c.recordAt(q); r != nil {
 					break
 				}
 				q++
@@ -395,8 +433,9 @@ func (c *Container) walk(start int) []*containerRecord {
 				next = q
 			}
 			c.DamagedSpans = append(c.DamagedSpans, [2]int64{int64(p), int64(next)})
-			p = next
-			continue
+			if r == nil {
+				break
+			}
 		}
 		out = append(out, r)
 		p = r.payloadEnd
@@ -459,6 +498,7 @@ func (c *Container) recordAt(p int) *containerRecord {
 	if headerSize < recordHeaderSize || p+headerSize > len(d) {
 		return nil
 	}
+	r.headerSize = headerSize
 	r.payloadStart = p + headerSize
 	switch state {
 	case recordStateClosed:

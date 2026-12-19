@@ -8,6 +8,8 @@ import io.jafar.parser.internal_api.collections.LongObjectHashMap;
 import io.jafar.parser.internal_api.metadata.MetadataClass;
 import io.jafar.parser.internal_api.metadata.MetadataField;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Mutable implementation of ConstantPool that allows adding offsets and lazy-loading entries.
@@ -17,6 +19,14 @@ import java.util.Map;
  * cached deserialized objects for efficient access.
  */
 public final class MutableConstantPool implements ConstantPool {
+  private static final Logger log = LoggerFactory.getLogger(MutableConstantPool.class);
+
+  /**
+   * Whether an unresolved reference into this pool was reported. Written by whichever thread
+   * resolves first; a race between the producer and the consumer can at worst report twice.
+   */
+  private boolean unresolvedReported;
+
   /**
    * Map of constant pool entry IDs to their file offsets.
    *
@@ -154,6 +164,34 @@ public final class MutableConstantPool implements ConstantPool {
       }
       return o;
     }
+    return unresolved(id);
+  }
+
+  /** Whether an unresolved reference into this pool was reported; for tests. */
+  boolean unresolvedReported() {
+    return unresolvedReported;
+  }
+
+  /**
+   * The value of a reference to {@code id}, which this pool does not hold: {@code null}. In a VIREL
+   * native chunk, a reference other than key 0 (null, spec §2) that is still unresolved at the end
+   * of its chunk is reported, never silently null (spec §4.4): its defining snapshot may lie in the
+   * lost tail of a truncated chunk (§3.9.4). It is reported once per pool and is not a parse error,
+   * as the spec asks. A JFR chunk keeps reading such a reference as {@code null}.
+   */
+  private Object unresolved(long id) {
+    if (id != 0
+        && !unresolvedReported
+        && MutableMetadataLookup.isNativeChunk(stream.getContext())) {
+      unresolvedReported = true;
+      log.warn(
+          "VIREL native chunk {}: reference {} to the {} pool does not resolve (its defining state"
+              + " snapshot is missing, or in the lost tail of a cut chunk); read as null, and further"
+              + " unresolved references to this pool are not reported",
+          stream.getContext().getChunkIndex(),
+          id,
+          clazz != null ? clazz.getName() : "unknown");
+    }
     return null;
   }
 
@@ -185,7 +223,10 @@ public final class MutableConstantPool implements ConstantPool {
     if (v != null) return v;
 
     long offset = offsets.get(id);
-    if (offset <= 0) return null;
+    if (offset <= 0) {
+      unresolved(id);
+      return null;
+    }
 
     if (mapFailures != null) {
       RuntimeException failed = mapFailures.get(id);

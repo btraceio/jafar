@@ -71,10 +71,12 @@ type Field struct {
 	// ConstantPool reports whether the field value is encoded as a constant
 	// pool index rather than inline.
 	ConstantPool bool
-	// constantPoolAttr is the "constantPool" attribute as written, and
-	// hasConstantPoolAttr whether it was present; see resolveConstantPool.
-	constantPoolAttr    string
+	// hasConstantPoolAttr is whether the "constantPool" attribute was present,
+	// and constantPoolTrue whether it read "true"; see resolveConstantPool.
+	// Two bools, not the attribute string: they pack next to ConstantPool and
+	// keep Field at its size before VIREL support.
 	hasConstantPoolAttr bool
+	constantPoolTrue    bool
 	// Annotations are the annotations declared on the field.
 	Annotations []*Annotation
 
@@ -373,7 +375,7 @@ func (e *parsedElement) setAttribute(key, value string) {
 		case "class":
 			e.field.typeID, e.field.typeName = classRef(value)
 		case "constantPool":
-			e.field.constantPoolAttr, e.field.hasConstantPoolAttr = value, true
+			e.field.constantPoolTrue, e.field.hasConstantPoolAttr = value == "true", true
 		case "dimension":
 			if v, err := strconv.Atoi(value); err == nil {
 				e.field.Dimension = v
@@ -442,7 +444,7 @@ const virelString = "virel.String"
 // MetadataField.hasConstantPool.
 func resolveConstantPool(md *Metadata, f *Field) bool {
 	if !md.native {
-		return f.constantPoolAttr == "true"
+		return f.constantPoolTrue
 	}
 	if !f.hasConstantPoolAttr {
 		return false
