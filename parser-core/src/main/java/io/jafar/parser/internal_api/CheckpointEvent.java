@@ -102,7 +102,9 @@ public final class CheckpointEvent extends AbstractEvent {
     }
     long count = stream.readVarint();
     long end = start + size;
-    if (count < 0 || 2 * count > end - stream.position()) {
+    // Each pair takes at least two bytes. Divided, not doubled: 2 * count overflows for a count of
+    // 2^62 or more and would pass as negative.
+    if (count < 0 || count > (end - stream.position()) / 2) {
       throw new IOException(
           "State snapshot at " + start + ": implausible type summary count " + count);
     }

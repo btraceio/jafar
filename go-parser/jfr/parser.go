@@ -603,7 +603,9 @@ func skipTypeSummary(r *reader, start, end int) error {
 	if r.err != nil {
 		return r.err
 	}
-	if count < 0 || 2*count > int64(end-r.position()) {
+	// Each pair takes at least two bytes. Divided, not doubled: 2*count
+	// overflows for a count of 2^62 or more and would pass as negative.
+	if count < 0 || count > int64(end-r.position())/2 {
 		return fmt.Errorf("state snapshot at %d: implausible type summary count %d", start, count)
 	}
 	r.skipVarints(int(2 * count))

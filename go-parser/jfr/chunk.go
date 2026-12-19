@@ -265,8 +265,11 @@ func walkEvents(data []byte) (extent int64, terminated bool, lastSnapshot int64)
 	for pos < end {
 		r.seek(int(pos))
 		size := r.readVarint()
-		if r.err != nil || size <= 0 || size > end-pos {
-			break // a torn or incomplete event at the end of the data
+		// An event holds its size and at least a type id: one no larger
+		// than its own size field is not an event, and stepping over it
+		// would read the type from the next event's bytes.
+		if r.err != nil || size <= int64(r.pos)-pos || size > end-pos {
+			break // a torn or incomplete event at the end of the data, or not an event
 		}
 		typeID := r.readVarint()
 		if r.err != nil {

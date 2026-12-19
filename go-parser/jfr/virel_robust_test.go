@@ -338,3 +338,33 @@ func TestVirelManyStreams(t *testing.T) {
 		t.Fatalf("took %v", d)
 	}
 }
+
+// An event no larger than its own size field is not an event: the walk stops
+// there. Stepping over it would read its type from the next event's bytes.
+func TestVirelEventNoLargerThanItsSizeFieldEndsTheWalk(t *testing.T) {
+	stream := readVirelFixture(t, "stream.virl")
+	bad := concat(stream[:nativeHeaderSize], []byte{1}, stream[nativeHeaderSize:])
+	if extent, terminated, _ := walkEvents(bad); extent != nativeHeaderSize || terminated {
+		t.Fatalf("walk: extent %d, terminated %t", extent, terminated)
+	}
+	// The cut chunk has no whole event, so nothing in it is read (Java delivers
+	// it empty); the diagnostic says where it ends.
+	p := NewParser(bad)
+	var diags []string
+	p.Diagnostics = func(m string) { diags = append(diags, m) }
+	headers, err := p.ChunkHeaders()
+	if err != nil || len(headers) != 0 || len(diags) != 1 || !strings.Contains(diags[0], "last whole event at 76") {
+		t.Fatalf("headers %v, error %v, diagnostics %q", headers, err, diags)
+	}
+}
+
+// A type summary count of 2^62 doubled overflows to a negative number: the
+// bounds check must still refuse it (spec §4.4).
+func TestVirelTypeSummaryCountThatOverflowsWhenDoubledIsRefused(t *testing.T) {
+	data := appendVarint([]byte{1}, 1<<62) // summary version 1, count 2^62
+	data = append(data, 0)                 // pool count
+	err := skipTypeSummary(newReader(data), 0, len(data))
+	if err == nil || !strings.Contains(err.Error(), "implausible type summary count") {
+		t.Fatalf("error %v", err)
+	}
+}
