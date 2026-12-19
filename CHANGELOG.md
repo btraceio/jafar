@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in others. It now has the six columns a row with values has, in their order: `count` and `sum`
   are `0`, and `min`, `max` and `avg` are `null`, as in JFR's `stats()`. The heap dump shell's
   empty `stats()` already had every column; its `avg` is now `null` too, where it was `0.0`.
+  The pprof and OTLP `stats` help (in-shell, completion and MCP) now names the columns it prints,
+  in order, and the empty case; it listed `min, max, avg, sum, count` without the `field` column.
 - **The heap dump docs show `stats()`'s real column names.** For a memory field (`shallow`,
   `retained`, ...) the columns are `count, shallow_sum, shallow_min, shallow_max, shallow_avg`, as
   README.md showed; HdumpPath.md and the hdump tutorial showed plain `sum, min, max, avg`.

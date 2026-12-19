@@ -66,7 +66,9 @@ public final class PprofQueryEvaluator implements QueryEvaluator {
       case "top" -> "top(n, field, [asc|desc]) - Get top N samples sorted by value type";
       case "groupby", "group" ->
           "groupBy(field, [count|sum(field)]) - Group and aggregate (e.g. groupBy(thread, sum(cpu)))";
-      case "stats" -> "stats(field) - Get statistics (min, max, avg, sum, count) for a value type";
+      case "stats" ->
+          "stats(field) - One row: field, count, sum, min, max, avg of a value type"
+              + " (with no value: count and sum 0, min/max/avg null)";
       case "head" -> "head(n) - Take first N results";
       case "tail" -> "tail(n) - Take last N results";
       case "filter", "where" -> "filter(predicate) - Filter samples by condition";
