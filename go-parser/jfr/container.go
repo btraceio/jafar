@@ -75,6 +75,10 @@ type Container struct {
 	Streams []*Stream
 
 	data []byte
+
+	headerScanValid bool
+	headerScanFrom  int
+	headerScanAt    int
 }
 
 // Stream is one stream of a container: its descriptor and its DATA records.
@@ -213,39 +217,69 @@ func (s *Stream) Bytes() int64 {
 	return n
 }
 
-// Gaps returns the sequence numbers missing below the highest one seen.
+// MaxListedGaps is the most sequence numbers Gaps lists.
+const MaxListedGaps = 1000
+
+// Gaps returns the sequence numbers missing below the highest one seen, at
+// most the first MaxListedGaps. A sequence number is 32 bits, so a single
+// damaged or hostile record can open a gap of 4 billion numbers; the list stops
+// at the cap, and Missing counts all of them.
 func (s *Stream) Gaps() []int64 {
-	have := make(map[int64]bool, len(s.data))
-	top := int64(-1)
-	for _, r := range s.data {
-		have[r.sequence] = true
-		if r.sequence > top {
-			top = r.sequence
-		}
-	}
 	var out []int64
-	for q := int64(0); q <= top; q++ {
-		if !have[q] {
-			out = append(out, q)
+	expected := int64(0)
+	for _, q := range s.distinctSequences() {
+		for ; expected < q && len(out) < MaxListedGaps; expected++ {
+			out = append(out, expected)
 		}
+		if len(out) == MaxListedGaps {
+			break
+		}
+		expected = q + 1
 	}
 	return out
+}
+
+// Missing returns how many sequence numbers are missing below the highest one
+// seen.
+func (s *Stream) Missing() int64 {
+	seqs := s.distinctSequences()
+	if len(seqs) == 0 {
+		return 0
+	}
+	return seqs[len(seqs)-1] + 1 - int64(len(seqs))
+}
+
+// distinctSequences returns the DATA sequence numbers, ascending, each once.
+func (s *Stream) distinctSequences() []int64 {
+	seqs := make([]int64, 0, len(s.data))
+	for _, r := range s.data {
+		seqs = append(seqs, r.sequence)
+	}
+	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
+	n := 0
+	for i, q := range seqs {
+		if i == 0 || q != seqs[n-1] {
+			seqs[n] = q
+			n++
+		}
+	}
+	return seqs[:n]
 }
 
 // Complete reports whether the stream holds sequences 0..n without gaps or
 // duplicates, no record is truncated or fails its CRC, and the last carries
 // STREAM_END (§3.4).
 func (s *Stream) Complete() bool {
-	if len(s.data) == 0 || len(s.Gaps()) > 0 {
+	if len(s.data) == 0 {
 		return false
 	}
+	// Sorted, the records are complete exactly when the i-th carries sequence
+	// i: a gap or a repeat breaks that at the first place it occurs.
 	recs := s.bySequence()
-	seen := make(map[int64]bool, len(recs))
-	for _, r := range recs {
-		if r.truncated || !r.crcOK || seen[r.sequence] {
+	for i, r := range recs {
+		if r.sequence != int64(i) || r.truncated || !r.crcOK {
 			return false
 		}
-		seen[r.sequence] = true
 	}
 	return recs[len(recs)-1].flags&recordFlagStreamEnd != 0
 }
@@ -268,9 +302,29 @@ func (s *Stream) Extract() []byte {
 	return out
 }
 
-// DecodedBytes returns the stream's bytes with its content encoding removed.
-// identity and gzip are supported.
+// MaxDecodedBytes is the most bytes DecodedBytes decodes a stream to: 1 GiB
+// by default. A gzip stream can expand about a thousandfold, so a small
+// hostile record would otherwise exhaust memory. Same default as the Java
+// parser's VirelContainer.maxDecodedBytes().
+var MaxDecodedBytes int64 = 1 << 30
+
+// EncodingSupported reports whether DecodedBytes can undo the stream's content
+// encoding: identity or gzip.
+func (s *Stream) EncodingSupported() bool {
+	enc := s.ContentEncoding()
+	return enc == "identity" || enc == "gzip"
+}
+
+// DecodedBytes returns the stream's bytes with its content encoding removed,
+// at most MaxDecodedBytes of them; see DecodedBytesLimit.
 func (s *Stream) DecodedBytes() ([]byte, error) {
+	return s.DecodedBytesLimit(MaxDecodedBytes)
+}
+
+// DecodedBytesLimit returns the stream's bytes with its content encoding
+// removed. identity and gzip are supported. Decompression stops with an error
+// once the output exceeds limit bytes.
+func (s *Stream) DecodedBytesLimit(limit int64) ([]byte, error) {
 	raw := s.Extract()
 	switch enc := s.ContentEncoding(); enc {
 	case "identity":
@@ -281,9 +335,12 @@ func (s *Stream) DecodedBytes() ([]byte, error) {
 			return nil, fmt.Errorf("stream %d: %w", s.ID, err)
 		}
 		defer zr.Close()
-		out, err := io.ReadAll(zr)
+		out, err := io.ReadAll(io.LimitReader(zr, limit+1))
 		if err != nil {
 			return nil, fmt.Errorf("stream %d: %w", s.ID, err)
+		}
+		if int64(len(out)) > limit {
+			return nil, fmt.Errorf("stream %d: gzip content decodes to more than %d bytes (MaxDecodedBytes)", s.ID, limit)
 		}
 		return out, nil
 	default:
@@ -298,8 +355,11 @@ func (s *Stream) String() string {
 		fmt.Fprintf(&b, " label=%s", l)
 	}
 	fmt.Fprintf(&b, " records=%d bytes=%d complete=%t", s.Records(), s.Bytes(), s.Complete())
-	if g := s.Gaps(); len(g) > 0 {
-		fmt.Fprintf(&b, " gaps=%v", g)
+	if m := s.Missing(); m > 0 {
+		fmt.Fprintf(&b, " gaps=%v", s.Gaps())
+		if m > MaxListedGaps {
+			fmt.Fprintf(&b, " (%d missing)", m)
+		}
 	}
 	if len(s.errors) > 0 {
 		fmt.Fprintf(&b, " errors=%v", s.errors)
@@ -351,6 +411,28 @@ func (c *Container) nextMagic(from int) int {
 	return -1
 }
 
+// nextHeader returns the offset of the first record header at or after from
+// whose magic and static CRC are valid, or -1. The last answer is kept, so
+// that the OPEN candidates of one damaged span share one scan.
+func (c *Container) nextHeader(from int) int {
+	if c.headerScanValid && from >= c.headerScanFrom && (c.headerScanAt < 0 || from <= c.headerScanAt) {
+		return c.headerScanAt
+	}
+	q := from
+	for {
+		q = c.nextMagic(q)
+		if q < 0 {
+			break
+		}
+		if q+recordHeaderSize <= len(c.data) && binary.BigEndian.Uint32(c.data[q+16:]) == crc32c(c.data[q:q+16]) {
+			break
+		}
+		q++
+	}
+	c.headerScanValid, c.headerScanFrom, c.headerScanAt = true, from, q
+	return q
+}
+
 // recordAt decodes the record at pos, or returns nil if no valid record
 // header starts there.
 func (c *Container) recordAt(p int) *containerRecord {
@@ -384,16 +466,21 @@ func (c *Container) recordAt(p int) *containerRecord {
 		if be.Uint32(d[p+52:]) != crc32c(d[p+20:p+52]) {
 			return nil // a torn read, or damage
 		}
-		end := int64(r.payloadStart) + length
-		r.truncated = length < 0 || end > int64(len(d))
+		// Compared without adding: offset + length overflows for a length
+		// near 2^63.
+		r.truncated = length < 0 || length > int64(len(d)-r.payloadStart)
 		if r.truncated {
 			r.payloadEnd = len(d)
 		} else {
-			r.payloadEnd = int(end)
+			r.payloadEnd = r.payloadStart + int(length)
 		}
 	case recordStateOpen:
-		// An OPEN record is valid only as the last record; its payload runs to
-		// the end of the file.
+		// An OPEN record is valid only as the last record (§3.7): its payload
+		// runs to the end of the file. One with a valid record header after it
+		// is damage, and recovery re-attaches at that header.
+		if c.nextHeader(r.payloadStart) >= 0 {
+			return nil
+		}
 		r.payloadEnd = len(d)
 		r.truncated = true
 	default:
@@ -504,30 +591,44 @@ func decodeDescriptor(d []byte) ([]string, map[string][]string, error) {
 }
 
 // containerChunkStreams returns the decoded bytes of the container's complete
-// chunk streams, concatenated in stream id order. Streams that are not chunk
-// streams, or are incomplete, are left out; a container with none is an error.
-func containerChunkStreams(c *Container, name string) ([]byte, error) {
+// chunk streams, concatenated in stream id order, and the end offset of each
+// stream in them: a chunk is read within its own stream, so an unterminated
+// streaming chunk at the end of one stream does not run into the next. Streams
+// that are not chunk streams, are incomplete, or are in a content encoding that
+// is unsupported or does not decode are left out; a container with none is an
+// error.
+func containerChunkStreams(c *Container, name string) ([]byte, []int, error) {
 	var out []byte
+	var ends []int
 	var skipped []string
 	for _, s := range c.Streams {
 		if !s.isChunkStream() || !s.Complete() {
 			skipped = append(skipped, s.String())
 			continue
 		}
+		if !s.EncodingSupported() {
+			skipped = append(skipped, fmt.Sprintf("%s (content-encoding %s)", s, s.ContentEncoding()))
+			continue
+		}
 		b, err := s.DecodedBytes()
 		if err != nil {
-			return nil, fmt.Errorf("VIREL container %s: %w", name, err)
+			skipped = append(skipped, fmt.Sprintf("%s (%v)", s, err))
+			continue
+		}
+		if len(b) == 0 {
+			continue
 		}
 		out = append(out, b...)
+		ends = append(ends, len(out))
 	}
 	if len(out) == 0 {
 		msg := fmt.Sprintf("VIREL container %s holds no complete virel or jfr stream", name)
 		if len(skipped) > 0 {
 			msg += ": " + strings.Join(skipped, "; ")
 		}
-		return nil, fmt.Errorf("%s", msg)
+		return nil, nil, fmt.Errorf("%s", msg)
 	}
-	return out, nil
+	return out, ends, nil
 }
 
 // Container returns the VIREL container the parser reads, or nil when its data
@@ -543,11 +644,12 @@ func (p *Parser) openContainer() error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", p.name, err)
 	}
-	chunks, err := containerChunkStreams(c, p.name)
+	chunks, ends, err := containerChunkStreams(c, p.name)
 	if err != nil {
 		return err
 	}
 	p.container = c
 	p.data = chunks
+	p.streamEnds = ends
 	return nil
 }

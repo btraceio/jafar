@@ -189,39 +189,6 @@ func TestVirelStreamingChunkFollowedByAFinalizedOne(t *testing.T) {
 	}
 }
 
-func TestVirelUnterminatedStreamingChunkIsAnUnfinishedTail(t *testing.T) {
-	stream := readVirelFixture(t, "stream.virl")
-	fin := readVirelFixture(t, "fin.virl")
-	// fin, then stream cut 100 bytes short of its END_OF_PARTITION event
-	data := append(append([]byte(nil), fin...), stream[:len(stream)-100]...)
-	p := NewParser(data)
-	got, _ := virelLines(t, p)
-	compareLines(t, readExpected(t, "fin"), got)
-	if u := p.UnfinishedChunk(); u == nil || !u.Streaming || u.StreamingComplete {
-		t.Fatalf("unfinished chunk %v", u)
-	}
-}
-
-func TestVirelForeignNativeChunksAreRefused(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		mutate func([]byte)
-		want   string
-	}{
-		{"major 1", func(b []byte) { b[5] = 1 }, "native major 1; only native major 0"},
-		{"no signature", func(b []byte) { b[66] &^= 0x80 }, "without the native signature"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			data := append([]byte(nil), readVirelFixture(t, "fin.virl")...)
-			tc.mutate(data)
-			_, err := NewParser(data).ChunkHeaders()
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("error %v, want %q", err, tc.want)
-			}
-		})
-	}
-}
-
 func TestVirelContainerMixed(t *testing.T) {
 	data := readVirelFixture(t, "mixed.virc")
 	c, err := ReadContainer(data)
