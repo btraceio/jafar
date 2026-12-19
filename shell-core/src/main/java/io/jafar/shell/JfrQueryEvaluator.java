@@ -86,7 +86,9 @@ public final class JfrQueryEvaluator implements QueryEvaluator {
   public String getOperatorHelp(String operator) {
     return switch (operator.toLowerCase(Locale.ROOT)) {
       case "count" -> "count() - Count total results";
-      case "stats" -> "stats(field) - Get statistics (min, max, avg, sum, count)";
+      case "stats" ->
+          "stats([path]) - One row: min, max, avg, stddev, count"
+              + " (with no value: count 0, the others null)";
       case "groupby", "group" ->
           "groupBy(field, [agg]) - Group results by field with optional aggregation";
       case "sortby", "sort", "orderby", "order" -> "sortBy(field [asc|desc], ...) - Sort results";

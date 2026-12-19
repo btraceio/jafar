@@ -752,7 +752,7 @@ public final class HdumpTools {
         ## Aggregation
         - `count`                       — total row count
         - `sum(field)`                  — sum of field values
-        - `stats(field)`                — min/max/avg/count/sum for field
+        - `stats(field)`                — one row: count, sum, min, max, avg (a memory field such as `shallow` names them `shallow_sum`, `shallow_min`, ...); with no value min/max/avg are null
         - `groupBy(field [,agg=count|sum|avg|min|max] [,value=expr])` — group and aggregate
 
         ## Memory Analysis

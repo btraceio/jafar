@@ -2403,7 +2403,7 @@ public class CommandDispatcher {
       io.println("  Aggregations:");
       io.println("    | count()                  → number of rows/events");
       io.println("    | sum([path])              → sum of numeric values");
-      io.println("    | stats([path])            → min,max,avg,stddev for numeric values");
+      io.println("    | stats([path])            → min,max,avg,stddev,count of numeric values");
       io.println("    | quantiles(q1,q2[,path=]) → pXX columns at requested quantiles");
       io.println("    | sketch([path])           → stats + p50,p90,p99");
       io.println(
