@@ -226,6 +226,17 @@ class PprofPathEvaluatorTest {
       List<Map<String, Object>> result = run("samples | stats(nonexistent)");
       assertEquals(0L, ((Number) result.get(0).get("count")).longValue());
     }
+
+    @Test
+    void statsPrintsItsColumnsInOneOrder() {
+      assertEquals(
+          List.of("field", "count", "sum", "min", "max", "avg"),
+          List.copyOf(run("samples | stats(cpu)").get(0).keySet()));
+      // With no values, field then count: a Map.of row printed them in either order, by JVM run
+      assertEquals(
+          List.of("field", "count"),
+          List.copyOf(run("samples | stats(nonexistent)").get(0).keySet()));
+    }
   }
 
   // ---- filter ----

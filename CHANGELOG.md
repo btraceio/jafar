@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `matches(field, "re")` still matches the whole value.
 
 ### Fixed
+- **An empty `stats()` prints `field, count` in every run (pprof and OTLP shells).** With no value
+  to aggregate, the row was a `Map.of`, whose iteration order is randomized per JVM run, so the same
+  query printed `count, field` in some runs and `field, count` in others.
+- **The heap dump docs show `stats()`'s real column names.** For a memory field (`shallow`,
+  `retained`, ...) the columns are `count, shallow_sum, shallow_min, shallow_max, shallow_avg`, as
+  README.md showed; HdumpPath.md and the hdump tutorial showed plain `sum, min, max, avg`.
+  HdumpPath.md also states that `sum(shallow)` names its column `shallow`.
 - **Result columns print in one order, whatever route a query takes.** As a pipeline's first stage,
   `groupBy` printed `count, key` and `quantiles` `p90, count, p50`, built in a `HashMap`; after
   `| head(…)` or on a variable they printed `key, count` and `count, p50, p90`. Both now print the

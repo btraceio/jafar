@@ -322,7 +322,14 @@ public final class PprofPathEvaluator {
         count++;
       }
     }
-    if (count == 0) return List.of(Map.of("field", field, "count", 0L));
+    if (count == 0) {
+      // field, then count, as with values. Map.of iterates in an order randomized per JVM run, so
+      // an empty stats() printed count first in some runs and field first in others
+      Map<String, Object> empty = new LinkedHashMap<>();
+      empty.put("field", field);
+      empty.put("count", 0L);
+      return List.of(empty);
+    }
     Map<String, Object> stats = new LinkedHashMap<>();
     stats.put("field", field);
     stats.put("count", count);
