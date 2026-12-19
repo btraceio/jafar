@@ -468,8 +468,8 @@ Output:
 | 238750 | 9072500.0   | 38.0        | 38.0        | 38.0        |
 ```
 
-With no numeric value (an empty input, or a field that is null on every row) `count` is `0` and
-`min`/`max` are `null`. `stats`, `sum`, `top` and `sortBy` fail with
+With no numeric value (an empty input, or a field that is null on every row) `count` and `sum` are
+`0` and `min`/`max`/`avg` are `null`. `stats`, `sum`, `top` and `sortBy` fail with
 `field '<name>' is not present in its input rows (available: ...)` when no input row carries the
 field, instead of returning an empty or unsorted result; so does a `filter` that matched nothing
 for that reason (see `filter(predicate)`).
