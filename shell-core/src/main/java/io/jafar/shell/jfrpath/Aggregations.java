@@ -114,9 +114,11 @@ final class Aggregations {
     }
 
     if (selectIndex == 0) {
-      // No prior pipeline operations, evaluate base query
+      // No prior pipeline operations: the base query's rows, as on rows (after head()) — a
+      // projected
+      // path's 'value' column; evaluate() gave whole events, so select(value) was null
       Query baseQuery = new Query(query.root, query.segments, query.predicates, List.of());
-      baseResults = eval.evaluate(session, baseQuery);
+      baseResults = eval.collectAllRows(session, baseQuery);
     } else {
       // Evaluate all prior pipeline operations
       List<JfrPath.PipelineOp> priorOps = query.pipeline.subList(0, selectIndex);
@@ -608,6 +610,9 @@ final class Aggregations {
         pathKeyed ? String.join("/", keyPath) : ExpressionEvaluator.describe(keyExpr);
     List<Object> valueTokens =
         (valuePath.isEmpty() && valueExpr == null) ? null : PathValues.buildPathTokens(valuePath);
+    // The columns of a projected path's rows, for the error when the key names none of them
+    java.util.concurrent.atomic.AtomicReference<List<String>> projectedColumns =
+        new java.util.concurrent.atomic.AtomicReference<>();
 
     if (query.root == Root.EVENTS) {
       if (query.eventTypes.isEmpty())
@@ -616,18 +621,23 @@ final class Aggregations {
       // Validate event types exist
       eval.validateEventTypes(session, query.eventTypes);
 
-      if (query.isMultiType) {
-        // Multi-type query: use Set for O(1) lookup
-        Set<String> typeSet = new HashSet<>(query.eventTypes);
-        eval.forEachMatching(
-            session.getRecordingPath(),
-            typeSet,
-            query.predicates,
-            map -> {
+      // A projected path (events/<type>/<field>) groups the rows the projection gives, a 'value'
+      // column, as on rows (after head(), or a variable): it grouped the whole events, so
+      // groupBy(value) matched nothing
+      List<String> proj =
+          query.segments.size() >= 2 ? query.segments.subList(1, query.segments.size()) : null;
+      java.util.function.Consumer<Map<String, Object>> grouper =
+          map -> {
+            List<Map<String, Object>> rows =
+                proj == null ? List.of(map) : JfrPathEvaluator.projectedRows(map, proj);
+            for (Map<String, Object> row : rows) {
+              if (proj != null && projectedColumns.get() == null) {
+                projectedColumns.compareAndSet(null, List.copyOf(row.keySet()));
+              }
               offered.increment();
               addToGroups(
                   local.get(),
-                  map,
+                  row,
                   keyTokens,
                   keyExpr,
                   pathKeyed,
@@ -635,27 +645,18 @@ final class Aggregations {
                   keyDisplay,
                   valueExpr,
                   valueTokens);
-            });
+            }
+          };
+
+      if (query.isMultiType) {
+        // Multi-type query: use Set for O(1) lookup
+        Set<String> typeSet = new HashSet<>(query.eventTypes);
+        eval.forEachMatching(session.getRecordingPath(), typeSet, query.predicates, grouper);
       } else {
         // Single-type query: use direct comparison (faster)
         String eventType = query.eventTypes.get(0);
         eval.forEachMatching(
-            session.getRecordingPath(),
-            List.of(eventType),
-            query.predicates,
-            map -> {
-              offered.increment();
-              addToGroups(
-                  local.get(),
-                  map,
-                  keyTokens,
-                  keyExpr,
-                  pathKeyed,
-                  aggFunc,
-                  keyDisplay,
-                  valueExpr,
-                  valueTokens);
-            });
+            session.getRecordingPath(), List.of(eventType), query.predicates, grouper);
       }
     } else {
       // For metadata/chunks/cp: materialize rows first
@@ -678,6 +679,17 @@ final class Aggregations {
     Map<Object, GroupAccumulator> groups = mergeGroups(local.all(), keyDisplay);
 
     if (groups.isEmpty() && offered.sum() > 0) {
+      if (projectedColumns.get() != null) {
+        throw new IllegalArgumentException(
+            "groupBy: key '"
+                + keyDisplay
+                + "' matched nothing in "
+                + offered.sum()
+                + " values of "
+                + String.join("/", query.segments)
+                + ". Available: "
+                + projectedColumns.get());
+      }
       reportUnmatchedKey(session, query, keyDisplay, offered.sum());
     }
 
@@ -884,34 +896,18 @@ final class Aggregations {
 
   List<Map<String, Object>> aggregateSortBy(
       JFRSession session, Query query, List<JfrPath.SortField> sortFields) throws Exception {
-    // Materialize all rows first, then sort
-    List<Map<String, Object>> rows =
-        eval.evaluate(session, new Query(query.root, query.segments, query.predicates));
-    return RowOps.applySortBy(rows, sortFields);
+    // Materialize all rows first, then sort. collectAllRows: a projected path's rows, a 'value'
+    // column, as on rows; evaluate() gave whole events, so sortBy(value) found no field
+    return RowOps.applySortBy(eval.collectAllRows(session, query), sortFields);
   }
 
   List<Map<String, Object>> aggregateTop(
       JFRSession session, Query query, int n, List<String> byPath, boolean ascending)
       throws Exception {
-    // Materialize all rows, then sort and take top N
-    List<Map<String, Object>> rows;
-
-    if (query.segments.size() > 1) {
-      // Value projection: convert to single-column rows
-      List<Object> values = eval.evaluateValues(session, query);
-      rows =
-          values.stream()
-              .map(
-                  v -> {
-                    Map<String, Object> m = new HashMap<>();
-                    m.put("value", v);
-                    return m;
-                  })
-              .collect(java.util.stream.Collectors.toList());
-    } else {
-      // Full rows
-      rows = eval.evaluate(session, new Query(query.root, query.segments, query.predicates));
-    }
+    // Materialize all rows, then sort and take top N. collectAllRows gives a projected path's
+    // rows, a 'value' column, as on rows; evaluateValues was handed the query with its pipeline
+    // and threw "Use evaluate(...) for aggregation pipelines"
+    List<Map<String, Object>> rows = eval.collectAllRows(session, query);
 
     // Sort by path (resolveSingle: one value per row, tolerates Collection-valued fields)
     rows = new ArrayList<>(rows);

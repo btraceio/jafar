@@ -16,6 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `matches(field, "re")` still matches the whole value.
 
 ### Fixed
+- **`groupBy`, `sortBy`, `top` and `select` see the values of a projected path.** As the first
+  stage after `events/<type>/<field>`, they read the whole events instead of the projected values:
+  `events/jdk.ExecutionSample/sampledThread/javaName | groupBy(value)` failed with
+  `key 'value' matched nothing … Available: [<event fields>]`, `| sortBy(value)` with
+  `field 'value' not found`, and `| top(1, by=value)` with
+  `Use evaluate(...) for aggregation pipelines`, while the same stage after `| head(…)` or on a
+  variable worked. They now read the same rows as every later stage: `value` for a projected value,
+  the struct's own fields for a projected struct. A variable holding a projected struct pipes those
+  fields too: after `set t = events/jdk.ExecutionSample/sampledThread`, `show ${t} | groupBy(javaName)`
+  printed `[]`, because each thread was piped as one `value` column.
 - **`show` no longer cuts option words out of string literals (jfr-shell).** Options were removed
   from the whole line with regular expressions, so `events/jdk.FileRead[path ~ "--tree"]` lost its
   pattern and matched every event, and `[contains(path, "x --limit 5")]` failed to parse. Options

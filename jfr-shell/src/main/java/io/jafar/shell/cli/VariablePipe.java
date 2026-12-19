@@ -42,8 +42,9 @@ public final class VariablePipe {
    * no rows (the caller then substitutes the variable as text).
    *
    * <p>A variable defined by a projected path ({@code events/<type>/<field>}, ...) pipes the values
-   * the path names, one {@code value} column, as the query typed with its pipeline does; its cached
-   * rows are whole events, which made {@code sum()} add up the events' first numeric field.
+   * the path names, as the query typed with its pipeline does (a {@code value} column, or a
+   * projected struct's own fields); its cached rows are whole events, which made {@code sum()} add
+   * up the events' first numeric field.
    *
    * @param definedAs the query the variable was defined with, or null if not a JfrPath query
    * @param session the session the variable is bound to
@@ -56,11 +57,20 @@ public final class VariablePipe {
       String pipeline,
       JfrPath.MatchMode listMatchMode)
       throws Exception {
-    Object source =
-        definedAs != null && ShowShape.of(definedAs) == ShowShape.VALUES
-            ? valueRows(
-                ShowShape.values(new JfrPathEvaluator(listMatchMode), session, definedAs, null))
-            : cachedRows.call();
+    Object source;
+    if (definedAs != null && ShowShape.of(definedAs) == ShowShape.VALUES) {
+      JfrPathEvaluator evaluator = new JfrPathEvaluator(listMatchMode);
+      // Piped, an events projection gives the rows the query's own pipeline reads: a value as
+      // {value: v}, a struct as its own fields. Wrapping each struct as {value: {...}} hid them,
+      // and `| groupBy(javaName)` on events/<type>/sampledThread found nothing. Shown bare, it
+      // prints the values, as the query does
+      source =
+          definedAs.root == JfrPath.Root.EVENTS && !pipeline.isBlank()
+              ? evaluator.collectAllRows(session, definedAs)
+              : valueRows(ShowShape.values(evaluator, session, definedAs, null));
+    } else {
+      source = cachedRows.call();
+    }
     if (!(source instanceof List<?> list)) {
       return null;
     }

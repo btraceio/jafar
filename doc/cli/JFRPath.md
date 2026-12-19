@@ -573,6 +573,8 @@ events/jdk.FileRead | groupBy(bytesRead / 10, agg=count)                        
 events/jdk.FileRead | groupBy(path, agg=avg, value=bytesRead)                   # Avg bytes by path
 events/jdk.FileRead | groupBy(path, agg=min, value=bytesRead)                   # Min bytes by path
 events/jdk.FileRead | groupBy(path, agg=max, value=bytesRead)                   # Max bytes by path
+events/jdk.ExecutionSample/sampledThread/javaName | groupBy(value)              # Group a projected path's values
+events/jdk.ExecutionSample/sampledThread | groupBy(javaName)                    # Group by a field of a projected struct
 
 # Sorted results
 events/jdk.ExecutionSample | groupBy(sampledThread/javaName, sortBy=value)             # Sort by count descending
@@ -597,6 +599,9 @@ Sort rows by any field in the current result set. Works after any operator that 
   aggregate column, so `groupBy(path, agg=sum, value=bytesRead) | sortBy(value)` and `| sortBy(sum)`
   are the same sort. `top(n, by=value)` reads it the same way.
 - After `len(path)` → all original fields + `len`
+- After a projected path (`events/jdk.FileRead/bytesRead`) → `value`, the projected value; a
+  projected struct (`events/jdk.ExecutionSample/sampledThread`) gives its own fields instead.
+  `groupBy`, `top` and `select` read the same rows.
 
 **Examples**:
 ```
@@ -623,6 +628,7 @@ Sort and return top N rows.
 events/jdk.FileRead | top(10, by=bytesRead)                   # Top 10 by bytes (descending)
 events/jdk.FileRead | top(5, by=bytesRead)                     # Top 5 by bytes
 events/jdk.FileRead | top(10, by=bytesRead, asc=true)         # Bottom 10 by bytes (ascending)
+events/jdk.FileRead/bytesRead | top(3)                          # Top 3 projected values (by=value)
 ```
 
 ### Decorate By Time

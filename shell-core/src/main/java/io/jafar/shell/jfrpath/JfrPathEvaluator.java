@@ -813,7 +813,8 @@ public final class JfrPathEvaluator {
    * {@code /heapUsed | head(2)} showed whole events and a later {@code stats()} read the events'
    * first column (#305).
    */
-  List<Map<String, Object>> collectAllRows(JFRSession session, Query query) throws Exception {
+  public List<Map<String, Object>> collectAllRows(JFRSession session, Query query)
+      throws Exception {
     if (query.root == Root.EVENTS && query.segments.size() >= 2) {
       validateEventTypes(session, query.eventTypes);
       List<String> proj = query.segments.subList(1, query.segments.size());
@@ -835,8 +836,7 @@ public final class JfrPathEvaluator {
   }
 
   /** The rows one event gives for the projection {@code proj}, as {@link #collectAllRows} makes. */
-  private static List<Map<String, Object>> projectedRows(
-      Map<String, Object> event, List<String> proj) {
+  static List<Map<String, Object>> projectedRows(Map<String, Object> event, List<String> proj) {
     List<Object> vals = new ArrayList<>();
     PathValues.extractWithIndexing(event, proj, vals);
     List<Map<String, Object>> rows = new ArrayList<>(vals.size());

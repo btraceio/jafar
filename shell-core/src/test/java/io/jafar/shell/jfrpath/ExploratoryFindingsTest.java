@@ -50,10 +50,49 @@ class ExploratoryFindingsTest {
 
   /** {@code events/test.Event<pipeline>} streamed and on rows; asserts they agree. */
   private static List<Map<String, Object>> bothRoutes(String pipeline) throws Exception {
-    List<Map<String, Object>> streamed = run("events/test.Event" + pipeline);
-    List<Map<String, Object>> rows = run("events/test.Event | head(1000000000)" + pipeline);
-    assertEquals(streamed, rows, pipeline + ": streamed vs. on rows");
+    return bothRoutes("events/test.Event", pipeline);
+  }
+
+  /** {@code <base><pipeline>} streamed and on rows; asserts they agree. */
+  private static List<Map<String, Object>> bothRoutes(String base, String pipeline)
+      throws Exception {
+    List<Map<String, Object>> streamed = run(base + pipeline);
+    List<Map<String, Object>> rows = run(base + " | head(1000000000)" + pipeline);
+    assertEquals(streamed, rows, base + pipeline + ": streamed vs. on rows");
     return streamed;
+  }
+
+  // --- a projected path's first operator works on its 'value' rows, as on rows ---
+
+  @Test
+  void groupByOnAProjectedPathGroupsItsValues() throws Exception {
+    // It grouped whole events: "key 'value' matched nothing"
+    List<Map<String, Object>> out = bothRoutes("events/test.Event/n", " | groupBy(value)");
+    assertEquals(3, out.size(), out.toString()); // -1 (twice), -2, -3
+    // t is a one-field map, which the projection collapses to its value, as for string constants
+    out = bothRoutes("events/test.Event/t", " | groupBy(value)");
+    assertEquals(2, out.size(), out.toString());
+  }
+
+  @Test
+  void sortByTopAndSelectOnAProjectedPathSeeItsValues() throws Exception {
+    // sortBy: "field 'value' not found"; top: "Use evaluate(...) for aggregation pipelines";
+    // select(value): null
+    assertEquals(
+        List.of(-1L, -1L),
+        bothRoutes("events/test.Event/n", " | sortBy(value) | head(2)").stream()
+            .map(r -> r.get("value"))
+            .toList());
+    assertEquals(
+        List.of(-3L),
+        bothRoutes("events/test.Event/n", " | top(1, by=value, asc=true)").stream()
+            .map(r -> r.get("value"))
+            .toList());
+    assertEquals(
+        List.of(-1L, -2L, -3L, -1L),
+        bothRoutes("events/test.Event/n", " | select(value)").stream()
+            .map(r -> r.get("value"))
+            .toList());
   }
 
   @Test

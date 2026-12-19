@@ -78,4 +78,19 @@ class ShowVariableTest {
         run("show events/jdk.ExecutionSample | select(startTime, state) | head(2) --format json"),
         run("show ${w} | head(${n}) --format json"));
   }
+
+  @Test
+  void aVariableOnAProjectedStructPipesItsFields() {
+    // Each thread was piped as {value: {...}}, so groupBy(javaName) found no key and gave []
+    run("set t = events/jdk.ExecutionSample/sampledThread");
+    String grouped = run("show ${t} | groupBy(javaName) --format json");
+    // the rows route of the query typed out (the streamed one orders its columns count, key)
+    assertEquals(
+        run(
+            "show events/jdk.ExecutionSample/sampledThread | head(1000000000) | groupBy(javaName)"
+                + " --format json"),
+        grouped);
+    assertTrue(grouped.contains("\"key\": \"worker-7\""), grouped);
+    assertTrue(grouped.contains("\"count\": 1008"), grouped);
+  }
 }
