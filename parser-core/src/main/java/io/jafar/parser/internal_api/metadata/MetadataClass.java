@@ -125,7 +125,8 @@ public final class MetadataClass extends AbstractMetadataElement {
     super(stream, MetadataElementKind.CLASS);
     this.associatedChunk = stream.getContext().getChunkIndex();
     readSubelements(eventr);
-    if (VIREL_STRING.equals(getName()) && stream.getContext().isNativeChunk()) {
+    if (VIREL_STRING.equals(getName())
+        && io.jafar.parser.internal_api.MutableMetadataLookup.isNativeChunk(stream.getContext())) {
       // VIREL native writers name their string type virel.String (the reference reader and every
       // VIREL gate treat it as the string kind). Everything here that decodes or skips a string
       // field dispatches on java.lang.String, so the native type takes that name.

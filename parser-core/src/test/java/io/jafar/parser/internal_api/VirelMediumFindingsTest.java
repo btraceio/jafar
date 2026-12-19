@@ -11,7 +11,6 @@ import io.jafar.utils.CustomByteBuffer;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -53,7 +52,7 @@ class VirelMediumFindingsTest {
     event[0] = (byte) event.length; // the size counts its own byte
     System.arraycopy(body, 0, event, 1, body.length);
     ParserContext context = new UntypedParserContextFactory().newContext();
-    ParserContextAccess.setNativeChunk(context, true);
+    ((MutableMetadataLookup) context.getMetadataLookup()).setNativeChunk(true);
     RecordingStream stream =
         new RecordingStream(
             new BufferedRecordingStreamReader(CustomByteBuffer.wrap(event)), context);
@@ -98,19 +97,17 @@ class VirelMediumFindingsTest {
 
   /**
    * Whether a chunk is native decides the wire rules; only the chunk parser sets it, so the gated
-   * API ({@code io.jafar.parser.api}) has no public setter for it.
+   * API ({@code io.jafar.parser.api}) has no setter for it: the flag lives in the internal metadata
+   * lookup.
    */
   @Test
   void nativeChunkFlagHasNoPublicSetter() {
-    for (Method m : ParserContext.class.getDeclaredMethods()) {
-      if (m.getName().equals("setNativeChunk")) {
-        assertFalse(Modifier.isPublic(m.getModifiers()), m.toString());
-        assertFalse(Modifier.isProtected(m.getModifiers()), m.toString());
-      }
+    for (Method m : ParserContext.class.getMethods()) {
+      assertFalse(m.getName().toLowerCase(java.util.Locale.ROOT).contains("native"), m.toString());
     }
     ParserContext context = new UntypedParserContextFactory().newContext();
-    assertFalse(context.isNativeChunk());
-    ParserContextAccess.setNativeChunk(context, true);
-    assertTrue(context.isNativeChunk());
+    assertFalse(MutableMetadataLookup.isNativeChunk(context));
+    ((MutableMetadataLookup) context.getMetadataLookup()).setNativeChunk(true);
+    assertTrue(MutableMetadataLookup.isNativeChunk(context));
   }
 }

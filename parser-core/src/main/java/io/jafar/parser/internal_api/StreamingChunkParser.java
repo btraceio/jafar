@@ -506,9 +506,10 @@ public final class StreamingChunkParser implements AutoCloseable {
   /** Reads {@code in} to its end. */
   private static void drain(InputStream in) throws IOException {
     byte[] buf = new byte[1 << 16];
-    while (in.read(buf) >= 0) {
-      // discard
-    }
+    int n;
+    do {
+      n = in.read(buf);
+    } while (n >= 0);
   }
 
   /**
@@ -708,7 +709,7 @@ public final class StreamingChunkParser implements AutoCloseable {
       throws IOException {
     int chunkCounter = chunkHeader.order;
     ParserContext chunkContext = chunkStream.getContext();
-    ParserContextAccess.setNativeChunk(chunkContext, chunkHeader.isNative);
+    ((MutableMetadataLookup) chunkContext.getMetadataLookup()).setNativeChunk(chunkHeader.isNative);
     try {
       // Skip empty chunks with no payload beyond the header
       if (chunkHeader.size <= headerSize) {
