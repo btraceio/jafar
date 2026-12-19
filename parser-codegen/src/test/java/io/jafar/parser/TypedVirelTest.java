@@ -12,6 +12,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -111,5 +112,16 @@ public class TypedVirelTest {
     List<String> sorted = new ArrayList<>(actual);
     Collections.sort(sorted);
     assertEquals(expected, sorted);
+  }
+
+  @Test
+  void anEmptyCompleteContainerIsAnEmptyRecording() throws Exception {
+    // one virel stream ended (STREAM_END, MANIFEST, END) before its first chunk
+    List<Object> events = Collections.synchronizedList(new ArrayList<>());
+    try (TypedJafarParser p = ParsingContext.create().newTypedParser(DIR.resolve("empty.virc"))) {
+      p.handle(BenchEvent.class, (e, ctl) -> events.add(e));
+      p.run();
+    }
+    assertEquals(Collections.emptyList(), events);
   }
 }

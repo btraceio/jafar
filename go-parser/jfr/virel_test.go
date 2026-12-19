@@ -312,6 +312,16 @@ func TestVirelContainerWithoutChunkStreams(t *testing.T) {
 	}
 }
 
+func TestVirelContainerWithAnEmptyCompleteStreamIsAnEmptyRecording(t *testing.T) {
+	counts, err := NewParser(readVirelFixture(t, "empty.virc")).CountEvents(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total(counts) != 0 {
+		t.Fatalf("counts %v", counts)
+	}
+}
+
 func total(counts map[string]int64) int64 {
 	var n int64
 	for _, c := range counts {

@@ -95,11 +95,17 @@ The contract the library checks (`examples/abi_test.c`, run by `scripts/check.sh
   `VIREL_ESTATE`), must not keep the buffer after it returns, and must not unwind through the
   library: no C++ exception, no `longjmp`.
 - Type ids are declared once, and every field's type is declared when a chunk starts
-  (`VIREL_EINVAL`); events and pools of undeclared types are refused. Names are UTF-8.
+  (`VIREL_EINVAL`); events and pools of undeclared types are refused. Ids 0 and 1 (bootstrap)
+  and ids from 2^62 (reserved) are refused (spec §5.3); type 8 is END_OF_PARTITION, declared as
+  `virel.eos` without fields and written only by `virel_end_chunk`. Names are UTF-8.
+- If the sink fails in `virel_end_chunk`, the chunk takes no more records; calling it again
+  retries without writing END_OF_PARTITION twice.
 - `final_chunk` goes on the last chunk only; no chunk may follow it (`VIREL_ESTATE`).
 - `virel_writer_close` drops an unfinished event or snapshot, ends an open chunk (finalized when
-  the sink can patch, as the final chunk), flushes, and ends a container. Later calls return
-  `VIREL_ESTATE`; closing again returns 0. It does not close a file descriptor.
+  the sink can patch, as the final chunk), flushes, and ends a container. With no chunk open it
+  marks the last chunk FINAL-CHUNK when that chunk was finalized on a patchable sink, so the
+  stream reads as ended cleanly. Later calls return `VIREL_ESTATE`; closing again returns 0 once
+  it succeeded, and after a failure retries what is left. It does not close a file descriptor.
 
 ### Linking next to other Rust code
 

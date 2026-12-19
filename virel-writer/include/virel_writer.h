@@ -92,8 +92,10 @@ int virel_writer_init(void* w, size_t w_size, const virel_sink* sink,
                       const virel_container_options* container, uint8_t* out, size_t out_cap,
                       uint8_t* meta, size_t meta_cap);
 /* Drops an unfinished event or snapshot, ends an open chunk (duration 0, finalized when the sink
- * can patch, as the final chunk), flushes, and ends a container. Later calls fail with
- * VIREL_ESTATE; closing again returns 0. Does not close a file descriptor. */
+ * can patch, as the final chunk), flushes, and ends a container. With no chunk open, marks the
+ * last chunk FINAL-CHUNK when it was finalized on a patchable sink, so the stream reads as ended
+ * cleanly. Later calls fail with VIREL_ESTATE; closing again returns 0 once it succeeded, and
+ * after a failure retries what is left. Does not close a file descriptor. */
 int virel_writer_close(void* w);
 size_t virel_writer_memory_len(void* w);
 int virel_flush(void* w);
@@ -101,8 +103,10 @@ int virel_flush(void* w);
 /* Types, before the first chunk. Primitives are classes without fields ("long", "int", ...);
  * strings are "virel.String"; events have super type "jdk.jfr.Event". A type id is declared
  * once (VIREL_EINVAL otherwise). A field may name a type declared later, but every field's type
- * must be declared when a chunk starts (VIREL_EINVAL). END_OF_PARTITION (type 8) is declared as
- * "virel.eos" when the first chunk starts, unless declared before. Names are UTF-8. */
+ * must be declared when a chunk starts (VIREL_EINVAL). Ids 0 and 1 (bootstrap) and ids from 2^62
+ * (reserved) are refused (VIREL_EINVAL, spec 5.3). END_OF_PARTITION (type 8) is declared as
+ * "virel.eos" when the first chunk starts, unless declared before, and only under that name
+ * without fields. Names are UTF-8. */
 int virel_define_class(void* w, const char* name, uint64_t id, const char* super_type,
                        const virel_field* fields, size_t field_count);
 
@@ -111,11 +115,13 @@ int virel_begin_chunk(void* w, const virel_chunk_options* o);
  * cut short by a crash is still readable. virel_end_chunk writes END_OF_PARTITION; a finalized
  * chunk, or a streaming one with `finalize` on a patchable sink, then gets its size, last
  * snapshot, duration and FINAL-CHUNK patched in first and STREAMING cleared last (spec 3.9.6).
- * Set `final_chunk` on the last chunk only: no chunk may follow it (VIREL_ESTATE). */
+ * Set `final_chunk` on the last chunk only: no chunk may follow it (VIREL_ESTATE). If the sink
+ * fails, the chunk takes no more records (VIREL_ESTATE); calling virel_end_chunk again retries
+ * without writing END_OF_PARTITION twice. */
 int virel_end_chunk(void* w, int64_t duration_nanos, int finalize, int final_chunk);
 
-/* Events: begin (a declared type, VIREL_EINVAL otherwise), the fields in declaration order,
- * end. */
+/* Events: begin (a declared type other than END_OF_PARTITION, VIREL_EINVAL otherwise), the
+ * fields in declaration order, end. */
 int virel_begin_event(void* w, uint64_t type_id);
 int virel_end_event(void* w);
 void virel_abort_event(void* w);

@@ -22,7 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chunk start, a MANIFEST before END). No allocation; 30 KB of `.text` in a shared library
   (measured); for JVMTI agents and other native producers. The C ABI checks its contract:
   overlapping buffers, calls on a failed or copied writer, re-entry from a sink callback,
-  undeclared or duplicate type ids, values outside an event. Standalone crate, outside the
+  undeclared or duplicate type ids, bootstrap or reserved type ids (spec §5.3), values outside
+  an event. A failed `virel_end_chunk` or `virel_writer_close` can be retried: no record follows
+  END_OF_PARTITION, it is written once, and a container's MANIFEST and END are still written.
+  Closing marks the last finalized chunk FINAL-CHUNK. Standalone crate, outside the
   Gradle build; CI reads its output back with the Go parser. See `virel-writer/README.md`.
 - **VIREL writer for Java (`io.btrace:jafar-virel-writer`, `virel-writer-java/`).** Writes VIREL
   native chunks, finalized or streaming, to a file, an output stream (socket, pipe) or memory,
@@ -35,7 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `virel` and `jfr` streams are parsed in stream id order. An incomplete stream is read from its
   surviving records (spec §3.7): each run of consecutive records is read on its own, a native chunk a
   gap cuts gives its whole events, and where a run has no readable chunk the reader resumes at the
-  next chunk header and reports the bytes it skipped
+  next chunk header and reports the bytes it skipped. A container whose streams ended before their
+  first chunk is an empty recording
   (`VirelContainer.Stream.runs()`, Go: `Stream.Runs()`). Typed, untyped, jfr-shell and the
   Go parser alike; detected by magic, no option needed. `VirelContainer` (Go: `jfr.ReadContainer`)
   lists, checks and extracts a container's streams. A native chunk the data ends inside is read up
