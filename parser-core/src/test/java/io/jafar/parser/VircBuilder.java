@@ -48,7 +48,8 @@ final class VircBuilder {
 
   /** The END record. */
   VircBuilder end() {
-    return record(END, 0, 0, 0, new byte[0], -1, false);
+    // The payload is the MANIFEST offset; 0 = no manifest (spec §3.3.1).
+    return record(END, 0, 0, 0, new byte[8], -1, false);
   }
 
   /**

@@ -47,7 +47,14 @@ func (v *vircBuilder) data(id, seq uint32, last bool, payload []byte) *vircBuild
 }
 
 func (v *vircBuilder) end() *vircBuilder {
-	return v.record(recordKindEnd, 0, 0, 0, nil, -1, false)
+	// The payload is the MANIFEST offset; 0 = no manifest (§3.3.1).
+	return v.record(recordKindEnd, 0, 0, 0, make([]byte, 8), -1, false)
+}
+
+// raw appends bytes as they are, e.g. damage.
+func (v *vircBuilder) raw(b []byte) *vircBuilder {
+	v.b = append(v.b, b...)
+	return v
 }
 
 func (v *vircBuilder) record(kind int, id, seq uint32, flags int, payload []byte, length int64, open bool) *vircBuilder {

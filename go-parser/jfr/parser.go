@@ -359,6 +359,7 @@ func (p *Parser) parse(opts Options, fn EventFunc) error {
 			data:     data,
 			cpReader: newReader(data),
 			opts:     &opts,
+			diagnose: p.diagnose,
 		}
 		c.pools = newConstantPools(c)
 		if err := c.readChunkMetadata(); err != nil {
@@ -429,6 +430,8 @@ type chunkParser struct {
 	event Event
 	// strings deduplicates the strings decoded from this chunk.
 	strings stringCache
+	// diagnose reports a problem the parse reads past; see Parser.Diagnostics.
+	diagnose func(format string, args ...any)
 }
 
 func (c *chunkParser) readChunkMetadata() error {
