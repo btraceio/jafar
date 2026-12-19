@@ -384,9 +384,10 @@ public final class VirelContainer {
   public static boolean isContainer(Path path) throws IOException {
     try (FileChannel ch = FileChannel.open(path, StandardOpenOption.READ)) {
       ByteBuffer head = ByteBuffer.allocate(SIGNATURE.length);
-      while (head.hasRemaining() && ch.read(head) > 0) {
-        // fill
-      }
+      int got;
+      do {
+        got = ch.read(head);
+      } while (got > 0 && head.hasRemaining());
       return isContainer(head.array(), head.position());
     }
   }
@@ -406,9 +407,10 @@ public final class VirelContainer {
         throw new IOException("VIREL container " + path + " is larger than 2 GiB");
       }
       ByteBuffer buf = ByteBuffer.allocate((int) size);
-      while (buf.hasRemaining() && ch.read(buf) >= 0) {
-        // fill
-      }
+      int got;
+      do {
+        got = ch.read(buf);
+      } while (got >= 0 && buf.hasRemaining());
       buf.flip();
       return read(buf.array(), buf.limit());
     }
