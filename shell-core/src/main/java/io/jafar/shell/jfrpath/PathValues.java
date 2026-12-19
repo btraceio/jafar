@@ -368,8 +368,8 @@ final class PathValues {
     if (val == null) return null;
     if (val instanceof CharSequence s) return s.length();
     if (val instanceof java.util.Collection<?> c) return c.size();
-    Object arr = val;
-    if (arr.getClass().isArray()) return java.lang.reflect.Array.getLength(arr);
+    Object arr = unwrapArrayLike(val); // arrays and ArrayType
+    if (arr != null) return java.lang.reflect.Array.getLength(arr);
     return null;
   }
 }

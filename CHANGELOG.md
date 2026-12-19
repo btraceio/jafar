@@ -51,6 +51,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chunks and `metadata | count()` answered "Available Types (0)". They now run as queries, as in
   jafar-shell, and so do `chunks/1` and `chunks[size>1000]`. `chunks|count()` without spaces
   parses too.
+- **`length()` in `select()` counts the elements of a list or array.** It measured the value's
+  text, so `length(stackTrace/frames)`, as JFRPath.md shows it, counted the characters of
+  `[Ljava.lang.Object;@<identity hash>` and answered 26, 27 or 28 from run to run, and
+  `length(<missing field>)` answered 4 (`"null"`). It now answers as `len()` in a filter does: the
+  characters of a string, the elements of a list or array, `null` for any other value.
 
 ### Added
 - **Backtick-quoted field names in JfrPath.** A field whose name holds dots, such as Datadog's

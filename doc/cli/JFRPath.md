@@ -880,10 +880,12 @@ events/jdk.FileRead | select(substring(path, 5) as pathTail)
 events/jdk.FileRead | select(substring(path, 0, 10) as prefix)
 ```
 
-**length(string)** - Get string length
+**length(value)** - The length of a string, or the number of elements of a list or array, as
+`len()` in a filter; `null` for any other value
 ```
 events/jdk.FileRead | select(length(path) as pathLength)
 events/jdk.ExecutionSample | select(length(sampledThread/javaName) as nameLen)
+events/jdk.ExecutionSample | select(length(stackTrace/frames) as stackDepth)
 ```
 
 **coalesce(value1, value2, ...)** - Return first non-null value

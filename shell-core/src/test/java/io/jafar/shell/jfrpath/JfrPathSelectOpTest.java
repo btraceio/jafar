@@ -400,6 +400,32 @@ class JfrPathSelectOpTest {
   }
 
   @Test
+  void lengthCountsTheElementsOfAnArray() throws Exception {
+    // It was String.valueOf(value).length(): "[Ljava.lang.Object;@<identity hash>", 26 to 28 by
+    // the hash, which the exploratory suite saw as jfr-shell and jafar-shell disagreeing; and 4
+    // ("null") for a missing field
+    JFRSession session = Mockito.mock(JFRSession.class);
+    when(session.getRecordingPath()).thenReturn(Path.of("/tmp/x.jfr"));
+    var src =
+        (JfrPathEvaluator.EventSource)
+            (rec, consumer) -> {
+              consumer.accept(
+                  new JfrPathEvaluator.Event(
+                      "jdk.ExecutionSample",
+                      Map.of("frames", new Object[5], "threads", List.of("a", "b"))));
+            };
+    var q =
+        JfrPathParser.parse(
+            "events/jdk.ExecutionSample | select(length(frames) as d, length(threads) as t,"
+                + " length(nosuch) as m)");
+    Map<String, Object> row = new JfrPathEvaluator(src).evaluate(session, q).get(0);
+
+    assertEquals(5, row.get("d"));
+    assertEquals(2, row.get("t"));
+    assertNull(row.get("m"));
+  }
+
+  @Test
   void selectWithConditional() throws Exception {
     JFRSession session = Mockito.mock(JFRSession.class);
     when(session.getRecordingPath()).thenReturn(Path.of("/tmp/x.jfr"));
