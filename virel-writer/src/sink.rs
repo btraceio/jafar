@@ -1,0 +1,114 @@
+//! Where the bytes go.
+
+use crate::writer::{Error, Result};
+
+/// A destination for the writer's bytes.
+pub trait Sink {
+    /// Appends `bytes`.
+    fn write(&mut self, bytes: &[u8]) -> Result<()>;
+    /// Whether [`Sink::patch`] works: a file or memory, not a pipe, a socket or a container
+    /// record stream. A finalized chunk needs it to write its size into its header.
+    fn can_patch(&self) -> bool;
+    /// Overwrites `bytes` at `offset`, counted from the first byte this sink was given.
+    fn patch(&mut self, offset: u64, bytes: &[u8]) -> Result<()>;
+}
+
+/// A sink over a caller-provided memory region: an in-memory recording. Writing past the end
+/// of the region fails with [`Error::Io`].
+pub struct MemorySink<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl<'a> MemorySink<'a> {
+    pub fn new(buf: &'a mut [u8]) -> Self {
+        MemorySink { buf, len: 0 }
+    }
+    /// The number of bytes written so far.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    /// The bytes written so far.
+    pub fn bytes(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+}
+
+impl Sink for MemorySink<'_> {
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        let end = self.len.checked_add(bytes.len()).ok_or(Error::Io)?;
+        self.buf.get_mut(self.len..end).ok_or(Error::Io)?.copy_from_slice(bytes);
+        self.len = end;
+        Ok(())
+    }
+    fn can_patch(&self) -> bool {
+        true
+    }
+    fn patch(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
+        let start = usize::try_from(offset).map_err(|_| Error::Io)?;
+        let end = start.checked_add(bytes.len()).ok_or(Error::Io)?;
+        if end > self.len {
+            return Err(Error::Io);
+        }
+        self.buf[start..end].copy_from_slice(bytes);
+        Ok(())
+    }
+}
+
+/// A sink over `std::io::Write + Seek`, such as a `File` or a `Cursor<Vec<u8>>`.
+#[cfg(any(test, feature = "std"))]
+pub struct IoSink<W> {
+    inner: W,
+    base: u64,
+}
+
+#[cfg(any(test, feature = "std"))]
+impl<W: std::io::Write + std::io::Seek> IoSink<W> {
+    /// Wraps `inner`; patch offsets count from its current position.
+    pub fn new(mut inner: W) -> std::io::Result<Self> {
+        let base = inner.stream_position()?;
+        Ok(IoSink { inner, base })
+    }
+    pub fn into_inner(self) -> W {
+        self.inner
+    }
+}
+
+#[cfg(any(test, feature = "std"))]
+impl<W: std::io::Write + std::io::Seek> Sink for IoSink<W> {
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        self.inner.write_all(bytes).map_err(|_| Error::Io)
+    }
+    fn can_patch(&self) -> bool {
+        true
+    }
+    fn patch(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
+        use std::io::SeekFrom;
+        let here = self.inner.stream_position().map_err(|_| Error::Io)?;
+        self.inner.seek(SeekFrom::Start(self.base + offset)).map_err(|_| Error::Io)?;
+        let r = self.inner.write_all(bytes).map_err(|_| Error::Io);
+        self.inner.seek(SeekFrom::Start(here)).map_err(|_| Error::Io)?;
+        r
+    }
+}
+
+/// A sink over a `std::io::Write` that cannot seek (a pipe, a socket, stdout): streaming
+/// chunks only.
+#[cfg(any(test, feature = "std"))]
+pub struct StreamSink<W>(pub W);
+
+#[cfg(any(test, feature = "std"))]
+impl<W: std::io::Write> Sink for StreamSink<W> {
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        self.0.write_all(bytes).map_err(|_| Error::Io)
+    }
+    fn can_patch(&self) -> bool {
+        false
+    }
+    fn patch(&mut self, _: u64, _: &[u8]) -> Result<()> {
+        Err(Error::NotSeekable)
+    }
+}

@@ -111,6 +111,7 @@ Key components:
 - **jafar-shell/**: Unified shell entry point that discovers modules (JFR, heap dump, pprof, otlp) via ServiceLoader
 - **demo/**: Standalone demonstration project (separate Gradle build in `demo/`) comparing JFR parsers
 - **go-parser/**: Pure Go port of the untyped JFR parser (standalone Go module `github.com/btraceio/jafar/go-parser`, **not part of the Gradle build**); parser only, no query language or CLI
+- **virel-writer/**: Rust `no_std` writer for VIREL recordings (`.virl` native chunks, `.virc` containers) with a C ABI, for native producers such as JVMTI agents (standalone Cargo crate, **not part of the Gradle build**); checked by reading its output back with `go-parser`
 - **arch-tests/**: ArchUnit freeze rules for module and package boundaries (not published)
 - **test-support/**: shared test utilities (allocation meter and budgets, the work-budget agent and budgets, golden files); not published
 

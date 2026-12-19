@@ -22,6 +22,9 @@ jfr> open recording.virc
 jfr> show events/jdk.ExecutionSample | count()
 ```
 
+To write VIREL recordings from native code, see `virel-writer/` (Rust, C ABI) and its
+README.
+
 ## Native chunks (`VIRL`)
 
 A native chunk is the JFR chunk grammar with these differences (spec §3.9, §4), all handled:

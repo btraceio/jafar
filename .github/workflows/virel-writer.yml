@@ -1,0 +1,49 @@
+name: VIREL Writer
+
+on:
+  push:
+    branches:
+      - 'main'
+    paths:
+      - 'virel-writer/**'
+      - 'go-parser/**'
+      - '.github/workflows/virel-writer.yml'
+  pull_request:
+    paths:
+      - 'virel-writer/**'
+      - 'go-parser/**'
+      - '.github/workflows/virel-writer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: virel-writer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          # The checker depends only on the go-parser module in this repository.
+          cache: false
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy (no_std static library)
+        run: cargo clippy --release --all-targets -- -D warnings
+      - name: Clippy (std)
+        run: cargo clippy --features std --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --features std
+      - name: Link, size budget, and read back with the Go parser
+        run: |
+          (cd check && test -z "$(gofmt -l .)" && go vet ./...)
+          ./scripts/check.sh

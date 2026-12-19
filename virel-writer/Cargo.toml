@@ -1,0 +1,29 @@
+[package]
+name = "virel-writer"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Tiny no_std VIREL (VIRL native chunk) writer with a C ABI"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+std = []
+
+[[test]]
+name = "format"
+required-features = ["std"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = "debuginfo"
+
+[profile.dev]
+panic = "abort"

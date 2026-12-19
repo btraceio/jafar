@@ -95,6 +95,18 @@ The architecture tests and PMD are part of `./gradlew build` and `check` — run
 development loop as you go (`./gradlew :arch-tests:test`, `./gradlew pmdMain`, both fast); CI
 (`pr-tests.yml`) is the final gate, not the first place a violation should surface.
 
+## VIREL writer Commands
+The `virel-writer/` directory is a standalone Cargo crate (Rust stable), kept out of the Gradle
+build like the Go parser. Its end-to-end check needs a C compiler and Go.
+
+```bash
+cd virel-writer
+cargo test --features std   # byte-level format tests
+./scripts/check.sh          # link checks, size budget, read back with ../go-parser
+```
+
+See `virel-writer/README.md`.
+
 ## Go parser Commands
 The `go-parser/` directory is a standalone Go module and is deliberately kept out of the Gradle
 build; `./gradlew build` neither builds nor tests it.

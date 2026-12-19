@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `matches(field, "re")` still matches the whole value.
 
 ### Added
+- **VIREL writer (`virel-writer/`).** A Rust `no_std` library with a C ABI that writes VIREL
+  native chunks, finalized or streaming, to a file descriptor, a memory region or callbacks,
+  optionally in a VIRC container. No allocation; 21 KB of `.text` in a shared library
+  (measured); for JVMTI agents and other native producers. Standalone crate, outside the Gradle
+  build; CI reads its output back with the Go parser. See `virel-writer/README.md`.
 - **VIREL recordings.** The parsers read [VIREL](https://github.com/btraceio/virel) native chunk
   streams (`.virl`, magic `VIRL`: 76-byte header, streaming chunks ended by `END_OF_PARTITION`,
   chunk-relative ticks, `BYTES` strings, state-snapshot flags) and VIREL containers (`.virc`), whose
