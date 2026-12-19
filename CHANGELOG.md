@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **`~` matches anywhere in the value in JFR and heap dump queries.** It had to match the whole
+  value there, so `[name ~ "pekko"]` matched nothing and needed `".*pekko.*"`, while pprof and OTLP
+  paths already matched anywhere. All four path languages now read `~` the same way; anchor with
+  `^...$` for a whole-value match. Patterns that relied on the implicit anchoring
+  (`[class ~ "java.util.HashMap"]`) now also match longer values (`java.util.HashMap$Node`).
+  `matches(field, "re")` still matches the whole value.
+
+### Added
+- **Backtick-quoted field names in JfrPath.** A field whose name holds dots, such as Datadog's
+  `_dd.trace.operation`, was split into the path `_dd/trace/operation` and matched nothing, so
+  `groupBy(_dd.trace.operation)` failed. `` groupBy(`_dd.trace.operation`) `` names it as one field,
+  in filters, `filter()`, `select()` and every other place a field path is read. The `groupBy` error
+  for an unmatched dotted key now suggests the backtick form. Tab completion offers such names
+  already in backticks (`groupBy(_dd` completes to `` groupBy(`_dd.trace.operation` ``), in paths,
+  filters and function arguments, and completes after a backtick you type.
+
 ## [mcp/v0.32.1] - 2026-12-13
 
 The MCP server `jafar-mcp`: command-line fixes only. The embedded modules are the same code as in

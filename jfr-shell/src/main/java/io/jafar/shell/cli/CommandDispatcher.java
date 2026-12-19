@@ -2442,7 +2442,12 @@ public class CommandDispatcher {
       io.println("    Aliases for fields: fields.<name>, fieldsByName.<name>");
       io.println("  chunks[/field]");
       io.println("  constants[/<type>][/field]");
-      io.println("Operators: = != > >= < <= ~ (regex)");
+      io.println(
+          "Operators: = != > >= < <= ~ (regex, matches anywhere in the value: ~ \"pekko\";"
+              + " anchor with ^...$ for the whole value)");
+      io.println(
+          "Field names with dots go in backticks, or the dots split them into a path:"
+              + " groupBy(`_dd.trace.operation`)");
       io.println("Filter functions (inside [ ... ]):");
       io.println("  contains(path, \"s\"), starts_with(path, \"pre\"), ends_with(path, \"suf\")");
       io.println(

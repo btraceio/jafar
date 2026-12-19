@@ -216,8 +216,15 @@ other producers may differ. `[state="RUNNABLE"]` matches nothing on a JDK record
 - `=` - Equal
 - `!=` - Not equal
 - `>`, `>=`, `<`, `<=` - Numeric comparison
-- `~` - Regex match
+- `~` - Regex match, anywhere in the value (`[path~"tmp"]`); anchor with `^...$` for the whole value
 - `and`, `or`, `not` - Boolean logic
+
+A field whose name holds dots, such as Datadog's `_dd.trace.operation`, goes in backticks;
+unquoted, the dots split it into nested fields. Tab completion adds the backticks for you:
+
+```
+events/datadog.MethodSample | groupBy(`_dd.trace.operation`)
+```
 
 ### Projections
 

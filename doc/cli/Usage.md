@@ -521,7 +521,8 @@ is aliased for convenience.
 - Roots: `events`, `metadata`, `chunks`, `constants`
 - Show values: `events/<Type>/<path>` or `metadata/<Type>/<path>`
 - Filters:
-  - Simple: `[field op value]` with `= != > >= < <= ~` (regex)
+  - Simple: `[field op value]` with `= != > >= < <= ~` (regex, anywhere in the value; `^...$` for all of it)
+  - Field names with dots go in backticks: `` [`_dd.trace.operation` ~ "servlet"] ``
   - Boolean expressions with functions and logic: `[expr]`
     - Logic: `and`, `or`, `not`, parentheses
     - String funcs: `contains(path, "substr")`, `startsWith(path, "pre")`, `endsWith(path, "suf")`, `matches(path, "re"[, "i"])`

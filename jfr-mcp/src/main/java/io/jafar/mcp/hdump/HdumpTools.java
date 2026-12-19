@@ -254,7 +254,7 @@ public final class HdumpTools {
             + "  objects/instanceof/java.util.AbstractMap   (subclasses; superclasses only, no interfaces)\n"
             + "  objects/int[]  or  objects/[I              (arrays)\n\n"
             + "PREDICATES   [field op value]\n"
-            + "  ops: =  !=  >  >=  <  <=  ~(regex)\n"
+            + "  ops: =  !=  >  >=  <  <=  ~(regex, anywhere in the value; ^...$ for all of it)\n"
             + "  boolean: and, or, not, ()\n"
             + "  size units: K KB M MB G GB\n"
             + "  functions: contains(f,\"s\")  startsWith(f,\"p\")  between(f,lo,hi)  exists(f)\n"

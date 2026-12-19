@@ -26,6 +26,48 @@ class JfrPathParserTest {
         () -> JfrPathParser.parse("constants/jdk.types.StackTrace | crossref(x)"));
   }
 
+  /** A dotted field name in backticks is one segment; unquoted, the dots split it into a path. */
+  @Test
+  void backtickQuotedFieldNameIsOneSegment() {
+    var gb =
+        (JfrPath.GroupByOp)
+            JfrPathParser.parse("events/datadog.MethodSample | groupBy(`_dd.trace.operation`)")
+                .pipeline
+                .get(0);
+    assertEquals(java.util.List.of("_dd.trace.operation"), gb.keyPath);
+
+    var unquoted =
+        (JfrPath.GroupByOp)
+            JfrPathParser.parse("events/datadog.MethodSample | groupBy(_dd.trace.operation)")
+                .pipeline
+                .get(0);
+    assertEquals(java.util.List.of("_dd", "trace", "operation"), unquoted.keyPath);
+
+    // Nested after a quoted segment, and in a filter
+    var nested =
+        (JfrPath.GroupByOp)
+            JfrPathParser.parse("events/x | groupBy(ctx/`a.b`/name)").pipeline.get(0);
+    assertEquals(java.util.List.of("ctx", "a.b", "name"), nested.keyPath);
+
+    var q = JfrPathParser.parse("events/x[`_dd.trace.operation` ~ \"servlet\"]");
+    var pred = q.predicates.get(0);
+    java.util.List<String> path =
+        pred instanceof JfrPath.FieldPredicate p
+            ? p.fieldPath
+            : ((JfrPath.PathRef) ((JfrPath.CompExpr) ((JfrPath.ExprPredicate) pred).expr).lhs).path;
+    assertEquals(java.util.List.of("_dd.trace.operation"), path);
+
+    // A '-' inside backticks is part of the name, not a subtraction
+    var dashed =
+        (JfrPath.GroupByOp) JfrPathParser.parse("events/x | groupBy(`a-b.c`)").pipeline.get(0);
+    assertEquals(java.util.List.of("a-b.c"), dashed.keyPath);
+
+    assertThrows(
+        IllegalArgumentException.class, () -> JfrPathParser.parse("events/x | groupBy(`a.b)"));
+    assertThrows(
+        IllegalArgumentException.class, () -> JfrPathParser.parse("events/x | groupBy(``)"));
+  }
+
   @Test
   void parsesRootSegmentsAndSimpleFilter() {
     var q = JfrPathParser.parse("events/jdk.ExecutionSample[thread/name~\"main\"]");

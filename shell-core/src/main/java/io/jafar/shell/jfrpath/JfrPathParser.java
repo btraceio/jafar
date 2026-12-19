@@ -555,7 +555,15 @@ public final class JfrPathParser {
     }
   }
 
+  /**
+   * A name: letters, digits, {@code _ $ -}; or any text between backticks, so a field whose name
+   * holds a separator reads as one segment: {@code `_dd.trace.operation`} is the field named {@code
+   * _dd.trace.operation}, where unquoted the dots split it into three nested segments.
+   */
   private String readIdent() {
+    if (peek() == '`') {
+      return readBacktickName();
+    }
     int start = pos;
     while (!eof()) {
       char c = (char) peek();
@@ -564,6 +572,15 @@ public final class JfrPathParser {
       } else break;
     }
     return input.substring(start, pos);
+  }
+
+  private String readBacktickName() {
+    int close = input.indexOf('`', pos + 1);
+    if (close < 0) throw error("Unclosed '`' in field name");
+    String name = input.substring(pos + 1, close);
+    if (name.isEmpty()) throw error("Empty field name in '``'");
+    pos = close + 1;
+    return name;
   }
 
   private String readUntil(char... terms) {
@@ -1498,6 +1515,14 @@ public final class JfrPathParser {
       while (!eof()) {
         char c = (char) peek();
 
+        // A backtick-quoted name is one field, whatever it holds (`a-b` is no subtraction)
+        if (c == '`') {
+          int close = input.indexOf('`', pos + 1);
+          if (close < 0) break;
+          pos = close + 1;
+          continue;
+        }
+
         if (c == '(' && depth == 0) {
           // Check if this is a function call or grouped expression
           // Back up to see if preceded by identifier
@@ -1636,6 +1661,11 @@ public final class JfrPathParser {
         || startsNegativeNumber()
         || (peek() == '.' && Character.isDigit((char) peekAhead(1)))) {
       return new JfrPath.Literal(parseNumberLiteral());
+    }
+
+    // A backtick-quoted field name (`_dd.trace.operation`): always a field reference
+    if (peek() == '`') {
+      return new JfrPath.FieldRef(parsePathArg());
     }
 
     // Function call or field reference

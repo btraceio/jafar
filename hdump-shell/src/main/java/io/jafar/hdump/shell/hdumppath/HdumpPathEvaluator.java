@@ -1276,11 +1276,12 @@ public final class HdumpPathEvaluator {
       return op == Op.NE;
     }
 
-    // Regex matching
+    // Regex matching: unanchored, as in every other path language ('~ "HashMap"' finds it
+    // anywhere in the value); anchor with ^...$ for a whole-value match
     if (op == Op.REGEX) {
       String str = String.valueOf(value);
       String pattern = String.valueOf(literal);
-      return Pattern.matches(pattern, str);
+      return Pattern.compile(pattern).matcher(str).find();
     }
 
     // Numeric comparison
@@ -1309,7 +1310,7 @@ public final class HdumpPathEvaluator {
       case GE -> cmp >= 0;
       case LT -> cmp < 0;
       case LE -> cmp <= 0;
-      case REGEX -> Pattern.matches(lStr, vStr);
+      case REGEX -> Pattern.compile(lStr).matcher(vStr).find();
     };
   }
 

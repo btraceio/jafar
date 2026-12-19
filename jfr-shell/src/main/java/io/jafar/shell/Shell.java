@@ -80,6 +80,7 @@ public final class Shell implements AutoCloseable {
             .variables(vars)
             .history(history)
             .completer(new ShellCompleter(sessions, dispatcher))
+            .completionMatcher(new io.jafar.shell.cli.completion.BacktickCompletionMatcher())
             .build();
   }
 

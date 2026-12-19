@@ -3,6 +3,7 @@ package io.jafar.shell.cli.completion.completers;
 import io.jafar.shell.cli.completion.CompletionContext;
 import io.jafar.shell.cli.completion.CompletionContextType;
 import io.jafar.shell.cli.completion.ContextCompleter;
+import io.jafar.shell.cli.completion.FieldNameQuoting;
 import io.jafar.shell.cli.completion.FunctionRegistry;
 import io.jafar.shell.cli.completion.FunctionSpec;
 import io.jafar.shell.cli.completion.MetadataService;
@@ -196,28 +197,12 @@ public final class FunctionParamCompleter implements ContextCompleter {
       return;
     }
 
-    // Check if partial contains a path separator (nested field navigation)
-    // Support both slash (/) and dot (.) notation
-    List<String> pathSegments = new java.util.ArrayList<>();
-    String lastSegment = partial;
-
-    if (partial.contains("/") || partial.contains(".")) {
-      String[] parts = partial.split("[/.]");
-      if (parts.length > 0) {
-        for (int i = 0; i < parts.length - 1; i++) {
-          if (!parts[i].isEmpty()) {
-            pathSegments.add(parts[i]);
-          }
-        }
-        lastSegment = parts[parts.length - 1];
-        if (partial.endsWith("/") || partial.endsWith(".")) {
-          if (!lastSegment.isEmpty()) {
-            pathSegments.add(lastSegment);
-          }
-          lastSegment = "";
-        }
-      }
-    }
+    // Split off the nested path: both slash (/) and dot (.) separate segments, except inside
+    // backticks, which quote a name that has dots in it (`_dd.trace.operation`)
+    int lastSep = FieldNameQuoting.lastSeparator(partial, "/.");
+    String nestedPrefix = lastSep >= 0 ? partial.substring(0, lastSep + 1) : "";
+    String lastSegment = partial.substring(lastSep + 1);
+    List<String> pathSegments = FieldNameQuoting.split(nestedPrefix, "/.");
 
     List<String> fieldNames =
         pathSegments.isEmpty()
@@ -231,12 +216,6 @@ public final class FunctionParamCompleter implements ContextCompleter {
               + " lastSegment='"
               + lastSegment
               + "'");
-    }
-
-    String nestedPrefix = "";
-    if (!pathSegments.isEmpty()) {
-      char separator = partial.contains("/") ? '/' : '.';
-      nestedPrefix = String.join(String.valueOf(separator), pathSegments) + separator;
     }
 
     String jlineWord = ctx.jlineWord();
@@ -259,10 +238,12 @@ public final class FunctionParamCompleter implements ContextCompleter {
               + "'");
     }
 
-    String lowerLastSegment = lastSegment.toLowerCase(Locale.ROOT);
+    String lowerLastSegment = FieldNameQuoting.unquote(lastSegment).toLowerCase(Locale.ROOT);
     int added = 0;
 
-    if (ctx.type() == CompletionContextType.SELECT_EXPRESSION && pathSegments.isEmpty()) {
+    if (ctx.type() == CompletionContextType.SELECT_EXPRESSION
+        && pathSegments.isEmpty()
+        && !lastSegment.startsWith("`")) {
       for (var spec : FunctionRegistry.getSelectFunctions()) {
         if (spec.name().toLowerCase(Locale.ROOT).startsWith(lowerLastSegment)) {
           candidates.add(noSpace(jlineWordPrefix + keywordPrefix + spec.name() + "("));
@@ -272,8 +253,12 @@ public final class FunctionParamCompleter implements ContextCompleter {
     }
 
     for (String fieldName : fieldNames) {
-      if (fieldName.toLowerCase(Locale.ROOT).startsWith(lowerLastSegment)) {
-        String value = jlineWordPrefix + keywordPrefix + nestedPrefix + fieldName;
+      if (FieldNameQuoting.matches(fieldName, lastSegment)) {
+        String value =
+            jlineWordPrefix
+                + keywordPrefix
+                + nestedPrefix
+                + FieldNameQuoting.quoteFor(fieldName, lastSegment);
         candidates.add(noSpace(value));
         added++;
       }
