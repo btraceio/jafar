@@ -308,29 +308,39 @@ public final class StreamingChunkParser implements AutoCloseable {
     if (closed) {
       throw new IOException("Parser is closed");
     }
-    java.io.BufferedInputStream buffered = new java.io.BufferedInputStream(inputStream, 8);
-    buffered.mark(8);
-    byte[] head = new byte[8];
-    int headLength = readFully(buffered, head, 0, 8);
-    buffered.reset();
-    if (VirelContainer.isContainer(head, headLength)) {
-      // A container is read whole: its streams' records may interleave, and only complete
-      // streams are parsed (VIREL spec §3.7).
-      java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
-      byte[] buf = new byte[1 << 16];
-      int got;
-      while ((got = buffered.read(buf)) > 0) {
-        all.write(buf, 0, got);
-      }
-      byte[] bytes = all.toByteArray();
-      parseContainer(VirelContainer.read(bytes, bytes.length), "stream", listener);
-      return;
-    } else {
-      inputStream = buffered;
-    }
     ParserContext recordingContext = contextFactory.newContext();
     try {
       listener.onRecordingStart(recordingContext);
+      // The format is told by the first 8 bytes, read inside the recording callbacks so that a
+      // failed read still ends the recording. Exactly those bytes are read ahead, and handed back
+      // in front of the rest of the stream: nothing past what the parse consumes is taken.
+      byte[] head = new byte[8];
+      int headLength = readFully(inputStream, head, 0, head.length);
+      if (VirelContainer.isContainer(head, headLength)) {
+        // A container is read whole: its streams' records may interleave, and only complete
+        // streams are parsed (VIREL spec §3.7).
+        java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
+        all.write(head, 0, headLength);
+        byte[] buf = new byte[1 << 16];
+        int got;
+        while ((got = inputStream.read(buf)) > 0) {
+          all.write(buf, 0, got);
+        }
+        byte[] bytes = all.toByteArray();
+        ChunkStreams streams =
+            containerChunkStreams(VirelContainer.read(bytes, bytes.length), "stream");
+        try (RecordingStream stream =
+            new RecordingStream(
+                RecordingStreamReader.wrap(ByteBuffer.wrap(streams.bytes)), recordingContext)) {
+          parseChunks(stream, listener, streams.ends, false);
+        }
+        return;
+      }
+      if (headLength > 0) {
+        inputStream =
+            new java.io.SequenceInputStream(
+                new java.io.ByteArrayInputStream(head, 0, headLength), inputStream);
+      }
       int chunkCounter = 1;
       long chunkOffset = 0;
       byte[] headerBytes = new byte[ChunkHeader.NATIVE_SIZE];
@@ -698,7 +708,7 @@ public final class StreamingChunkParser implements AutoCloseable {
       throws IOException {
     int chunkCounter = chunkHeader.order;
     ParserContext chunkContext = chunkStream.getContext();
-    chunkContext.setNativeChunk(chunkHeader.isNative);
+    ParserContextAccess.setNativeChunk(chunkContext, chunkHeader.isNative);
     try {
       // Skip empty chunks with no payload beyond the header
       if (chunkHeader.size <= headerSize) {
@@ -903,9 +913,22 @@ public final class StreamingChunkParser implements AutoCloseable {
     if (stream.available() == 0) {
       return;
     }
+    parseChunks(stream, listener, ends, true);
+  }
+
+  /**
+   * The chunk loop of {@link #parse(RecordingStream, ChunkParserListener, long[])}; {@code
+   * recordingCallbacks} says whether it also makes the recording start and end callbacks, which a
+   * caller that already made the start callback does not want.
+   */
+  private void parseChunks(
+      RecordingStream stream, ChunkParserListener listener, long[] ends, boolean recordingCallbacks)
+      throws IOException {
     List<Future<Boolean>> results = new ArrayList<>();
     try {
-      listener.onRecordingStart(stream.getContext());
+      if (recordingCallbacks) {
+        listener.onRecordingStart(stream.getContext());
+      }
       int chunkCounter = 1;
       int streamIndex = 0;
       while (stream.available() > 0) {
@@ -981,7 +1004,9 @@ public final class StreamingChunkParser implements AutoCloseable {
       results.forEach(f -> f.cancel(true));
       throw new IOException("Error occurred while parsing JFR recording" + rootCauseSuffix(t), t);
     } finally {
-      listener.onRecordingEnd(stream.getContext());
+      if (recordingCallbacks) {
+        listener.onRecordingEnd(stream.getContext());
+      }
     }
   }
 

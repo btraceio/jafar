@@ -165,14 +165,11 @@ public abstract class ParserContext {
     return nativeChunk;
   }
 
-  /**
-   * Records whether the chunk this context reads is a VIREL native chunk; set by the chunk parser
-   * before any listener sees the chunk.
-   *
-   * @param nativeChunk {@code true} for a VIREL native chunk
-   */
-  public void setNativeChunk(boolean nativeChunk) {
-    this.nativeChunk = nativeChunk;
+  static {
+    // Whether a chunk is native is set by the chunk parser before any listener sees the chunk, and
+    // only by it: a public setter would let a caller change the wire rules mid-parse.
+    io.jafar.parser.internal_api.ParserContextAccess.install(
+        (context, value) -> context.nativeChunk = value);
   }
 
   public long getStringTypeId() {
