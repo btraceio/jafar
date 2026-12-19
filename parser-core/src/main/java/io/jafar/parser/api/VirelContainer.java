@@ -98,6 +98,103 @@ public final class VirelContainer {
     boolean crcOk = true;
   }
 
+  /**
+   * A run of a stream's surviving DATA records: consecutive sequence numbers, no gap inside; see
+   * {@link Stream#runs()}.
+   */
+  public static final class Run {
+    private final Stream stream;
+    private final List<Record> records;
+
+    private Run(Stream stream, List<Record> records) {
+      this.stream = stream;
+      this.records = records;
+    }
+
+    /**
+     * The sequence number of the run's first record; 0 when the run starts the stream.
+     *
+     * @return the first sequence number
+     */
+    public long firstSequence() {
+      return records.get(0).sequence;
+    }
+
+    /**
+     * The sequence number of the run's last record.
+     *
+     * @return the last sequence number
+     */
+    public long lastSequence() {
+      return records.get(records.size() - 1).sequence;
+    }
+
+    /**
+     * Whether the run ends the stream: its last record carries STREAM_END and is not cut short.
+     *
+     * @return {@code true} when nothing of the stream follows the run
+     */
+    public boolean endsStream() {
+      Record last = records.get(records.size() - 1);
+      return (last.flags & FLAG_STREAM_END) != 0 && !last.truncated;
+    }
+
+    /**
+     * The run's payload bytes, concatenated in sequence order, as stored.
+     *
+     * @return the bytes
+     * @throws IOException if the run is longer than an array can hold
+     */
+    public byte[] extract() throws IOException {
+      long n = 0;
+      for (Record r : records) {
+        n += r.payloadEnd - r.payloadStart;
+      }
+      if (n > MAX_ARRAY) {
+        throw new IOException(
+            "stream " + stream.id + " run holds " + n + " bytes, more than an array can");
+      }
+      byte[] out = new byte[(int) n];
+      int pos = 0;
+      for (Record r : records) {
+        int len = r.payloadEnd - r.payloadStart;
+        System.arraycopy(stream.container, r.payloadStart, out, pos, len);
+        pos += len;
+      }
+      return out;
+    }
+
+    /**
+     * The run's bytes with the stream's content encoding undone, at most {@code limit} of them.
+     * {@code identity} is returned as extracted. {@code gzip} can be decoded only from the start of
+     * the stream, so only a run with {@link #firstSequence()} 0 decodes; if the run ends before the
+     * gzip data does, the output decoded up to there is returned.
+     *
+     * @param limit the most decoded bytes to produce
+     * @return the decoded bytes
+     * @throws IOException if the encoding is unsupported, a gzip run does not start the stream or
+     *     does not decode, or the output exceeds {@code limit}
+     */
+    public byte[] decodedBytes(long limit) throws IOException {
+      if (!"identity".equals(stream.contentEncoding()) && firstSequence() != 0) {
+        throw new IOException(
+            "stream "
+                + stream.id
+                + ": a "
+                + stream.contentEncoding()
+                + " run that starts at sequence "
+                + firstSequence()
+                + ", after a gap, cannot be decoded");
+      }
+      return stream.decode(extract(), limit, !endsStream());
+    }
+
+    @Override
+    public String toString() {
+      return "sequences " + firstSequence() + ".." + lastSequence();
+    }
+  }
+
   /** One stream of the container: its merged descriptor and its DATA records. */
   public static final class Stream {
     /** The most sequence numbers {@link #gaps()} lists. */
@@ -326,6 +423,40 @@ public final class VirelContainer {
     }
 
     /**
+     * The runs of the stream's surviving DATA records (spec §3.7: "An incomplete stream extracts as
+     * the surviving records' payloads in order, with its gaps reported"). A run is records of
+     * consecutive sequence numbers, in sequence order; a gap starts a new run, and so does the
+     * record after one cut short, whose bytes end early. A record that fails its payload CRC is
+     * left out, as a gap: its bytes cannot be trusted. Of repeated sequence numbers the first
+     * record in file order is used. A complete stream is a single run that equals {@link
+     * #extract()}.
+     *
+     * @return the runs, in sequence order
+     */
+    public List<Run> runs() {
+      List<Run> out = new ArrayList<>();
+      List<Record> current = new ArrayList<>();
+      for (Record r : bySequence()) {
+        if (!r.crcOk) {
+          continue;
+        }
+        Record prev = current.isEmpty() ? null : current.get(current.size() - 1);
+        if (prev != null && r.sequence == prev.sequence) {
+          continue; // a repeat: the first one stays
+        }
+        if (prev != null && (r.sequence != prev.sequence + 1 || prev.truncated)) {
+          out.add(new Run(this, current));
+          current = new ArrayList<>();
+        }
+        current.add(r);
+      }
+      if (!current.isEmpty()) {
+        out.add(new Run(this, current));
+      }
+      return Collections.unmodifiableList(out);
+    }
+
+    /**
      * Whether {@link #decodedBytes()} can undo the stream's content encoding: {@code identity} or
      * {@code gzip}.
      *
@@ -361,16 +492,23 @@ public final class VirelContainer {
      *     to more than {@code limit} bytes
      */
     public byte[] decodedBytes(long limit) throws IOException {
+      return decode(extract(), limit, false);
+    }
+
+    /**
+     * Undoes the content encoding of {@code raw}. {@code cut} says the bytes may end early, as a
+     * run before a gap does: gzip output is then kept up to where the input stops.
+     */
+    private byte[] decode(byte[] raw, long limit, boolean cut) throws IOException {
       limit = Math.min(limit, MAX_ARRAY);
       String encoding = contentEncoding();
-      byte[] raw = extract();
       if ("identity".equals(encoding)) {
         return raw;
       }
       if ("gzip".equals(encoding)) {
+        ByteArrayOutputStream out =
+            new ByteArrayOutputStream((int) Math.min(limit, Math.min(4L * raw.length, 1 << 26)));
         try (InputStream in = new GZIPInputStream(new java.io.ByteArrayInputStream(raw))) {
-          ByteArrayOutputStream out =
-              new ByteArrayOutputStream((int) Math.min(limit, Math.min(4L * raw.length, 1 << 26)));
           byte[] buf = new byte[1 << 16];
           int got;
           while ((got = in.read(buf)) > 0) {
@@ -386,8 +524,13 @@ public final class VirelContainer {
             }
             out.write(buf, 0, got);
           }
-          return out.toByteArray();
+        } catch (java.io.EOFException e) {
+          if (!cut) {
+            throw e;
+          }
+          // the run's bytes stop inside the gzip data: what decoded before that is kept
         }
+        return out.toByteArray();
       }
       throw new IOException(
           "stream " + id + ": content-encoding " + encoding + " is not supported (identity, gzip)");

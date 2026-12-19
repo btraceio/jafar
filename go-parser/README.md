@@ -352,10 +352,13 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   An unfinished chunk with a chunk after it is an error on both sides. Pinned by
   `unfinished_test.go` here and `UnfinishedChunkTest` in Java, which also covers Java's
   `InputStream` path (Go has none).
-* **Skipped VIREL container streams are silent here.** Java logs a warning for an incomplete
-  chunk stream, or one in an unsupported or undecodable content encoding (and a debug line for a
-  non-chunk stream) when it parses a container; here they are only named in the error when no
-  complete chunk stream is left.
+* **Skipped VIREL container streams are silent here; incomplete ones are reported on both sides.**
+  Both read an incomplete chunk stream by its runs of surviving records and resync to the next chunk
+  header where a run has no readable chunk; the incomplete stream, each run that does not decode and
+  each unread span go to `Parser.Diagnostics` here and to the log in Java. A stream in an
+  unsupported or undecodable content encoding, or with no run that decodes, is skipped on both
+  sides: Java logs a warning for it (and a debug line for a non-chunk stream), here it is only named
+  in the error when no chunk stream is readable.
 * **A cut VIREL chunk with no whole event is left out here, delivered empty in Java.** A native
   chunk cut before its first whole event has no metadata to decode: Go skips it, Java calls
   `onChunkStart` and `onChunkEnd` for it as for any header-only chunk. Both read every whole event

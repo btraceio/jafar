@@ -24,7 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **VIREL recordings.** The parsers read [VIREL](https://github.com/btraceio/virel) native chunk
   streams (`.virl`, magic `VIRL`: 76-byte header, streaming chunks ended by `END_OF_PARTITION`,
   chunk-relative ticks, `BYTES` strings, state-snapshot flags) and VIREL containers (`.virc`), whose
-  complete `virel` and `jfr` streams are parsed in stream id order. Typed, untyped, jfr-shell and the
+  `virel` and `jfr` streams are parsed in stream id order. An incomplete stream is read from its
+  surviving records (spec §3.7): each run of consecutive records is read on its own, a native chunk a
+  gap cuts gives its whole events, and where a run has no readable chunk the reader resumes at the
+  next chunk header and reports the bytes it skipped
+  (`VirelContainer.Stream.runs()`, Go: `Stream.Runs()`). Typed, untyped, jfr-shell and the
   Go parser alike; detected by magic, no option needed. `VirelContainer` (Go: `jfr.ReadContainer`)
   lists, checks and extracts a container's streams. A native chunk the data ends inside is read up
   to its last whole event, a chunk of a foreign format version is bridged over, and each container

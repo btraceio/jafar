@@ -371,6 +371,18 @@ func foreignChunkEnd(data []byte) int {
 	return len(data)
 }
 
+// nextImplementedChunk returns the offset in data of the first header of an
+// implemented chunk class (a scan candidate, §3.9.5), or -1. Same scan as the
+// Java parser's ChunkHeader.nextImplementedChunk.
+func nextImplementedChunk(data []byte) int {
+	for q := 0; q+4 <= len(data); q++ {
+		if chunkClass(data[q:], true) == chunkImplemented {
+			return q
+		}
+	}
+	return -1
+}
+
 // ChunkInfo exposes the timing information of a chunk and converts the
 // tick-based values found in event fields to wall-clock values.
 type ChunkInfo struct {

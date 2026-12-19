@@ -297,8 +297,8 @@ func TestVirelContainerWithoutChunkStreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Truncate before the first chunk stream's last record: no complete chunk
-	// stream is left.
+	// Truncate at the first chunk stream record's payload: no payload byte of a
+	// chunk stream survives.
 	cut := len(data)
 	for _, s := range c.ChunkStreams() {
 		recs := s.bySequence()
@@ -307,7 +307,7 @@ func TestVirelContainerWithoutChunkStreams(t *testing.T) {
 		}
 	}
 	_, err = NewParser(data[:cut]).CountEvents(nil)
-	if err == nil || !strings.Contains(err.Error(), "holds no complete virel or jfr stream") {
+	if err == nil || !strings.Contains(err.Error(), "holds no readable virel or jfr stream") {
 		t.Fatalf("error %v", err)
 	}
 }

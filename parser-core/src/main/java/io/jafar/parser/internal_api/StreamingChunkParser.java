@@ -173,9 +173,17 @@ public final class StreamingChunkParser implements AutoCloseable {
     /** The end offset of each stream in {@link #bytes}, ascending; the last is its length. */
     final long[] ends;
 
-    ChunkStreams(byte[] bytes, long[] ends) {
+    /**
+     * For each stream in {@link #ends}, whether it is a run recovered from an incomplete container
+     * stream: such a run may start, or hold a chunk that ends, at a gap, and the parser skips what
+     * is not a readable chunk there instead of failing.
+     */
+    final boolean[] recovered;
+
+    ChunkStreams(byte[] bytes, long[] ends, boolean[] recovered) {
       this.bytes = bytes;
       this.ends = ends;
+      this.recovered = recovered;
     }
   }
 
@@ -184,17 +192,20 @@ public final class StreamingChunkParser implements AutoCloseable {
    * §3.4.1), concatenated in stream id order into one chunk stream: chunks are self-contained, so
    * the concatenation is a valid recording (spec §3.9). Where each stream ends is kept: a chunk is
    * read within its own stream, so an unterminated streaming chunk at the end of one stream does
-   * not run into the next. Only complete streams in a supported content encoding are read - an
-   * incomplete one is not byte-exact (spec §3.7) - and every stream left out is reported. Offsets
-   * the parser reports for a container's chunks are offsets in this concatenation.
+   * not run into the next. An incomplete stream is read as the runs of its surviving records (spec
+   * §3.7), each run a stream of its own whose unreadable parts the parser skips (§3.9.4); a gzip
+   * stream only by its run from sequence 0. Streams in an unsupported content encoding, and runs
+   * that do not decode, are left out and reported. Offsets the parser reports for a container's
+   * chunks are offsets in this concatenation.
    *
-   * @throws IOException if the container holds no complete chunk stream
+   * @throws IOException if the container holds no readable chunk stream
    */
   static ChunkStreams containerChunkStreams(VirelContainer container, String name)
       throws IOException {
     java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
     List<String> skipped = new ArrayList<>();
     List<Long> ends = new ArrayList<>();
+    List<Boolean> recovered = new ArrayList<>();
     java.util.Set<Long> chunkStreams = new java.util.HashSet<>();
     for (VirelContainer.Stream s : container.chunkStreams()) {
       chunkStreams.add(s.id());
@@ -202,11 +213,6 @@ public final class StreamingChunkParser implements AutoCloseable {
     for (VirelContainer.Stream s : container.streams()) {
       if (!chunkStreams.contains(s.id())) {
         log.debug("VIREL container {}: {} is not a chunk stream; not parsed", name, s);
-        skipped.add(s.toString());
-        continue;
-      }
-      if (!s.complete()) {
-        log.warn("VIREL container {}: {} is incomplete; not parsed", name, s);
         skipped.add(s.toString());
         continue;
       }
@@ -219,36 +225,83 @@ public final class StreamingChunkParser implements AutoCloseable {
         skipped.add(s + " (content-encoding " + s.contentEncoding() + ")");
         continue;
       }
-      byte[] bytes;
-      try {
-        bytes = s.decodedBytes();
-      } catch (IOException e) {
-        log.warn("VIREL container {}: {} does not decode; not parsed: {}", name, s, e.getMessage());
-        skipped.add(s + " (" + e.getMessage() + ")");
+      if (s.complete()) {
+        byte[] bytes;
+        try {
+          bytes = s.decodedBytes();
+        } catch (IOException e) {
+          log.warn(
+              "VIREL container {}: {} does not decode; not parsed: {}", name, s, e.getMessage());
+          skipped.add(s + " (" + e.getMessage() + ")");
+          continue;
+        }
+        append(out, ends, recovered, bytes, false, name);
         continue;
       }
-      if (bytes.length == 0) {
-        continue;
+      List<VirelContainer.Run> runs = s.runs();
+      log.warn(
+          "VIREL container {}: {} is incomplete; reading the chunks in its {} surviving run(s)",
+          name,
+          s,
+          runs.size());
+      boolean any = false;
+      for (VirelContainer.Run run : runs) {
+        byte[] bytes;
+        try {
+          bytes = run.decodedBytes(VirelContainer.maxDecodedBytes());
+        } catch (IOException e) {
+          log.warn(
+              "VIREL container {}: stream {}, {}: not parsed: {}",
+              name,
+              s.id(),
+              run,
+              e.getMessage());
+          continue;
+        }
+        any |= append(out, ends, recovered, bytes, true, name);
       }
-      if ((long) out.size() + bytes.length > Integer.MAX_VALUE - 8) {
-        throw new IOException(
-            "VIREL container " + name + ": its chunk streams hold more than 2 GiB together");
+      if (!any) {
+        skipped.add(s + " (no run decodes)");
       }
-      out.write(bytes, 0, bytes.length);
-      ends.add((long) out.size());
     }
     if (out.size() == 0) {
       throw new IOException(
           "VIREL container "
               + name
-              + " holds no complete virel or jfr stream"
+              + " holds no readable virel or jfr stream"
               + (skipped.isEmpty() ? "" : ": " + String.join("; ", skipped)));
     }
     long[] e = new long[ends.size()];
+    boolean[] r = new boolean[ends.size()];
     for (int i = 0; i < e.length; i++) {
       e[i] = ends.get(i);
+      r[i] = recovered.get(i);
     }
-    return new ChunkStreams(out.toByteArray(), e);
+    return new ChunkStreams(out.toByteArray(), e, r);
+  }
+
+  /**
+   * Appends one stream, or one recovered run, to the concatenation; returns whether it had bytes.
+   */
+  private static boolean append(
+      java.io.ByteArrayOutputStream out,
+      List<Long> ends,
+      List<Boolean> recovered,
+      byte[] bytes,
+      boolean isRecovered,
+      String name)
+      throws IOException {
+    if (bytes.length == 0) {
+      return false;
+    }
+    if ((long) out.size() + bytes.length > Integer.MAX_VALUE - 8) {
+      throw new IOException(
+          "VIREL container " + name + ": its chunk streams hold more than 2 GiB together");
+    }
+    out.write(bytes, 0, bytes.length);
+    ends.add((long) out.size());
+    recovered.add(isRecovered);
+    return true;
   }
 
   /** Parses the chunk streams of a container, each chunk within the stream that holds it. */
@@ -259,7 +312,7 @@ public final class StreamingChunkParser implements AutoCloseable {
         new RecordingStream(
             RecordingStreamReader.wrap(ByteBuffer.wrap(streams.bytes)),
             contextFactory.newContext())) {
-      parse(stream, listener, streams.ends);
+      parse(stream, listener, streams);
     }
   }
 
@@ -350,7 +403,7 @@ public final class StreamingChunkParser implements AutoCloseable {
         try (RecordingStream stream =
             new RecordingStream(
                 RecordingStreamReader.wrap(ByteBuffer.wrap(streams.bytes)), recordingContext)) {
-          parseChunks(stream, listener, streams.ends, false);
+          parseChunks(stream, listener, streams, false);
         }
         return;
       }
@@ -923,26 +976,30 @@ public final class StreamingChunkParser implements AutoCloseable {
   }
 
   /**
-   * Parses the chunks of {@code stream}. {@code ends}, when given, are the end offsets of the
-   * container streams the recording was joined from (ascending): a chunk is read within the stream
-   * that holds it.
+   * Parses the chunks of {@code stream}. {@code streams}, when given, says where the container
+   * streams the recording was joined from end, and which of them are recovered runs: a chunk is
+   * read within the stream that holds it.
    */
-  private void parse(RecordingStream stream, ChunkParserListener listener, long[] ends)
+  private void parse(RecordingStream stream, ChunkParserListener listener, ChunkStreams streams)
       throws IOException {
     if (stream.available() == 0) {
       return;
     }
-    parseChunks(stream, listener, ends, true);
+    parseChunks(stream, listener, streams, true);
   }
 
   /**
-   * The chunk loop of {@link #parse(RecordingStream, ChunkParserListener, long[])}; {@code
+   * The chunk loop of {@link #parse(RecordingStream, ChunkParserListener, ChunkStreams)}; {@code
    * recordingCallbacks} says whether it also makes the recording start and end callbacks, which a
    * caller that already made the start callback does not want.
    */
   private void parseChunks(
-      RecordingStream stream, ChunkParserListener listener, long[] ends, boolean recordingCallbacks)
+      RecordingStream stream,
+      ChunkParserListener listener,
+      ChunkStreams streams,
+      boolean recordingCallbacks)
       throws IOException {
+    long[] ends = streams != null ? streams.ends : null;
     List<Future<Boolean>> results = new ArrayList<>();
     try {
       if (recordingCallbacks) {
@@ -962,9 +1019,25 @@ public final class StreamingChunkParser implements AutoCloseable {
           stream.position(bridged);
           continue;
         }
-        ChunkHeader header = new ChunkHeader(stream, chunkCounter, pos, limit - pos);
+        boolean recovered = streams != null && streams.recovered[streamIndex];
+        ChunkHeader header;
+        try {
+          header = new ChunkHeader(stream, chunkCounter, pos, limit - pos);
+        } catch (IOException | java.io.UncheckedIOException e) {
+          if (!recovered) {
+            throw e;
+          }
+          resync(stream, pos, limit, e.getMessage());
+          continue;
+        }
         long headerSize = (stream.position() - header.offset);
         long left = limit - header.offset;
+        if (recovered && (header.size > left || header.isUnfinishedTail(left))) {
+          // In a run recovered from an incomplete container stream, a chunk that runs past the run
+          // ends at a gap: a JFR chunk cannot be read without its end (VIREL spec §3.9.4).
+          resync(stream, pos, limit, "the chunk runs past the run, into a gap");
+          continue;
+        }
         if (header.isUnfinishedTail(left)) {
           // The producer is still writing this chunk; every chunk before it is complete.
           reportUnfinished(header, left);
@@ -1027,6 +1100,23 @@ public final class StreamingChunkParser implements AutoCloseable {
         listener.onRecordingEnd(stream.getContext());
       }
     }
+  }
+
+  /**
+   * Skips, in a run recovered from an incomplete container stream, from the unreadable chunk
+   * position {@code pos} to the next implemented chunk header in the run, or its end (VIREL spec
+   * §3.9.4: "seek forward within the stream for the next recognized magic").
+   */
+  private static void resync(RecordingStream stream, long pos, long limit, String reason) {
+    long next = ChunkHeader.nextImplementedChunk(stream, pos + 1, limit);
+    log.warn(
+        "Bytes {}..{} of a run recovered from an incomplete VIREL container stream are not read:"
+            + " no readable chunk at {} ({})",
+        pos,
+        next,
+        pos,
+        reason);
+    stream.position(next);
   }
 
   /** Says that a native chunk is cut short and only its whole events are read. */
