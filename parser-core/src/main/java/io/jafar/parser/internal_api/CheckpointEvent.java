@@ -63,7 +63,7 @@ public final class CheckpointEvent extends AbstractEvent {
     this.duration = stream.readVarint();
     this.nextOffsetDelta = (int) stream.readVarint();
     int flags = stream.read() & 0xFF;
-    if (stream.getContext().isNativeChunk()) {
+    if (io.jafar.parser.internal_api.MutableMetadataLookup.isNativeChunk(stream.getContext())) {
       // In a VIREL native chunk this byte is a flag byte: bit 0 FLUSH, bit 7
       // TYPE_SUMMARY_PRESENT, every other bit zero (VIREL spec §4.4).
       if ((flags & ~(SNAPSHOT_FLUSH | SNAPSHOT_TYPE_SUMMARY)) != 0) {
