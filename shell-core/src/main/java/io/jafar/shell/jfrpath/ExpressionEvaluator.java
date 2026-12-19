@@ -126,24 +126,62 @@ final class ExpressionEvaluator {
     }
   }
 
-  static double addNumbers(Object a, Object b) {
+  /*
+   * Two whole numbers (Long, Integer, Short, Byte) give a whole number: +, - and * exactly, falling
+   * back to double only on overflow, and / when the division is exact. Everything else is double
+   * arithmetic, as before. All four used to work in double, so 'startTime + 0' lost up to 128 ns
+   * of an epoch-nanosecond timestamp (doubles near 1.8e18 are 256 ns apart) and printed as
+   * 1.7976902466314084E18.
+   */
+
+  static Object addNumbers(Object a, Object b) {
+    if (isWhole(a) && isWhole(b)) {
+      long x = ((Number) a).longValue();
+      long y = ((Number) b).longValue();
+      long r = x + y;
+      // Overflow iff both operands have the sign opposite to the result's
+      if (((x ^ r) & (y ^ r)) >= 0) return r;
+    }
     return Coerce.toNumber(a) + Coerce.toNumber(b);
   }
 
-  static double subtractNumbers(Object a, Object b) {
+  static Object subtractNumbers(Object a, Object b) {
+    if (isWhole(a) && isWhole(b)) {
+      long x = ((Number) a).longValue();
+      long y = ((Number) b).longValue();
+      long r = x - y;
+      if (((x ^ y) & (x ^ r)) >= 0) return r;
+    }
     return Coerce.toNumber(a) - Coerce.toNumber(b);
   }
 
-  static double multiplyNumbers(Object a, Object b) {
+  static Object multiplyNumbers(Object a, Object b) {
+    if (isWhole(a) && isWhole(b)) {
+      long x = ((Number) a).longValue();
+      long y = ((Number) b).longValue();
+      long hi = Math.multiplyHigh(x, y);
+      long lo = x * y;
+      if ((hi == 0 && lo >= 0) || (hi == -1 && lo < 0)) return lo;
+    }
     return Coerce.toNumber(a) * Coerce.toNumber(b);
   }
 
-  static double divideNumbers(Object a, Object b) {
+  static Object divideNumbers(Object a, Object b) {
+    if (isWhole(a) && isWhole(b)) {
+      long x = ((Number) a).longValue();
+      long y = ((Number) b).longValue();
+      // Long.MIN_VALUE / -1 overflows; leave it to double
+      if (y != 0 && x % y == 0 && !(x == Long.MIN_VALUE && y == -1)) return x / y;
+    }
     double divisor = Coerce.toNumber(b);
     if (divisor == 0) {
       return Double.NaN;
     }
     return Coerce.toNumber(a) / divisor;
+  }
+
+  private static boolean isWhole(Object o) {
+    return o instanceof Long || o instanceof Integer || o instanceof Short || o instanceof Byte;
   }
 
   static Object evaluateFunction(

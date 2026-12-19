@@ -18,6 +18,9 @@ import java.util.Locale;
  * </ul>
  */
 public final class JfrPathParser {
+  /** The aggregates {@code groupBy(agg=...)} computes ({@code Aggregations.GroupAccumulator}). */
+  static final List<String> GROUP_AGGREGATES = List.of("count", "sum", "avg", "min", "max");
+
   private final String input;
   private int pos = 0;
 
@@ -31,7 +34,8 @@ public final class JfrPathParser {
 
   private Query parseQuery() {
     skipWs();
-    String rootTok = readUntil('/', '[', ' ');
+    // '|' ends the root too: 'chunks|count()' read 'chunks|count()' as the root's name
+    String rootTok = readUntil('/', '[', ' ', '|');
     Root root =
         switch (rootTok.toLowerCase(Locale.ROOT)) {
           case "events" -> Root.EVENTS;
@@ -747,6 +751,15 @@ public final class JfrPathParser {
             pos += 4;
             skipWs();
             aggFunc = readIdent().toLowerCase(Locale.ROOT);
+            // GroupAccumulator knows these; any other name used to count under its own name
+            if (!GROUP_AGGREGATES.contains(aggFunc)) {
+              throw error(
+                  "groupBy() agg= expects one of "
+                      + String.join(", ", GROUP_AGGREGATES)
+                      + ", got '"
+                      + aggFunc
+                      + "'");
+            }
           } else if (startsWithIgnoreCase("value=")) {
             pos += 6;
             skipWs();

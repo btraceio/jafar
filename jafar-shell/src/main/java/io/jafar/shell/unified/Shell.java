@@ -4,6 +4,7 @@ import io.jafar.shell.JFRSession;
 import io.jafar.shell.cli.CommandDispatcher;
 import io.jafar.shell.cli.ConstantValues;
 import io.jafar.shell.cli.FlameGraphRenderer;
+import io.jafar.shell.cli.JfrCommandLine;
 import io.jafar.shell.cli.ShowShape;
 import io.jafar.shell.core.CrossSessionContext;
 import io.jafar.shell.core.FlameNode;
@@ -646,86 +647,18 @@ public final class Shell implements AutoCloseable {
    * JFR session: run by that dispatcher, which shares this shell's {@link #sessions} and prints to
    * this terminal. Shared with {@link ShellCompleter} so completion offers exactly what runs.
    */
-  static final java.util.Set<String> JFR_COMMANDS =
-      java.util.Set.of("metadata", "chunks", "chunk", "cp", "constants", "backend", "index");
-
-  // The same names as an array, for the per-line match below: iterating it allocates nothing.
-  private static final String[] JFR_COMMAND_NAMES = JFR_COMMANDS.toArray(new String[0]);
+  static final java.util.Set<String> JFR_COMMANDS = JfrCommandLine.COMMANDS;
 
   /**
-   * True for {@code metadata --summary} or {@code chunks}; false for a query that starts with the
-   * same word. {@code metadata/jdk.ExecutionSample}, {@code constants/...} and {@code chunks[...]}
-   * are not the bare word. A line with a pipeline ({@code chunks --format json | count()}) or
-   * {@code --limit} is a query too: jfr-shell's commands have neither, so its handlers would print
-   * every row and ignore the rest. Two exceptions, both jfr-shell's {@code cmdCp}: the one pipeline
-   * a command takes, {@code cp <type> | crossref()} (spaces around the pipe optional), and {@code
-   * --limit} on {@code cp} / {@code constants}, which that command implements.
+   * {@link JfrCommandLine#commandOf}: whether a line is one of {@link #JFR_COMMANDS} or a query.
    */
   static boolean isJfrCommand(String input) {
-    return jfrCommandOf(input) != null;
+    return JfrCommandLine.commandOf(input) != null;
   }
 
-  /**
-   * The JFR command {@code input} starts with, or {@code null}. Runs for every line typed or read
-   * from a script, so it scans in place: no split, no regex, no lower-cased copy.
-   */
+  /** {@link JfrCommandLine#commandOf}. */
   static String jfrCommandOf(String input) {
-    int n = input.length();
-    int start = skipSpace(input, 0);
-    int end = skipWord(input, start);
-    String command = null;
-    for (String name : JFR_COMMAND_NAMES) {
-      if (name.length() == end - start && input.regionMatches(true, start, name, 0, end - start)) {
-        command = name;
-        break;
-      }
-    }
-    if (command == null) {
-      return null;
-    }
-    // The remaining words: a pipeline (a word starting with '|') or --limit makes it a query.
-    // A '|' inside a word is an argument, e.g. 'metadata --regex ^(jdk|datadog)\..*'.
-    for (int word = skipSpace(input, end); word < n; word = skipSpace(input, end)) {
-      end = skipWord(input, word);
-      if (input.charAt(word) == '|') {
-        return isCrossref(command, input, word) ? command : null;
-      }
-      if (end - word == 7
-          && input.startsWith("--limit", word)
-          && !command.equals("cp")
-          && !command.equals("constants")) {
-        return null; // cp / constants take --limit; the other commands would ignore it
-      }
-    }
-    return command;
-  }
-
-  /** {@code cp <type> | crossref()}: the form jfr-shell's {@code cmdCp} takes as a command. */
-  private static boolean isCrossref(String command, String input, int pipe) {
-    if (!command.equals("cp") && !command.equals("constants")) {
-      return false;
-    }
-    int n = input.length();
-    // cmdCp matches '| crossref()' with or without a space after the pipe
-    int word = skipSpace(input, pipe + 1);
-    int end = skipWord(input, word);
-    return end - word == 10
-        && input.regionMatches(true, word, "crossref()", 0, 10)
-        && skipSpace(input, end) == n;
-  }
-
-  private static int skipSpace(String s, int i) {
-    while (i < s.length() && Character.isWhitespace(s.charAt(i))) {
-      i++;
-    }
-    return i;
-  }
-
-  private static int skipWord(String s, int i) {
-    while (i < s.length() && !Character.isWhitespace(s.charAt(i))) {
-      i++;
-    }
-    return i;
+    return JfrCommandLine.commandOf(input);
   }
 
   private void handleJfrCommand(String command, String input) {
@@ -1205,7 +1138,7 @@ public final class Shell implements AutoCloseable {
     // '--limit ${n}' is a number by the time it is parsed
     String cleanQuery;
     try {
-      cleanQuery = variables.substitute(query);
+      cleanQuery = variables.substituteQuery(query);
     } catch (IllegalArgumentException e) {
       printError(e.getMessage());
       return;

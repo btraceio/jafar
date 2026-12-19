@@ -15,6 +15,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`[class ~ "java.util.HashMap"]`) now also match longer values (`java.util.HashMap$Node`).
   `matches(field, "re")` still matches the whole value.
 
+### Fixed
+- **`show` no longer cuts option words out of string literals (jfr-shell).** Options were removed
+  from the whole line with regular expressions, so `events/jdk.FileRead[path ~ "--tree"]` lost its
+  pattern and matched every event, and `[contains(path, "x --limit 5")]` failed to parse. Options
+  are now read only outside literals, brackets and parentheses. An unknown option
+  (`--limitt 2`) and a bad value (`--limit abc`, `--limit -1`) are errors that name the option,
+  and an option value may be a variable: `--limit ${n}`, as Scripting.md showed, failed with
+  `For input string: "${n}"`.
+- **JfrPath string templates work in the shells.** `select("File: ${path}" as d)` and
+  `groupBy("${a}-${b}")` failed with `Undefined variable: path` in both shells, because the
+  shell read every `${...}` in a query as a shell variable. In a query, a `${name}` inside a string
+  literal is now a shell variable only when one of that name is defined; otherwise it is left for
+  the template. `$${name}` is always a template. Outside literals nothing changed.
+- **`matches(field, "re")` matches the whole value**, as documented and as HdumpPath's `matches()`
+  does. It matched anywhere, the same as `~`, so `matches(name, "ork")` matched `worker-1`.
+- **`groupBy(agg=...)` rejects an aggregate it does not compute.** `agg=median` was accepted and
+  printed the count under a column named `median`. `count`, `sum`, `avg`, `min` and `max` are the
+  aggregates.
+- **Arithmetic on whole numbers is exact in `select()` and computed keys.** Every operator worked in
+  double, so `startTime + duration` lost up to 128 ns of an epoch-nanosecond timestamp and printed
+  as `1.7976902466326508E18`. `+`, `-` and `*` on whole numbers now give whole numbers (double only
+  on overflow), and `/` gives a whole number when the division is exact (`bytesRead / 1024` is
+  `576`, not `576.0`); other divisions are decimal as before.
+- **A filter across an array uses the list mode.** `[stackTrace/frames/lineNumber > 0]` crosses the
+  `frames` array without an index and matched no event, although `any:` is the documented default;
+  `show --list-match all|none` had no effect on it. It now matches as `[any:...]` does, or with the
+  mode `--list-match` names. A `null` literal is still a presence check of the path itself.
+- **jfr-shell prints map-valued columns.** The table removed every column holding a map, so
+  `select(sampledThread as t)` printed empty rows and `groupBy(sampledThread)` printed counts
+  without their keys. Such a cell now shows the map on one line (`{javaName=main, ...}`); use
+  `--format json` for all of it.
+- **`chunks | count()` is a query in jfr-shell.** `chunks`, `metadata`, `constants` and `cp` with a
+  pipeline ran the command of that name and dropped the pipeline: `chunks | count()` listed the
+  chunks and `metadata | count()` answered "Available Types (0)". They now run as queries, as in
+  jafar-shell, and so do `chunks/1` and `chunks[size>1000]`. `chunks|count()` without spaces
+  parses too.
+
 ### Added
 - **Backtick-quoted field names in JfrPath.** A field whose name holds dots, such as Datadog's
   `_dd.trace.operation`, was split into the path `_dd/trace/operation` and matched nothing, so

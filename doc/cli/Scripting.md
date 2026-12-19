@@ -94,8 +94,7 @@ same, but running the shipped examples both ways shows what changes:
 
 - Tables are drawn without the box and end with `(N rows)`; `info` prints its own layout. A
   column holding a multi-field value, such as `eventThread`, is printed as
-  `{virtual=false, javaThreadId=0, osName=VM Thread, ...}`, where jfr-shell's table leaves the
-  column out.
+  `{virtual=false, javaThreadId=0, osName=VM Thread, ...}`, as jfr-shell's table now does too.
 - The other rows of the table below: `show ${var} | ...` and `true`/`false`.
 
 To keep jfr-shell's behaviour, run the script with `jfr-shell script` (the `jfr-shell` jbang alias,
@@ -342,6 +341,21 @@ events/jdk.FileRead[bytesRead>=${threshold}] --limit ${limit}
 set count = events/jdk.FileRead | count()
 echo "Found ${count.count} file read events"
 ```
+
+**Variables and JfrPath string templates.** A query's string literal can hold a JfrPath template,
+`"${path}"`, which reads a field of each event. In a query (`show`, a bare query line, or the right
+side of `set` when it is not quoted), a `${name}` inside a string literal is a shell variable only
+when one of that name is defined; otherwise it is left for the template:
+
+```bash
+events/jdk.FileRead | select("File: ${path}" as d)    # template: no variable 'path'
+set p = "/tmp"
+events/jdk.FileRead[path ~ "${p}"]                    # variable p wins
+events/jdk.FileRead | select("$${p}" as d)            # $${...} is always a template
+```
+
+Outside string literals, and in `echo`, `if` and quoted `set` values, every `${name}` is a shell
+variable, and an undefined one is an error.
 
 #### Advanced Substitution Syntax
 

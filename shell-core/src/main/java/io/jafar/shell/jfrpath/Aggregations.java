@@ -952,7 +952,9 @@ final class Aggregations {
         case "avg" -> count == 0 ? 0.0 : sum / count;
         case "min" -> count == 0 ? null : min;
         case "max" -> count == 0 ? null : max;
-        default -> count;
+        // The parser admits only JfrPathParser.GROUP_AGGREGATES; counting under another name
+        // printed a count headed 'median'
+        default -> throw new IllegalArgumentException("Unknown groupBy aggregate: " + func);
       };
     }
   }
