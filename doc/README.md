@@ -50,6 +50,7 @@ Documentation for Jafar's typed and untyped parsing APIs.
 | [TypedAPITutorial.md](parser/TypedAPITutorial.md) | Tutorial for strongly-typed JFR parsing with annotated interfaces |
 | [UntypedAPITutorial.md](parser/UntypedAPITutorial.md) | Tutorial for flexible map-based JFR parsing |
 | [MapVariables.md](parser/MapVariables.md) | Guide to using map data structures in scripts |
+| [Virel.md](parser/Virel.md) | Reading VIREL native chunks (`.virl`) and containers (`.virc`) |
 
 **Start here if you want to:**
 - Parse JFR files programmatically in Java

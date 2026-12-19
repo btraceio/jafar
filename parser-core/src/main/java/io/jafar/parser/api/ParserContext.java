@@ -26,6 +26,8 @@ public abstract class ParserContext {
 
   private long stringTypeId = -1;
 
+  private boolean nativeChunk;
+
   /** Index of the current chunk being parsed. */
   private final int chunkIndex;
 
@@ -150,6 +152,27 @@ public abstract class ParserContext {
    */
   public int getChunkIndex() {
     return chunkIndex;
+  }
+
+  /**
+   * Whether the chunk this context reads is a VIREL native chunk ({@code VIRL}) rather than a JFR
+   * chunk. Native chunks differ in a few wire rules: a string pool key 0 is null, state snapshots
+   * may carry a type summary, and the {@code BYTES} string encoding (6) exists.
+   *
+   * @return {@code true} for a VIREL native chunk
+   */
+  public boolean isNativeChunk() {
+    return nativeChunk;
+  }
+
+  /**
+   * Records whether the chunk this context reads is a VIREL native chunk; set by the chunk parser
+   * before any listener sees the chunk.
+   *
+   * @param nativeChunk {@code true} for a VIREL native chunk
+   */
+  public void setNativeChunk(boolean nativeChunk) {
+    this.nativeChunk = nativeChunk;
   }
 
   public long getStringTypeId() {

@@ -352,6 +352,9 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   An unfinished chunk with a chunk after it is an error on both sides. Pinned by
   `unfinished_test.go` here and `UnfinishedChunkTest` in Java, which also covers Java's
   `InputStream` path (Go has none).
+* **Skipped VIREL container streams are silent here.** Java logs a warning for an incomplete
+  chunk stream (and a debug line for a non-chunk stream) when it parses a container; here they are
+  only named in the error when no complete chunk stream is left.
 * **Untyped only.** No typed API, no code generation, no annotation processor.
 * **The type filter is per parse here, per handler in Java.** `Options.TypeFilter` governs the one
   `EventFunc` of a `ParseWith` call. Java's `UntypedJafarParser.handle(TypeFilter, EventHandler)`
@@ -471,6 +474,16 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   and recycles the map instead. Jafar's reusable `MultiTypeStack` has no Go
   counterpart either: recursion over the goroutine stack allocates nothing.
 
+## VIREL recordings
+
+`Open` and `NewParser` also read [VIREL](https://github.com/btraceio/virel) native chunk streams
+(`VIRL` magic) and VIREL containers (`VIRC`), with the same rules as the Java parser
+(`../doc/parser/Virel.md`). A container is replaced by its complete `virel` and `jfr` streams,
+concatenated in stream id order, on the first walk; `Parser.Container()` then returns it.
+`ReadContainer` lists, checks and extracts a container's streams. `ChunkHeader.Native`,
+`WriterID`, `Streaming` and `StreamingComplete` describe a native chunk. Tests: `virel_test.go`,
+on the fixtures shared with the Java tests in `parser-core/src/test/resources/virel`.
+
 ## Not supported
 
 * Chunks that do not use the compressed (varint) integer encoding. Every
@@ -478,6 +491,8 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   one does not.
 * Compressed recording files (gzip, LZ4, zstd). The parser detects them and says
   how to decompress.
+* VIREL: foreign native chunks (another native major), metadata encodings other
+  than 0, `zstd` container streams, and the container manifest; same as Java.
 
 ## Development
 

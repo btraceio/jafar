@@ -189,7 +189,7 @@ func (c *chunkParser) runPlan(r *reader, p *skipPlan, depth int) error {
 				}
 			}
 		case skipStr:
-			if err := skipString(r); err != nil {
+			if err := skipString(r, c.md.native); err != nil {
 				return err
 			}
 		case skipArray:

@@ -20,7 +20,8 @@ final class ChunkInfoImpl implements Control.ChunkInfo {
   ChunkInfoImpl(ChunkHeader header) {
     this.startNanos = header.startNanos;
     this.startTime = Instant.ofEpochSecond(0, header.startNanos);
-    this.startTicks = header.startTicks;
+    // JFR ticks are absolute, VIREL native ticks chunk-relative (VIREL spec §4.2)
+    this.startTicks = header.tickOrigin();
     this.nanosPerTick = 1_000_000_000d / header.frequency;
     // Nanoseconds as written, not ticks: only the tick conversions depend on the frequency.
     this.duration = Duration.ofNanos(header.duration);

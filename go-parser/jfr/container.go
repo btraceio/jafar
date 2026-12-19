@@ -1,0 +1,553 @@
+package jfr
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/binary"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"sort"
+	"strings"
+)
+
+// A VIREL container (https://github.com/btraceio/virel,
+// doc/TraceContainerFormat.md §3, draft 0.1) is a format-agnostic framed file:
+// a 32-byte header, then self-describing records that carry the bytes of one or
+// more streams. A parser opened on a container parses its complete "virel" and
+// "jfr" streams, concatenated in stream id order. Same reader as the Java
+// parser's io.jafar.parser.api.VirelContainer.
+
+// containerSignature is the first 8 bytes of a VIREL container.
+var containerSignature = []byte{'V', 'I', 'R', 'C', '\r', '\n', 0x1A, '\n'}
+
+const (
+	// ContainerMajor is the container major this parser reads.
+	ContainerMajor = 0
+
+	containerHeaderSize = 32
+	recordHeaderSize    = 56
+
+	recordKindStream = 1
+	recordKindData   = 2
+	recordKindEnd    = 4
+
+	recordFlagStreamEnd  = 1
+	recordFlagPayloadCRC = 2
+
+	recordStateOpen   = 0xFF
+	recordStateClosed = 0x00
+)
+
+// ContainerChunkFormats are the stream formats a parser reads as chunks.
+var ContainerChunkFormats = []string{"virel", "jfr"}
+
+// repeatableKeys may occur more than once in a stream descriptor (§3.4).
+var repeatableKeys = map[string]bool{"clock-anchor": true, "derived-from": true}
+
+var castagnoli = crc32.MakeTable(crc32.Castagnoli)
+
+func crc32c(b []byte) uint32 { return crc32.Checksum(b, castagnoli) }
+
+// IsContainer reports whether data starts with the VIREL container signature.
+func IsContainer(data []byte) bool {
+	return len(data) >= len(containerSignature) && bytes.Equal(data[:len(containerSignature)], containerSignature)
+}
+
+// Container is a VIREL container read into memory: its header and the streams
+// its records carry. Damaged records are skipped by scanning for the next valid
+// record (§3.7); what was skipped is reported, not fatal.
+type Container struct {
+	// Minor is the container minor version.
+	Minor int
+	// ID is the container id from the header.
+	ID int64
+	// Clean reports whether the container ends with a valid END record at the
+	// end of the file.
+	Clean bool
+	// DamagedSpans are the [start, end) byte ranges skipped while looking for
+	// the next valid record.
+	DamagedSpans [][2]int64
+	// Errors lists the problems found in records that were otherwise read, such
+	// as a payload CRC mismatch.
+	Errors []string
+	// Streams are the container's streams in stream id order.
+	Streams []*Stream
+
+	data []byte
+}
+
+// Stream is one stream of a container: its descriptor and its DATA records.
+type Stream struct {
+	// ID is the stream id.
+	ID int64
+
+	keys   map[string][]string
+	order  []string
+	data   []*containerRecord
+	errors []string
+	buf    []byte
+}
+
+type containerRecord struct {
+	offset       int64
+	kind         int
+	streamID     int64
+	sequence     int64
+	flags        int
+	payloadStart int
+	payloadEnd   int
+	truncated    bool
+	crcOK        bool
+}
+
+// ReadContainer reads a VIREL container held in memory. The slice is retained.
+func ReadContainer(data []byte) (*Container, error) {
+	if !IsContainer(data) {
+		return nil, fmt.Errorf("not a VIREL container: no VIRC signature")
+	}
+	if len(data) < containerHeaderSize {
+		return nil, fmt.Errorf("VIREL container header cut short: %d byte(s)", len(data))
+	}
+	be := binary.BigEndian
+	major := int(be.Uint16(data[8:]))
+	c := &Container{data: data}
+	c.Minor = int(be.Uint16(data[10:]))
+	headerSize := int(be.Uint16(data[12:]))
+	c.ID = int64(be.Uint64(data[16:]))
+	if major != ContainerMajor {
+		return nil, fmt.Errorf("VIREL container major %d is not supported; only major %d is read", major, ContainerMajor)
+	}
+	if headerSize < containerHeaderSize || headerSize > len(data) {
+		return nil, fmt.Errorf("VIREL container: bad header size %d", headerSize)
+	}
+	if be.Uint32(data[headerSize-4:]) != crc32c(data[:headerSize-4]) {
+		return nil, fmt.Errorf("VIREL container: header CRC mismatch")
+	}
+	records := c.walk(headerSize)
+	for _, r := range records {
+		if r.kind == recordKindEnd && !r.truncated && r.crcOK && r.payloadEnd == len(data) {
+			c.Clean = true
+		}
+	}
+	c.collectStreams(records)
+	return c, nil
+}
+
+// Stream returns the stream with the given id, or nil.
+func (c *Container) Stream(id int64) *Stream {
+	for _, s := range c.Streams {
+		if s.ID == id {
+			return s
+		}
+	}
+	return nil
+}
+
+// ChunkStreams returns the streams a parser reads as chunks: format "virel" or
+// "jfr", without message framing.
+func (c *Container) ChunkStreams() []*Stream {
+	var out []*Stream
+	for _, s := range c.Streams {
+		if s.isChunkStream() {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (s *Stream) isChunkStream() bool {
+	f := s.Format()
+	for _, cf := range ContainerChunkFormats {
+		if f == cf {
+			return !s.MessageFraming()
+		}
+	}
+	return false
+}
+
+// Get returns the first value of a descriptor key, or "" if absent.
+func (s *Stream) Get(key string) string {
+	if v := s.keys[key]; len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
+// Descriptor returns every descriptor key and its values, keys in first-seen
+// order.
+func (s *Stream) Descriptor() (keys []string, values map[string][]string) {
+	values = make(map[string][]string, len(s.keys))
+	for k, v := range s.keys {
+		values[k] = append([]string(nil), v...)
+	}
+	return append([]string(nil), s.order...), values
+}
+
+// Format returns the stream's "format" descriptor value.
+func (s *Stream) Format() string { return s.Get("format") }
+
+// Label returns the stream's "label" descriptor value.
+func (s *Stream) Label() string { return s.Get("label") }
+
+// ContentEncoding returns the stream's content encoding, "identity" if unset.
+func (s *Stream) ContentEncoding() string {
+	if e := s.Get("content-encoding"); e != "" {
+		return e
+	}
+	return "identity"
+}
+
+// MessageFraming reports whether the stream uses message record framing.
+func (s *Stream) MessageFraming() bool { return s.Get("record-framing") == "message" }
+
+// Records returns the number of DATA records of the stream.
+func (s *Stream) Records() int { return len(s.data) }
+
+// Bytes returns the number of payload bytes of the stream's DATA records.
+func (s *Stream) Bytes() int64 {
+	var n int64
+	for _, r := range s.data {
+		n += int64(r.payloadEnd - r.payloadStart)
+	}
+	return n
+}
+
+// Gaps returns the sequence numbers missing below the highest one seen.
+func (s *Stream) Gaps() []int64 {
+	have := make(map[int64]bool, len(s.data))
+	top := int64(-1)
+	for _, r := range s.data {
+		have[r.sequence] = true
+		if r.sequence > top {
+			top = r.sequence
+		}
+	}
+	var out []int64
+	for q := int64(0); q <= top; q++ {
+		if !have[q] {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// Complete reports whether the stream holds sequences 0..n without gaps or
+// duplicates, no record is truncated or fails its CRC, and the last carries
+// STREAM_END (§3.4).
+func (s *Stream) Complete() bool {
+	if len(s.data) == 0 || len(s.Gaps()) > 0 {
+		return false
+	}
+	recs := s.bySequence()
+	seen := make(map[int64]bool, len(recs))
+	for _, r := range recs {
+		if r.truncated || !r.crcOK || seen[r.sequence] {
+			return false
+		}
+		seen[r.sequence] = true
+	}
+	return recs[len(recs)-1].flags&recordFlagStreamEnd != 0
+}
+
+// Errors lists the problems found in the stream's STREAM and DATA records.
+func (s *Stream) Errors() []string { return append([]string(nil), s.errors...) }
+
+func (s *Stream) bySequence() []*containerRecord {
+	recs := append([]*containerRecord(nil), s.data...)
+	sort.SliceStable(recs, func(i, j int) bool { return recs[i].sequence < recs[j].sequence })
+	return recs
+}
+
+// Extract returns the stream's payload bytes in sequence order, as stored.
+func (s *Stream) Extract() []byte {
+	out := make([]byte, 0, s.Bytes())
+	for _, r := range s.bySequence() {
+		out = append(out, s.buf[r.payloadStart:r.payloadEnd]...)
+	}
+	return out
+}
+
+// DecodedBytes returns the stream's bytes with its content encoding removed.
+// identity and gzip are supported.
+func (s *Stream) DecodedBytes() ([]byte, error) {
+	raw := s.Extract()
+	switch enc := s.ContentEncoding(); enc {
+	case "identity":
+		return raw, nil
+	case "gzip":
+		zr, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			return nil, fmt.Errorf("stream %d: %w", s.ID, err)
+		}
+		defer zr.Close()
+		out, err := io.ReadAll(zr)
+		if err != nil {
+			return nil, fmt.Errorf("stream %d: %w", s.ID, err)
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("stream %d: content-encoding %s is not supported (identity, gzip)", s.ID, enc)
+	}
+}
+
+func (s *Stream) String() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "stream %d: format=%s", s.ID, nullable(s.Format()))
+	if l := s.Label(); l != "" {
+		fmt.Fprintf(&b, " label=%s", l)
+	}
+	fmt.Fprintf(&b, " records=%d bytes=%d complete=%t", s.Records(), s.Bytes(), s.Complete())
+	if g := s.Gaps(); len(g) > 0 {
+		fmt.Fprintf(&b, " gaps=%v", g)
+	}
+	if len(s.errors) > 0 {
+		fmt.Fprintf(&b, " errors=%v", s.errors)
+	}
+	return b.String()
+}
+
+func nullable(s string) string {
+	if s == "" {
+		return "null"
+	}
+	return s
+}
+
+// walk reads the records from start, scanning past damage for the next valid
+// record (§3.3, §3.7).
+func (c *Container) walk(start int) []*containerRecord {
+	var out []*containerRecord
+	p := start
+	for p < len(c.data) {
+		r := c.recordAt(p)
+		if r == nil {
+			q := p + 1
+			for {
+				q = c.nextMagic(q)
+				if q < 0 || c.recordAt(q) != nil {
+					break
+				}
+				q++
+			}
+			next := len(c.data)
+			if q >= 0 {
+				next = q
+			}
+			c.DamagedSpans = append(c.DamagedSpans, [2]int64{int64(p), int64(next)})
+			p = next
+			continue
+		}
+		out = append(out, r)
+		p = r.payloadEnd
+	}
+	return out
+}
+
+func (c *Container) nextMagic(from int) int {
+	if i := bytes.Index(c.data[from:], []byte("VREC")); i >= 0 {
+		return from + i
+	}
+	return -1
+}
+
+// recordAt decodes the record at pos, or returns nil if no valid record
+// header starts there.
+func (c *Container) recordAt(p int) *containerRecord {
+	d := c.data
+	if p+recordHeaderSize > len(d) {
+		return nil
+	}
+	be := binary.BigEndian
+	if string(d[p:p+4]) != "VREC" {
+		return nil
+	}
+	if be.Uint32(d[p+16:]) != crc32c(d[p:p+16]) {
+		return nil
+	}
+	r := &containerRecord{offset: int64(p), crcOK: true}
+	r.kind = int(be.Uint16(d[p+4:]))
+	headerSize := int(be.Uint16(d[p+6:]))
+	r.streamID = int64(be.Uint32(d[p+8:]))
+	r.sequence = int64(be.Uint32(d[p+12:]))
+	state := d[p+20]
+	r.flags = int(d[p+21])
+	length := int64(be.Uint64(d[p+24:]))
+	payloadCRC := be.Uint32(d[p+48:])
+	if headerSize < recordHeaderSize || p+headerSize > len(d) {
+		return nil
+	}
+	r.payloadStart = p + headerSize
+	switch state {
+	case recordStateClosed:
+		// The dynamic CRC covers bytes 20..51 as written with state = CLOSED.
+		if be.Uint32(d[p+52:]) != crc32c(d[p+20:p+52]) {
+			return nil // a torn read, or damage
+		}
+		end := int64(r.payloadStart) + length
+		r.truncated = length < 0 || end > int64(len(d))
+		if r.truncated {
+			r.payloadEnd = len(d)
+		} else {
+			r.payloadEnd = int(end)
+		}
+	case recordStateOpen:
+		// An OPEN record is valid only as the last record; its payload runs to
+		// the end of the file.
+		r.payloadEnd = len(d)
+		r.truncated = true
+	default:
+		return nil
+	}
+	if state == recordStateClosed && !r.truncated && r.flags&recordFlagPayloadCRC != 0 {
+		r.crcOK = crc32c(d[r.payloadStart:r.payloadEnd]) == payloadCRC
+		if !r.crcOK {
+			c.Errors = append(c.Errors, fmt.Sprintf("payload CRC mismatch: record @%d stream %d seq %d", p, r.streamID, r.sequence))
+		}
+	}
+	return r
+}
+
+// collectStreams groups the records by stream (§3.4).
+func (c *Container) collectStreams(records []*containerRecord) {
+	byID := make(map[int64]*Stream)
+	get := func(id int64) *Stream {
+		s := byID[id]
+		if s == nil {
+			s = &Stream{ID: id, keys: make(map[string][]string), buf: c.data}
+			byID[id] = s
+			c.Streams = append(c.Streams, s)
+		}
+		return s
+	}
+	for _, r := range records {
+		switch r.kind {
+		case recordKindStream:
+			st := get(r.streamID)
+			if r.truncated || !r.crcOK {
+				st.errors = append(st.errors, fmt.Sprintf("damaged STREAM record @%d", r.offset))
+				continue
+			}
+			keys, entries, err := decodeDescriptor(c.data[r.payloadStart:r.payloadEnd])
+			if err != nil {
+				st.errors = append(st.errors, fmt.Sprintf("bad descriptor @%d: %v", r.offset, err))
+				continue
+			}
+			first := len(st.keys) == 0
+			for _, k := range keys {
+				v := entries[k]
+				if k == "record-framing" && !first {
+					st.errors = append(st.errors, "record-framing outside the first STREAM record")
+				}
+				if prior, ok := st.keys[k]; ok && !repeatableKeys[k] {
+					if prior[0] != v[0] {
+						st.errors = append(st.errors, "add-only violation: key "+k+" changed")
+					}
+					continue
+				}
+				if _, ok := st.keys[k]; !ok {
+					st.order = append(st.order, k)
+				}
+				st.keys[k] = append(st.keys[k], v...)
+			}
+		case recordKindData:
+			st := get(r.streamID)
+			if len(st.keys) == 0 {
+				st.errors = append(st.errors, fmt.Sprintf("DATA before STREAM (seq %d)", r.sequence))
+			}
+			st.data = append(st.data, r)
+		}
+	}
+	sort.SliceStable(c.Streams, func(i, j int) bool { return c.Streams[i].ID < c.Streams[j].ID })
+}
+
+// decodeDescriptor decodes a STREAM record payload: a count, then that many
+// length-prefixed key and value pairs.
+func decodeDescriptor(d []byte) ([]string, map[string][]string, error) {
+	r := newReader(d)
+	count := r.readVarint()
+	if r.err != nil {
+		return nil, nil, fmt.Errorf("varint past end")
+	}
+	var keys []string
+	out := make(map[string][]string)
+	next := func() (string, error) {
+		n := r.readVarint()
+		if r.err != nil {
+			return "", fmt.Errorf("varint past end")
+		}
+		if n < 0 || n > int64(r.remaining()) {
+			return "", fmt.Errorf("length past end")
+		}
+		v := string(r.data[r.pos : r.pos+int(n)])
+		r.pos += int(n)
+		return v, nil
+	}
+	for i := int64(0); i < count; i++ {
+		k, err := next()
+		if err != nil {
+			return nil, nil, err
+		}
+		v, err := next()
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, ok := out[k]; !ok {
+			keys = append(keys, k)
+		}
+		out[k] = append(out[k], v)
+	}
+	if r.pos != len(d) {
+		return nil, nil, fmt.Errorf("trailing bytes in descriptor")
+	}
+	return keys, out, nil
+}
+
+// containerChunkStreams returns the decoded bytes of the container's complete
+// chunk streams, concatenated in stream id order. Streams that are not chunk
+// streams, or are incomplete, are left out; a container with none is an error.
+func containerChunkStreams(c *Container, name string) ([]byte, error) {
+	var out []byte
+	var skipped []string
+	for _, s := range c.Streams {
+		if !s.isChunkStream() || !s.Complete() {
+			skipped = append(skipped, s.String())
+			continue
+		}
+		b, err := s.DecodedBytes()
+		if err != nil {
+			return nil, fmt.Errorf("VIREL container %s: %w", name, err)
+		}
+		out = append(out, b...)
+	}
+	if len(out) == 0 {
+		msg := fmt.Sprintf("VIREL container %s holds no complete virel or jfr stream", name)
+		if len(skipped) > 0 {
+			msg += ": " + strings.Join(skipped, "; ")
+		}
+		return nil, fmt.Errorf("%s", msg)
+	}
+	return out, nil
+}
+
+// Container returns the VIREL container the parser reads, or nil when its data
+// is a chunk sequence. The container is read on the first walk.
+func (p *Parser) Container() *Container { return p.container }
+
+// openContainer replaces a container's bytes with its chunk streams, once.
+func (p *Parser) openContainer() error {
+	if p.container != nil || !IsContainer(p.data) {
+		return nil
+	}
+	c, err := ReadContainer(p.data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", p.name, err)
+	}
+	chunks, err := containerChunkStreams(c, p.name)
+	if err != nil {
+		return err
+	}
+	p.container = c
+	p.data = chunks
+	return nil
+}

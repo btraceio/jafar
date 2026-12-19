@@ -111,6 +111,25 @@ public class GeneratedUntypedParityTest {
     assertParity(corpus.path(), strategy, MIN_EVENT_TYPES.get(corpus));
   }
 
+  /** The VIREL fixtures of parser-core: native chunks, and a container (VirelNativeChunkTest). */
+  static Stream<Arguments> virelRecordings() {
+    Path dir = Paths.get("..", "parser-core", "src", "test", "resources", "virel");
+    return Stream.of(
+            "fin.virl", "stream.virl", "multi.virl", "deferred.virl", "samples.virl", "mixed.virc")
+        .flatMap(
+            f -> Arrays.stream(UntypedStrategy.values()).map(s -> Arguments.of(dir.resolve(f), s)));
+  }
+
+  /**
+   * VIREL native chunks decode alike on both paths: chunk-relative ticks, pooled strings, stacks.
+   */
+  @ParameterizedTest(name = "virel {0} {1}")
+  @MethodSource("virelRecordings")
+  void generatedPathMatchesOnVirelRecordings(Path recording, UntypedStrategy strategy)
+      throws Exception {
+    assertParity(recording, strategy, 2);
+  }
+
   /**
    * Scalar shapes {@code tck-test.jfr} does not contain: {@code char}, and negative {@code short}
    * and {@code int} (varint sign handling).

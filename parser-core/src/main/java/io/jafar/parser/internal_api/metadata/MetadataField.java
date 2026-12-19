@@ -39,6 +39,9 @@ public final class MetadataField extends AbstractMetadataElement {
   /** Raw constant pool string value. */
   private String hasConstantPoolVal;
 
+  /** Whether the field belongs to a VIREL native chunk's metadata. */
+  private final boolean nativeChunk;
+
   /** Cached dimension value. */
   private Integer dimension;
 
@@ -63,6 +66,7 @@ public final class MetadataField extends AbstractMetadataElement {
       throws IOException {
     super(stream, MetadataElementKind.FIELD);
     readSubelements(event);
+    nativeChunk = stream.getContext().isNativeChunk();
     // Parsed lazily and unchecked by getDimension(); a dimension that is not a number is a
     // property of the recording, so reject it here where it can be reported as one.
     if (dimensionVal != null) {
@@ -146,7 +150,19 @@ public final class MetadataField extends AbstractMetadataElement {
    */
   public boolean hasConstantPool() {
     if (hasConstantPool == null) {
-      hasConstantPool = Boolean.parseBoolean(hasConstantPoolVal);
+      if (nativeChunk) {
+        // VIREL native metadata (spec §4.1): the attribute's presence marks a pooled field,
+        // whatever
+        // its value - the reference writer writes constantPool="0", and the reference reader tests
+        // presence only (validators/tcf_reader.py, build_types). A pooled field of the string kind
+        // keeps the tagged string encoding (tag 2 = pool reference), so it is read as a string
+        // field, not as a bare pool key.
+        MetadataClass t = hasConstantPoolVal == null ? null : getType();
+        hasConstantPool =
+            hasConstantPoolVal != null && (t == null || !"java.lang.String".equals(t.getName()));
+      } else {
+        hasConstantPool = Boolean.parseBoolean(hasConstantPoolVal);
+      }
     }
     return hasConstantPool;
   }

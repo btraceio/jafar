@@ -31,7 +31,7 @@ func (c *chunkParser) referenceSkipTypeBody(r *reader, ct *ClassType, depth int)
 	case "double":
 		r.skip(8)
 	case "java.lang.String":
-		return skipString(r)
+		return skipString(r, false)
 	default:
 		for _, f := range ct.Fields {
 			if err := c.referenceSkipField(r, f, depth); err != nil {
@@ -76,7 +76,7 @@ func (c *chunkParser) referenceSkipFieldValue(r *reader, f *Field, depth int) er
 // referenceSkipConstant is skipConstant over the reference skip.
 func (c *chunkParser) referenceSkipConstant(r *reader, ct *ClassType) error {
 	if ct.Name == "java.lang.String" {
-		return skipString(r)
+		return skipString(r, false)
 	}
 	if f := simpleTypeField(ct); f != nil {
 		return c.referenceSkipTypeBody(r, unwrapSimple(f.Type), 0)

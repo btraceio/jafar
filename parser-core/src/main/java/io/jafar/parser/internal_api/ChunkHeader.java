@@ -15,6 +15,31 @@ public final class ChunkHeader {
   public static final int MAGIC_BE = BytePacking.pack(ByteOrder.BIG_ENDIAN, 'F', 'L', 'R', '\0');
 
   /**
+   * Magic number of a VIREL native chunk ({@code VIRL}). The native header keeps the JFR layout of
+   * offsets 4..67 and adds a 64-bit writer id: VIREL spec §3.9.2
+   * (https://github.com/btraceio/virel, doc/TraceContainerFormat.md).
+   */
+  public static final int MAGIC_VIRL = BytePacking.pack(ByteOrder.BIG_ENDIAN, 'V', 'I', 'R', 'L');
+
+  /** The size of a VIREL native chunk header: the 68 JFR bytes and the writer id. */
+  public static final int NATIVE_SIZE = 76;
+
+  /** The native major this parser implements: 0, the VIREL draft (spec §3.9.2). */
+  public static final int NATIVE_MAJOR = 0;
+
+  /** The VIREL-native signature, bit 7 of the flags' high byte at offset 66 (spec §3.9.2). */
+  static final int NATIVE_SIGNATURE = 0x80;
+
+  /** The STREAMING flag, bit 2 of the flags' low byte at offset 67 (spec §3.9.6). */
+  static final int FLAG_STREAMING = 0x04;
+
+  /** The FINAL-CHUNK flag, bit 1 of the flags' low byte at offset 67 (spec §3.9.1, §3.9.2). */
+  static final int FLAG_FINAL_CHUNK = 0x02;
+
+  /** The registered END_OF_PARTITION event type id that ends a streaming chunk (spec §4.4). */
+  public static final long END_OF_PARTITION = 8;
+
+  /**
    * The size of the chunk header in bytes: magic (4), version (2 + 2), seven 64-bit fields (size,
    * constant pool offset, metadata offset, start nanos, duration, start ticks, frequency) and the
    * 32-bit features word.
@@ -33,8 +58,26 @@ public final class ChunkHeader {
   /** The minor version number of the JFR format. */
   public final short minor;
 
-  /** The total size of this chunk in bytes. */
+  /**
+   * The total size of this chunk in bytes. For a streaming VIREL chunk, whose header declares 0,
+   * this is the extent found by walking its events through END_OF_PARTITION (spec §3.9.6).
+   */
   public final int size;
+
+  /** Whether this is a VIREL native chunk ({@code VIRL}) rather than a JFR chunk. */
+  public final boolean isNative;
+
+  /** The writer id of a VIREL native chunk (0 = unspecified); 0 for a JFR chunk. */
+  public final long writerId;
+
+  /** Whether a VIREL native chunk's header is in the streaming state (spec §3.9.6). */
+  public final boolean streaming;
+
+  /**
+   * Whether a streaming VIREL chunk ended with its END_OF_PARTITION event. Always {@code true} for
+   * a finalized chunk and for JFR chunks.
+   */
+  public final boolean streamingComplete;
 
   /** The offset to the constant pool section within this chunk. */
   public final int cpOffset;
@@ -94,13 +137,16 @@ public final class ChunkHeader {
     // recording at all should be told so ("Invalid JFR Magic Number"), whatever its length, and
     // only something that starts like a chunk can be a truncated one. The Go parser orders the two
     // checks the same way (checkMagic, then the header length).
+    int magic = 0;
     if (left >= Integer.BYTES) {
-      int magic = recording.readInt();
-      if (magic != MAGIC_BE) {
+      magic = recording.readInt();
+      if (magic != MAGIC_BE && magic != MAGIC_VIRL) {
         throw new IOException("Invalid JFR Magic Number: " + Integer.toHexString(magic));
       }
     }
-    if (left < SIZE) {
+    isNative = magic == MAGIC_VIRL;
+    int headerSize = isNative ? NATIVE_SIZE : SIZE;
+    if (left < headerSize) {
       // Reading on would run off the end of the data half-way through a field.
       throw new IOException(
           "Truncated chunk "
@@ -110,7 +156,7 @@ public final class ChunkHeader {
               + ": "
               + left
               + " byte(s) left, "
-              + SIZE
+              + headerSize
               + " needed for a chunk header");
     }
     major = recording.readShort();
@@ -118,10 +164,56 @@ public final class ChunkHeader {
     long declaredSize = recording.readLong();
     long declaredCpOffset = recording.readLong();
     long declaredMetaOffset = recording.readLong();
+    startNanos = recording.readLong();
+    duration = recording.readLong();
+    startTicks = recording.readLong();
+    frequency = recording.readLong();
+    int features = recording.readInt();
+    fileState = features >>> 24;
+    if (isNative) {
+      int flagsHigh = (features >>> 8) & 0xFF;
+      int flagsLow = features & 0xFF;
+      // A VIRL chunk without the signature, or of a native major this parser does not implement,
+      // is foreign (spec §3.9.5): it must not be read by these rules.
+      if ((flagsHigh & NATIVE_SIGNATURE) == 0 || major != NATIVE_MAJOR) {
+        throw new IOException(
+            "Chunk "
+                + index
+                + " at offset "
+                + offset
+                + " is a VIREL chunk of native major "
+                + major
+                + ((flagsHigh & NATIVE_SIGNATURE) == 0 ? " without the native signature" : "")
+                + "; only native major "
+                + NATIVE_MAJOR
+                + " is supported");
+      }
+      writerId = recording.readLong();
+      // The varint regime is mandatory in native major 0 (spec §3.9.2).
+      compressed = true;
+      streaming = (flagsLow & FLAG_STREAMING) != 0 && declaredSize == 0;
+    } else {
+      writerId = 0;
+      compressed = features != 0;
+      streaming = false;
+    }
+    boolean complete = true;
+    if (streaming) {
+      // A streaming chunk's header is never patched: its extent and its last state snapshot are
+      // found by walking its size-prefixed events through END_OF_PARTITION (spec §3.9.6). A
+      // non-zero size is authoritative even while the flag is still set (mid-finalization).
+      long[] walked = walkStreamingChunk(recording, offset);
+      declaredSize = walked[0];
+      complete = walked[1] != 0;
+      if (declaredCpOffset == 0) {
+        declaredCpOffset = walked[2];
+      }
+    }
+    streamingComplete = complete;
     // The three fields are 64-bit in the file and int here. Narrowing first and validating after
     // would let a corrupted value wrap into a plausible one - or into zero, where the chunk loop
     // never advances.
-    if (declaredSize < SIZE || declaredSize > Integer.MAX_VALUE) {
+    if (declaredSize < headerSize || declaredSize > Integer.MAX_VALUE) {
       throw new IOException(
           "Chunk "
               + index
@@ -130,21 +222,75 @@ public final class ChunkHeader {
               + " declares size "
               + declaredSize
               + "; a chunk is at least its "
-              + SIZE
+              + headerSize
               + "-byte header and at most "
               + Integer.MAX_VALUE
               + " bytes");
     }
     size = (int) declaredSize;
-    cpOffset = offsetInChunk(index, "constant pool", declaredCpOffset, declaredSize);
-    metaOffset = offsetInChunk(index, "metadata", declaredMetaOffset, declaredSize);
-    startNanos = recording.readLong();
-    duration = recording.readLong();
-    startTicks = recording.readLong();
-    frequency = recording.readLong();
-    int features = recording.readInt();
-    compressed = features != 0;
-    fileState = features >>> 24;
+    cpOffset = offsetInChunk(index, "constant pool", declaredCpOffset, declaredSize, headerSize);
+    metaOffset = offsetInChunk(index, "metadata", declaredMetaOffset, declaredSize, headerSize);
+  }
+
+  /**
+   * Walks a streaming chunk's events from the end of its header through its END_OF_PARTITION event.
+   * Leaves the stream positioned at the end of the header.
+   *
+   * @return {extent in bytes, 1 if END_OF_PARTITION was found else 0, chunk-relative offset of the
+   *     last state snapshot or 0}; an unterminated chunk's extent runs to the end of the data
+   */
+  private static long[] walkStreamingChunk(RecordingStream recording, long offset) {
+    long headerEnd = recording.position();
+    long end = headerEnd + recording.available();
+    long pos = headerEnd;
+    long lastSnapshot = 0;
+    long chunkStart = headerEnd - NATIVE_SIZE;
+    boolean terminated = false;
+    try {
+      while (pos < end) {
+        recording.position(pos);
+        long eventSize = recording.readVarint();
+        if (eventSize <= 0 || eventSize > end - pos) {
+          break; // a torn or incomplete event at the end of the data
+        }
+        long type = recording.readVarint();
+        if (type == 1) {
+          lastSnapshot = pos - chunkStart;
+        }
+        pos += eventSize;
+        if (type == END_OF_PARTITION) {
+          terminated = true;
+          break;
+        }
+      }
+    } catch (java.io.UncheckedIOException e) {
+      // a varint cut off by the end of the data: the chunk ends before it
+    }
+    recording.position(headerEnd);
+    // An unterminated streaming chunk runs to the end of the data (spec §3.9.6): a torn last event
+    // is part of it, not the start of another chunk.
+    return new long[] {(terminated ? pos : end) - chunkStart, terminated ? 1 : 0, lastSnapshot};
+  }
+
+  /**
+   * The bias subtracted from an event's tick value before it is scaled to nanoseconds and added to
+   * {@link #startNanos}. JFR ticks are absolute on the producer's counter, so the bias is {@link
+   * #startTicks}; VIREL native ticks are chunk-relative, so it is 0 (spec §4.2).
+   *
+   * @return the tick value that corresponds to {@link #startNanos}
+   */
+  public long tickOrigin() {
+    return isNative ? 0 : startTicks;
+  }
+
+  /**
+   * The size of this chunk's header: {@link #NATIVE_SIZE} for a VIREL native chunk, {@link #SIZE}
+   * for a JFR chunk.
+   *
+   * @return the header size in bytes
+   */
+  public int headerSize() {
+    return isNative ? NATIVE_SIZE : SIZE;
   }
 
   /**
@@ -157,6 +303,11 @@ public final class ChunkHeader {
    * @return whether the chunk is marked as unfinished
    */
   public boolean markedUnfinished() {
+    if (isNative) {
+      // A finalized native chunk may leave its duration 0 (unknown, spec §3.9.6); only the seqlock
+      // state and a streaming chunk without its terminator mark one as still being written.
+      return fileState != 0 || !streamingComplete;
+    }
     return duration == 0 || fileState != 0;
   }
 
@@ -175,6 +326,9 @@ public final class ChunkHeader {
     if (!markedUnfinished()) {
       return false;
     }
+    if (isNative) {
+      return size > left || (!streamingComplete && size == left);
+    }
     // A header-only chunk (size == SIZE) keeps the empty-chunk path: no payload, nothing to skip.
     return size > left || (size > SIZE && (metaOffset == 0 || cpOffset == 0) && size == left);
   }
@@ -184,9 +338,9 @@ public final class ChunkHeader {
    * metadata or checkpoint yet, and whether that is acceptable is for the code that follows the
    * offset to decide. Anything else has to point past the header and inside the chunk.
    */
-  private static int offsetInChunk(int index, String what, long value, long chunkSize)
-      throws IOException {
-    if (value != 0 && (value < SIZE || value >= chunkSize)) {
+  private static int offsetInChunk(
+      int index, String what, long value, long chunkSize, int headerSize) throws IOException {
+    if (value != 0 && (value < headerSize || value >= chunkSize)) {
       throw new IOException(
           "Chunk "
               + index
@@ -228,6 +382,11 @@ public final class ChunkHeader {
         + compressed
         + ", fileState="
         + fileState
+        + (isNative
+            ? ", native, writerId=0x"
+                + Long.toHexString(writerId)
+                + (streaming ? ", streaming" + (streamingComplete ? "" : " (incomplete)") : "")
+            : "")
         + '}';
   }
 }

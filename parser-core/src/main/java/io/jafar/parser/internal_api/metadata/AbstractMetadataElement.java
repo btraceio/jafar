@@ -160,6 +160,15 @@ public abstract class AbstractMetadataElement {
    *
    * @return the full name of the element
    */
+  /**
+   * Replaces the element's name; for a native chunk's type whose VIREL name stands for a JFR one.
+   *
+   * @param name the new name
+   */
+  protected final void rename(String name) {
+    this.name = name;
+  }
+
   public String getName() {
     return name;
   }

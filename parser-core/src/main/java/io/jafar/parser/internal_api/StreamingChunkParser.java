@@ -1,6 +1,7 @@
 package io.jafar.parser.internal_api;
 
 import io.jafar.parser.api.ParserContext;
+import io.jafar.parser.api.VirelContainer;
 import io.jafar.parser.internal_api.metadata.MetadataEvent;
 import io.jafar.utils.CustomByteBuffer;
 import java.io.EOFException;
@@ -10,6 +11,7 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -136,9 +138,51 @@ public final class StreamingChunkParser implements AutoCloseable {
               + path
               + ")");
     }
+    if (VirelContainer.isContainer(path)) {
+      parse(
+          ByteBuffer.wrap(containerChunkStreams(VirelContainer.read(path), path.toString())),
+          listener);
+      return;
+    }
     try (RecordingStream stream = new RecordingStream(path, contextFactory.newContext())) {
       parse(stream, listener);
     }
+  }
+
+  /**
+   * The chunk streams of a VIREL container ({@code virel} and {@code jfr} payloads, VIREL spec
+   * §3.4.1), concatenated in stream id order into one chunk stream: chunks are self-contained, so
+   * the concatenation is a valid recording (spec §3.9). Only complete streams are read - an
+   * incomplete one is not byte-exact (spec §3.7) - and every stream left out is reported. Offsets
+   * the parser reports for a container's chunks are offsets in this concatenation.
+   *
+   * @throws IOException if the container holds no complete chunk stream
+   */
+  static byte[] containerChunkStreams(VirelContainer container, String name) throws IOException {
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    List<String> skipped = new ArrayList<>();
+    for (VirelContainer.Stream s : container.streams()) {
+      if (!container.chunkStreams().contains(s)) {
+        log.debug("VIREL container {}: {} is not a chunk stream; not parsed", name, s);
+        skipped.add(s.toString());
+        continue;
+      }
+      if (!s.complete()) {
+        log.warn("VIREL container {}: {} is incomplete; not parsed", name, s);
+        skipped.add(s.toString());
+        continue;
+      }
+      byte[] bytes = s.decodedBytes();
+      out.write(bytes, 0, bytes.length);
+    }
+    if (out.size() == 0) {
+      throw new IOException(
+          "VIREL container "
+              + name
+              + " holds no complete virel or jfr stream"
+              + (skipped.isEmpty() ? "" : ": " + String.join("; ", skipped)));
+    }
+    return out.toByteArray();
   }
 
   /**
@@ -154,8 +198,14 @@ public final class StreamingChunkParser implements AutoCloseable {
     if (closed) {
       throw new IOException("Parser is closed");
     }
-    byte[] magic = new byte[Math.min(4, buffer.remaining())];
+    byte[] magic = new byte[Math.min(8, buffer.remaining())];
     buffer.duplicate().get(magic);
+    if (VirelContainer.isContainer(magic, magic.length)) {
+      byte[] all = new byte[buffer.remaining()];
+      buffer.duplicate().get(all);
+      buffer =
+          ByteBuffer.wrap(containerChunkStreams(VirelContainer.read(all, all.length), "buffer"));
+    }
     CompressionDetector.Format fmt = CompressionDetector.detect(magic, magic.length);
     if (fmt != CompressionDetector.Format.NONE) {
       throw new IOException(
@@ -197,12 +247,33 @@ public final class StreamingChunkParser implements AutoCloseable {
     if (closed) {
       throw new IOException("Parser is closed");
     }
+    java.io.BufferedInputStream buffered = new java.io.BufferedInputStream(inputStream, 8);
+    buffered.mark(8);
+    byte[] head = new byte[8];
+    int headLength = readFully(buffered, head, 0, 8);
+    buffered.reset();
+    if (VirelContainer.isContainer(head, headLength)) {
+      // A container is read whole: its streams' records may interleave, and only complete
+      // streams are parsed (VIREL spec §3.7).
+      java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
+      byte[] buf = new byte[1 << 16];
+      int got;
+      while ((got = buffered.read(buf)) > 0) {
+        all.write(buf, 0, got);
+      }
+      byte[] bytes = all.toByteArray();
+      inputStream =
+          new java.io.ByteArrayInputStream(
+              containerChunkStreams(VirelContainer.read(bytes, bytes.length), "stream"));
+    } else {
+      inputStream = buffered;
+    }
     ParserContext recordingContext = contextFactory.newContext();
     try {
       listener.onRecordingStart(recordingContext);
       int chunkCounter = 1;
       long chunkOffset = 0;
-      byte[] headerBytes = new byte[68];
+      byte[] headerBytes = new byte[ChunkHeader.NATIVE_SIZE];
       while (true) {
         // The end of the stream before a chunk's first byte ends the recording; anywhere else in
         // the chunk it is an error. (available() cannot tell: a pipe or socket returns 0 while it
@@ -215,31 +286,63 @@ public final class StreamingChunkParser implements AutoCloseable {
         if (readFully(inputStream, headerBytes, 1, 3) < 3) {
           throw new IOException("Unexpected EOF while reading JFR magic of chunk " + chunkCounter);
         }
-        // Validate the JFR magic (FLR\0, LE-assembled = 0x00524C46)
+        // Validate the magic: JFR (FLR\0, LE-assembled = 0x00524C46) or VIREL native (VIRL,
+        // LE-assembled = 0x4C524956), whose header is 76 bytes rather than 68
         int magic =
             (headerBytes[0] & 0xFF)
                 | ((headerBytes[1] & 0xFF) << 8)
                 | ((headerBytes[2] & 0xFF) << 16)
                 | ((headerBytes[3] & 0xFF) << 24);
-        if (magic != 0x00524C46) {
+        boolean nativeChunk = magic == 0x4C524956;
+        if (magic != 0x00524C46 && !nativeChunk) {
           throw new IOException(
               "Invalid JFR Magic Number in chunk "
                   + chunkCounter
                   + ": 0x"
                   + Integer.toHexString(magic));
         }
-        // The rest of ChunkHeader's 68-byte extent
-        if (readFully(inputStream, headerBytes, 4, 64) < 64) {
+        int headerLength = nativeChunk ? ChunkHeader.NATIVE_SIZE : ChunkHeader.SIZE;
+        // The rest of ChunkHeader's extent
+        if (readFully(inputStream, headerBytes, 4, headerLength - 4) < headerLength - 4) {
           throw new IOException("Unexpected EOF while reading the header of chunk " + chunkCounter);
+        }
+        byte[] streamingChunk = null;
+        if (nativeChunk && isStreamingHeader(headerBytes)) {
+          // A streaming VIREL chunk declares no size: read its events through END_OF_PARTITION
+          // (VIREL spec §3.9.6), then parse the header again over the whole chunk to learn it.
+          streamingChunk = readStreamingChunk(inputStream, headerBytes, headerLength);
         }
 
         // Parse the header; use wrap() so nativeOrder=false matches the file-mapped path
+        byte[] parsedBytes =
+            streamingChunk != null ? streamingChunk : Arrays.copyOf(headerBytes, headerLength);
         RecordingStream headerStream =
             new RecordingStream(
-                new BufferedRecordingStreamReader(CustomByteBuffer.wrap(headerBytes)),
+                new BufferedRecordingStreamReader(CustomByteBuffer.wrap(parsedBytes)),
                 contextFactory.newContext(recordingContext, chunkCounter));
         ChunkHeader parsedHeader = new ChunkHeader(headerStream, chunkCounter, chunkOffset);
         int headerSize = (int) headerStream.position();
+        if (streamingChunk != null) {
+          if (!parsedHeader.streamingComplete) {
+            // The stream ended inside the chunk: the producer is still writing it, or it was cut
+            // off. As for a file, the chunks before it are read and this one is not.
+            reportUnfinished(parsedHeader, streamingChunk.length);
+            listener.onUnfinishedChunk(recordingContext, parsedHeader);
+            return;
+          }
+          RecordingStream chunkStream =
+              new RecordingStream(
+                  new BufferedRecordingStreamReader(CustomByteBuffer.wrap(streamingChunk)),
+                  contextFactory.newContext(recordingContext, chunkCounter));
+          try {
+            processChunk(chunkStream, parsedHeader, listener, headerSize);
+          } finally {
+            chunkStream.close();
+          }
+          chunkOffset += parsedHeader.size;
+          chunkCounter++;
+          continue;
+        }
 
         // Build chunkData = header bytes + payload, then hand it to processChunk
         int totalSize = parsedHeader.size;
@@ -292,6 +395,77 @@ public final class StreamingChunkParser implements AutoCloseable {
       }
     } finally {
       listener.onRecordingEnd(recordingContext);
+    }
+  }
+
+  /**
+   * Whether a VIREL native header (76 bytes in {@code header}) is in the streaming state: STREAMING
+   * flag set and size 0 (VIREL spec §3.9.6).
+   */
+  private static boolean isStreamingHeader(byte[] header) {
+    long size = 0;
+    for (int i = 8; i < 16; i++) {
+      size = (size << 8) | (header[i] & 0xFF);
+    }
+    return size == 0 && (header[67] & 0x04) != 0;
+  }
+
+  /**
+   * Reads a streaming VIREL chunk from {@code in}: its header, already read, then its size-prefixed
+   * events through END_OF_PARTITION or the end of the stream, whichever comes first.
+   */
+  private static byte[] readStreamingChunk(InputStream in, byte[] header, int headerLength)
+      throws IOException {
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(1 << 16);
+    out.write(header, 0, headerLength);
+    byte[] varint = new byte[9];
+    while (true) {
+      // event = size:varint (counting itself), typeId:varint, ...
+      int n = 0;
+      long size = 0;
+      int b;
+      do {
+        b = in.read();
+        if (b < 0) {
+          out.write(varint, 0, n);
+          return out.toByteArray(); // the stream ends inside the chunk
+        }
+        varint[n] = (byte) b;
+        size |= (n == 8 ? (long) (b & 0xFF) : (long) (b & 0x7F)) << (7 * n);
+        n++;
+      } while (n < 9 && (b & 0x80) != 0);
+      out.write(varint, 0, n);
+      if (size <= n || size > Integer.MAX_VALUE - out.size()) {
+        return out.toByteArray(); // not an event: ChunkHeader reports the chunk as unterminated
+      }
+      int rest = (int) size - n;
+      byte[] body = new byte[Math.min(rest, CHUNK_READ_STEP)];
+      int left = rest;
+      long type = -1;
+      long typeValue = 0;
+      int typeShift = 0;
+      while (left > 0) {
+        int want = Math.min(left, body.length);
+        int got = readFully(in, body, 0, want);
+        if (type == -1 && got > 0) {
+          for (int i = 0; i < got; i++) {
+            typeValue |= (long) (body[i] & 0x7F) << typeShift;
+            typeShift += 7;
+            if ((body[i] & 0x80) == 0) {
+              type = typeValue;
+              break;
+            }
+          }
+        }
+        out.write(body, 0, got);
+        left -= got;
+        if (got < want) {
+          return out.toByteArray(); // the stream ends inside the event
+        }
+      }
+      if (type == ChunkHeader.END_OF_PARTITION) {
+        return out.toByteArray();
+      }
     }
   }
 
@@ -378,6 +552,7 @@ public final class StreamingChunkParser implements AutoCloseable {
       throws IOException {
     int chunkCounter = chunkHeader.order;
     ParserContext chunkContext = chunkStream.getContext();
+    chunkContext.setNativeChunk(chunkHeader.isNative);
     try {
       // Skip empty chunks with no payload beyond the header
       if (chunkHeader.size <= headerSize) {
@@ -395,7 +570,10 @@ public final class StreamingChunkParser implements AutoCloseable {
       // A chunk with a payload has its metadata and at least one checkpoint; the header of one
       // that was never finished still carries zeros. Following a zero offset would decode the
       // chunk header itself as an event.
-      if (chunkHeader.metaOffset == 0 || chunkHeader.cpOffset == 0) {
+      // A VIREL native chunk need not carry any state snapshot: one without pools has no last
+      // state snapshot offset (VIREL spec §3.9.6, "0 if none").
+      boolean needsCheckpoint = !chunkHeader.isNative;
+      if (chunkHeader.metaOffset == 0 || (needsCheckpoint && chunkHeader.cpOffset == 0)) {
         throw new IOException(
             "Chunk "
                 + chunkCounter
@@ -409,7 +587,9 @@ public final class StreamingChunkParser implements AutoCloseable {
         listener.onChunkEnd(chunkContext, chunkCounter, true);
         return;
       }
-      if (!readConstantPool(chunkStream, chunkHeader, listener)) {
+      if (chunkHeader.cpOffset == 0) {
+        chunkContext.onConstantPoolsReady();
+      } else if (!readConstantPool(chunkStream, chunkHeader, listener)) {
         log.debug("'onCheckpoint' returned false. Skipping the rest of the chunk {}", chunkCounter);
         listener.onChunkEnd(chunkContext, chunkCounter, true);
         return;
@@ -652,7 +832,7 @@ public final class StreamingChunkParser implements AutoCloseable {
       throws IOException {
     stream.mark();
     stream.position(header.metaOffset);
-    MetadataEvent m = new MetadataEvent(stream, forceConstantPools);
+    MetadataEvent m = new MetadataEvent(stream, forceConstantPools, header.isNative);
 
     ParserContext ctx = stream.getContext();
     contextFactory.onChunkMetadata(ctx, header);

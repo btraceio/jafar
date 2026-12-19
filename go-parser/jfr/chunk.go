@@ -13,6 +13,27 @@ const chunkHeaderSize = 68
 // magicBE is "FLR\0" read as a big-endian 32 bit integer.
 const magicBE int32 = 0x464C5200
 
+// VIREL native chunks (https://github.com/btraceio/virel,
+// doc/TraceContainerFormat.md §3.9) keep the JFR header layout of offsets 4..67
+// under the magic "VIRL" and add a 64-bit writer id. Same constants as the Java
+// parser's ChunkHeader.
+const (
+	// magicVIRL is "VIRL" read as a big-endian 32 bit integer.
+	magicVIRL int32 = 0x5649524C
+	// nativeHeaderSize is the size of a VIREL native chunk header: the 68 JFR
+	// bytes and the writer id (spec §3.9.2).
+	nativeHeaderSize = 76
+	// nativeMajor is the native major this parser implements: 0, the VIREL draft.
+	nativeMajor = 0
+	// nativeSignature is bit 7 of the flags' high byte at offset 66 (§3.9.2).
+	nativeSignature = 0x80
+	// flagStreaming is bit 2 of the flags' low byte at offset 67 (§3.9.6).
+	flagStreaming = 0x04
+	// endOfPartition is the registered event type id that ends a streaming
+	// chunk (§4.4).
+	endOfPartition = 8
+)
+
 // ChunkHeader describes a single chunk of a JFR recording.
 //
 // Offsets are relative to the start of the chunk, matching the on-disk
@@ -41,8 +62,40 @@ type ChunkHeader struct {
 	// Frequency is the number of ticks per second.
 	Frequency int64
 	// Features carries the chunk feature flags. Bit 0 selects the compressed
-	// (varint) integer encoding, which every JVM-written recording uses.
+	// (varint) integer encoding, which every JVM-written recording uses. In a
+	// VIREL native chunk the low 16 bits are the native flags instead.
 	Features int32
+	// Native reports a VIREL native chunk ("VIRL") rather than a JFR chunk.
+	Native bool
+	// WriterID is the writer id of a VIREL native chunk (0 = unspecified); 0
+	// for a JFR chunk.
+	WriterID int64
+	// Streaming reports a VIREL native chunk whose header is in the streaming
+	// state: it declares size 0, and Size is the extent found by walking its
+	// events through END_OF_PARTITION (spec §3.9.6).
+	Streaming bool
+	// StreamingComplete reports whether a streaming chunk ended with its
+	// END_OF_PARTITION event. Always true for finalized and JFR chunks.
+	StreamingComplete bool
+}
+
+// HeaderSize returns the size of the chunk header: 76 bytes for a VIREL native
+// chunk, 68 for a JFR chunk.
+func (h *ChunkHeader) HeaderSize() int {
+	if h.Native {
+		return nativeHeaderSize
+	}
+	return chunkHeaderSize
+}
+
+// tickOrigin is the tick value that corresponds to StartNanos. JFR ticks are
+// absolute on the producer's counter, so it is StartTicks; VIREL native ticks
+// are chunk-relative, so it is 0 (spec §4.2).
+func (h *ChunkHeader) tickOrigin() int64 {
+	if h.Native {
+		return 0
+	}
+	return h.StartTicks
 }
 
 // featureCompressedInts is the chunk feature flag selecting varint encoded
@@ -59,7 +112,16 @@ func (h *ChunkHeader) FileState() int { return int(uint32(h.Features) >> 24) }
 // chunk still being written: no duration yet (async-profiler's placeholder
 // header writes 0 until it finishes the chunk) or a non-zero FileState (the
 // JVM's). The mark alone decides nothing; see isUnfinishedTail.
-func (h *ChunkHeader) MarkedUnfinished() bool { return h.Duration == 0 || h.FileState() != 0 }
+//
+// A finalized VIREL native chunk may leave its duration 0 (unknown, spec
+// §3.9.6), so for one only a non-zero FileState and a streaming chunk without
+// its END_OF_PARTITION terminator mark it as still being written.
+func (h *ChunkHeader) MarkedUnfinished() bool {
+	if h.Native {
+		return h.FileState() != 0 || !h.StreamingComplete
+	}
+	return h.Duration == 0 || h.FileState() != 0
+}
 
 // isUnfinishedTail reports whether this is an unfinished last chunk that a
 // reader skips instead of rejecting: it is MarkedUnfinished, and either
@@ -73,28 +135,47 @@ func (h *ChunkHeader) isUnfinishedTail(left int64) bool {
 	if !h.MarkedUnfinished() {
 		return false
 	}
+	if h.Native {
+		return h.Size > left || (!h.StreamingComplete && h.Size == left)
+	}
 	return h.Size > left || (h.Size > chunkHeaderSize && (h.MetadataOffset == 0 || h.ConstantPoolOffset == 0) && h.Size == left)
 }
 
 // CompressedInts reports whether the chunk encodes integers as varints.
-func (h *ChunkHeader) CompressedInts() bool { return h.Features&featureCompressedInts != 0 }
-
-func (h *ChunkHeader) String() string {
-	return fmt.Sprintf("ChunkHeader{order=%d, offset=%d, version=%d.%d, size=%d, cpOffset=%d, metaOffset=%d, startNanos=%d, duration=%d, startTicks=%d, frequency=%d, compressedInts=%t}",
-		h.Order, h.Offset, h.Major, h.Minor, h.Size, h.ConstantPoolOffset, h.MetadataOffset,
-		h.StartNanos, h.Duration, h.StartTicks, h.Frequency, h.CompressedInts())
+// The varint regime is mandatory in a VIREL native chunk (spec §3.9.2).
+func (h *ChunkHeader) CompressedInts() bool {
+	return h.Native || h.Features&featureCompressedInts != 0
 }
 
-// readChunkHeader decodes a chunk header at the reader's current position.
+func (h *ChunkHeader) String() string {
+	native := ""
+	if h.Native {
+		native = fmt.Sprintf(", native, writerId=0x%x", uint64(h.WriterID))
+		if h.Streaming {
+			native += ", streaming"
+			if !h.StreamingComplete {
+				native += " (incomplete)"
+			}
+		}
+	}
+	return fmt.Sprintf("ChunkHeader{order=%d, offset=%d, version=%d.%d, size=%d, cpOffset=%d, metaOffset=%d, startNanos=%d, duration=%d, startTicks=%d, frequency=%d, compressedInts=%t%s}",
+		h.Order, h.Offset, h.Major, h.Minor, h.Size, h.ConstantPoolOffset, h.MetadataOffset,
+		h.StartNanos, h.Duration, h.StartTicks, h.Frequency, h.CompressedInts(), native)
+}
+
+// readChunkHeader decodes a chunk header at the start of the reader, whose data
+// runs from the chunk's first byte to the end of the recording (a streaming
+// VIREL chunk's extent is found by walking its events).
 func readChunkHeader(r *reader, index int, offset int64) (*ChunkHeader, error) {
-	h := &ChunkHeader{Order: index, Offset: offset}
+	h := &ChunkHeader{Order: index, Offset: offset, StreamingComplete: true}
 	magic := r.readInt32()
 	if r.err != nil {
 		return nil, r.err
 	}
-	if magic != magicBE {
+	if magic != magicBE && magic != magicVIRL {
 		return nil, fmt.Errorf("invalid JFR magic number: 0x%08x at offset %d", uint32(magic), offset)
 	}
+	h.Native = magic == magicVIRL
 	h.Major = r.readInt16()
 	h.Minor = r.readInt16()
 	h.Size = r.readInt64()
@@ -105,16 +186,80 @@ func readChunkHeader(r *reader, index int, offset int64) (*ChunkHeader, error) {
 	h.StartTicks = r.readInt64()
 	h.Frequency = r.readInt64()
 	h.Features = r.readInt32()
+	if h.Native {
+		flagsHigh := (h.Features >> 8) & 0xFF
+		flagsLow := h.Features & 0xFF
+		// A VIRL chunk without the signature, or of a native major this parser
+		// does not implement, is foreign (spec §3.9.5): it must not be read by
+		// these rules.
+		if flagsHigh&nativeSignature == 0 || h.Major != nativeMajor {
+			unsigned := ""
+			if flagsHigh&nativeSignature == 0 {
+				unsigned = " without the native signature"
+			}
+			return nil, fmt.Errorf("chunk %d at offset %d is a VIREL chunk of native major %d%s; only native major %d is supported",
+				index, offset, h.Major, unsigned, nativeMajor)
+		}
+		h.WriterID = r.readInt64()
+		if r.err != nil {
+			return nil, r.err
+		}
+		h.Streaming = flagsLow&flagStreaming != 0 && h.Size == 0
+		if h.Streaming {
+			// A streaming chunk's header is never patched: its extent and its
+			// last state snapshot are found by walking its size-prefixed events
+			// through END_OF_PARTITION (spec §3.9.6). A non-zero size is
+			// authoritative even while the flag is still set.
+			extent, terminated, lastSnapshot := walkStreamingChunk(r.data)
+			h.Size = extent
+			h.StreamingComplete = terminated
+			if h.ConstantPoolOffset == 0 {
+				h.ConstantPoolOffset = lastSnapshot
+			}
+		}
+	}
 	if r.err != nil {
 		return nil, r.err
 	}
-	if h.Size < chunkHeaderSize {
-		return nil, fmt.Errorf("chunk %d: size %d is smaller than the chunk header (%d bytes)", index, h.Size, chunkHeaderSize)
+	if headerSize := int64(h.HeaderSize()); h.Size < headerSize {
+		return nil, fmt.Errorf("chunk %d: size %d is smaller than the chunk header (%d bytes)", index, h.Size, headerSize)
 	}
 	if h.Frequency <= 0 {
 		return nil, fmt.Errorf("chunk %d: invalid tick frequency %d", index, h.Frequency)
 	}
 	return h, nil
+}
+
+// walkStreamingChunk walks a streaming chunk's events from the end of its header
+// through its END_OF_PARTITION event. data runs from the chunk's first byte to
+// the end of the recording. It returns the chunk's extent, whether
+// END_OF_PARTITION was found and the chunk-relative offset of the last state
+// snapshot (0 if none). An unterminated chunk runs to the end of the data
+// (spec §3.9.6): a torn last event is part of it, not the start of another
+// chunk. Same walk as the Java parser's ChunkHeader.walkStreamingChunk.
+func walkStreamingChunk(data []byte) (extent int64, terminated bool, lastSnapshot int64) {
+	r := newReader(data)
+	end := int64(len(data))
+	pos := int64(nativeHeaderSize)
+	for pos < end {
+		r.seek(int(pos))
+		size := r.readVarint()
+		if r.err != nil || size <= 0 || size > end-pos {
+			break // a torn or incomplete event at the end of the data
+		}
+		typeID := r.readVarint()
+		if r.err != nil {
+			break
+		}
+		if typeID == 1 {
+			lastSnapshot = pos
+		}
+		pos += size
+		if typeID == endOfPartition {
+			return pos, true, lastSnapshot
+		}
+	}
+	return end, false, lastSnapshot
 }
 
 // ChunkInfo exposes the timing information of a chunk and converts the
@@ -132,7 +277,7 @@ func newChunkInfo(h *ChunkHeader) *ChunkInfo {
 	return &ChunkInfo{
 		Header:       h,
 		startNanos:   h.StartNanos,
-		startTicks:   h.StartTicks,
+		startTicks:   h.tickOrigin(),
 		nanosPerTick: 1e9 / float64(h.Frequency),
 	}
 }
