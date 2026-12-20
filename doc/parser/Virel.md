@@ -125,6 +125,12 @@ missing. A container with no readable chunk stream is an error that lists its st
 stream that holds no chunk (one ended before its first chunk) is readable: a container with only
 such streams is an empty recording, with no events.
 
+## Writing
+
+[`virel-writer-java/`](../../virel-writer-java/README.md) (`io.btrace:jafar-virel-writer`) writes
+native chunks, finalized or streaming, to a file, an output stream or memory, optionally in a
+container.
+
 ## Limits
 
 * `zstd` content encoding is not supported: such a stream is skipped.

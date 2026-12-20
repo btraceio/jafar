@@ -107,6 +107,13 @@ cargo test --features std   # byte-level format tests
 
 See `virel-writer/README.md`.
 
+## VIREL writer (Java) Commands
+`virel-writer-java/` is a Gradle module (published as `io.btrace:jafar-virel-writer`). Its tests
+write every output shape and read it back with parser-core:
+```bash
+./gradlew :virel-writer-java:test
+```
+
 ## Go parser Commands
 The `go-parser/` directory is a standalone Go module and is deliberately kept out of the Gradle
 build; `./gradlew build` neither builds nor tests it.

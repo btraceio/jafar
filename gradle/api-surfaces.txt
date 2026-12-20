@@ -45,6 +45,11 @@
 #
 # A surface whose project is absent at its baseline tag is refused by
 # scripts/api-baseline.sh (exit 1 naming the project and the tag).
+# Pending: io.btrace:jafar-virel-writer (:virel-writer-java, core plane) has no released
+# baseline yet, and neither baseline kind works before one exists (maven: finds no artifact,
+# tag: dies on a project absent at the baseline tag). After the first core release that ships
+# it, add:
+#   virel-writer :virel-writer-java core maven:jafar-virel-writer pkg:io.jafar.virel
 parser :parser core maven:jafar-parser pkg:io.jafar.parser.api
 shell :shell-core shell maven:jafar-shell pkg:io.jafar.shell.backend,class:io.jafar.shell.core.Session
 mcp :jfr-mcp mcp maven:jafar-mcp,jfr-mcp pkg:io.jafar.mcp

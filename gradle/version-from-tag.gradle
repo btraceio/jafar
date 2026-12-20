@@ -11,7 +11,8 @@
 //   shell          vX.Y.Z                jafar-shell, jfr-shell-jdk, jfr-shell-jafar,
 //                                        the unified jafar-shell app, shell-core, hdump-*
 //   core           core/vX.Y.Z           jafar-parser (parser-core/parser-codegen),
-//                                        jafar-tools, jafar-gradle-plugin; also tags
+//                                        jafar-tools, jafar-virel-writer,
+//                                        jafar-gradle-plugin; also tags
 //                                        go-parser/vX.Y.Z at the same commit
 //   mcp            mcp/vX.Y.Z            jafar-mcp (the jfr-mcp module), and the jfr-mcp
 //                                        relocation POM
@@ -62,6 +63,7 @@ def planeByProject = [
     // core plane: parser + tools + the gradle plugin (whose included build names
     // its root project 'gradle-plugin')
     'parser': 'core', 'parser-core': 'core', 'parser-codegen': 'core', 'tools': 'core',
+    'virel-writer-java': 'core',
     'jafar-gradle-plugin': 'core', 'gradle-plugin': 'core',
     // mcp plane
     'jfr-mcp': 'mcp',

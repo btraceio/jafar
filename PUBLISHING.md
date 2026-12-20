@@ -103,6 +103,7 @@ The following artifacts are published to Maven Central under groupId `io.btrace`
 
 - `jafar-parser` - Core JFR parser library
 - `jafar-tools` - JFR manipulation tools
+- `jafar-virel-writer` - Writer for VIREL recordings
 - `jfr-shell` - Interactive CLI tool (shadow JAR with dependencies)
 - `jafar-gradle-plugin` - Gradle plugin for type generation
 

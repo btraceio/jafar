@@ -1,0 +1,59 @@
+plugins {
+    id 'java-library'
+    id 'com.vanniktech.maven.publish'
+}
+
+// Per-plane tag-derived version (see gradle/version-from-tag.gradle): released with the parser
+// on the core plane.
+apply from: rootProject.file('gradle/version-from-tag.gradle')
+
+def libraryName = "jafar-virel-writer"
+def component_version = project.hasProperty("jafar_version") ? project.jafar_version : project.version
+
+repositories {
+    mavenCentral()
+    mavenLocal()
+}
+
+java {
+    toolchain {
+        // Java 8 bytecode, no dependencies: embeddable in agents and old runtimes
+        languageVersion = JavaLanguageVersion.of(8)
+    }
+}
+
+dependencies {
+    // The writer's output is checked by reading it back with the parser.
+    testImplementation project(':parser-core')
+    testImplementation 'org.junit.jupiter:junit-jupiter-api:5.10.2'
+    testImplementation 'org.junit.jupiter:junit-jupiter-params:5.10.2'
+    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
+    testRuntimeOnly 'org.slf4j:slf4j-simple:2.0.5'
+}
+
+// Tests compile and run on Java 21 (main sources target Java 8), as in parser-core
+def j21CompilerProvider = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(21) }
+tasks.named('compileTestJava').configure { JavaCompile t ->
+    t.javaCompiler.set(j21CompilerProvider)
+}
+def j21LauncherProvider = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+
+test {
+    javaLauncher.set(j21LauncherProvider)
+    useJUnitPlatform()
+    // anEventOverTheSizeLimitIsDropped holds a 256 MiB event and the buffer it grows
+    maxHeapSize = '1g'
+}
+
+group = 'io.btrace'
+version = component_version
+description = 'Writer for VIREL recordings (native chunks and containers)'
+
+mavenPublishing {
+    coordinates('io.btrace', libraryName, version.toString())
+    pom {
+        // the root build names POMs after the project; this one is published as jafar-virel-writer
+        name = libraryName
+    }
+}

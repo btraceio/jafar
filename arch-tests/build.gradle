@@ -51,7 +51,9 @@ dependencies {
 // doc/agents/Gates.md.
 // ---------------------------------------------------------------------------
 def parserPlane = ['parser-core', 'parser-codegen']
-def parserModules = parserPlane + ['hdump-parser', 'pprof-parser', 'otlp-parser']
+// The library layer: parsers, and virel-writer-java (a writer with no dependencies, held to the
+// same rules: it must not depend on a consumer)
+def parserModules = parserPlane + ['hdump-parser', 'pprof-parser', 'otlp-parser', 'virel-writer-java']
 def shellCore = ['shell-core']
 def consumers = [
     'jfr-shell', 'jfr-shell-jafar', 'jfr-shell-jdk', 'jfr-shell-tck', 'jfr-mcp',

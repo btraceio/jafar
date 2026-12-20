@@ -6,11 +6,13 @@ on:
       - 'main'
     paths:
       - 'virel-writer/**'
+      - 'virel-writer-java/src/test/resources/rust-demo/**'
       - 'go-parser/**'
       - '.github/workflows/virel-writer.yml'
   pull_request:
     paths:
       - 'virel-writer/**'
+      - 'virel-writer-java/src/test/resources/rust-demo/**'
       - 'go-parser/**'
       - '.github/workflows/virel-writer.yml'
   workflow_dispatch:
@@ -48,3 +50,8 @@ jobs:
         run: |
           (cd check && test -z "$(gofmt -l .)" && go vet ./...)
           ./scripts/check.sh
+      - name: The Java writer's parity fixtures are what the Rust demo writes
+        run: |
+          for f in fin.virl stream.virl mem.virl cont.virc; do
+            cmp target/check/out/$f ../virel-writer-java/src/test/resources/rust-demo/$f
+          done

@@ -11,7 +11,7 @@ parser-only change re-ships ~1 MiB and does not re-publish the shell or the LLM 
 | Plane | Tag | Publishes | Cost |
 |---|---|---|---|
 | shell | `vX.Y.Z` | `jafar-shell` (fat jar; the `jafar-shell` module builds it, the `jfr-shell` module publishes it), `jfr-shell-jdk`, `jfr-shell-jafar` | ~18 MiB |
-| core | `core/vX.Y.Z` | `jafar-parser` (+parser-core/codegen), `jafar-tools`, `jafar-gradle-plugin`; tags `go-parser/vX.Y.Z` | ~1 MiB |
+| core | `core/vX.Y.Z` | `jafar-parser` (+parser-core/codegen), `jafar-tools`, `jafar-gradle-plugin`, `jafar-virel-writer`; tags `go-parser/vX.Y.Z` | ~1 MiB |
 | mcp | `mcp/vX.Y.Z` | `jafar-mcp` (fat jar; the `jfr-mcp` module publishes it), and `jfr-mcp`, a POM that relocates the former coordinates to it | ~14 MiB |
 | llm-anthropic | `llm-anthropic/vX.Y.Z` | `llm-anthropic` | ~29 MiB |
 | llm-openai | `llm-openai/vX.Y.Z` | `llm-openai` | ~0.1 MiB |
@@ -155,7 +155,8 @@ plane-gated steps run, e.g. for the core plane:
 
 ```bash
 SONATYPE_USERNAME=xxx SONATYPE_PASSWORD=xxx \
-  ./gradlew :parser:shadowJar :parser:publishAllPublicationsToMavenCentralRepository \
+  ./gradlew :virel-writer-java:publishAllPublicationsToMavenCentralRepository \
+            :parser:shadowJar :parser:publishAllPublicationsToMavenCentralRepository \
             :tools:shadowJar :tools:publishAllPublicationsToMavenCentralRepository
 # gradle plugin (also core plane):
 cd jafar-gradle-plugin && ./gradlew publishAllPublicationsToMavenCentralRepository
