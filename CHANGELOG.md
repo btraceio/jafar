@@ -130,6 +130,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `select()` that drops `duration`; it failed with "field 'duration' not found".
 
 ### Added
+- **VIREL writer (`virel-writer/`).** A Rust `no_std` library with a C ABI that writes VIREL
+  native chunks, finalized or streaming, to a file descriptor, a memory region or callbacks,
+  optionally in a VIRC container (one DATA record per chunk that fits the buffer, RESYNC on each
+  chunk start, a MANIFEST before END). No allocation; 30 KB of `.text` in a shared library
+  (measured); for JVMTI agents and other native producers. The C ABI checks its contract:
+  overlapping buffers, calls on a failed or copied writer, re-entry from a sink callback,
+  undeclared or duplicate type ids, bootstrap or reserved type ids (spec §5.3), values outside
+  an event. A failed `virel_end_chunk` or `virel_writer_close` can be retried: no record follows
+  END_OF_PARTITION, it is written once, and a container's MANIFEST and END are still written.
+  Closing marks the last finalized chunk FINAL-CHUNK. Standalone crate, outside the
+  Gradle build; CI reads its output back with the Go parser. See `virel-writer/README.md`.
 - **VIREL recordings.** The parsers read [VIREL](https://github.com/btraceio/virel) native chunk
   streams (`.virl`, magic `VIRL`: 76-byte header, streaming chunks ended by `END_OF_PARTITION`,
   chunk-relative ticks, `BYTES` strings, state-snapshot flags) and VIREL containers (`.virc`), whose
