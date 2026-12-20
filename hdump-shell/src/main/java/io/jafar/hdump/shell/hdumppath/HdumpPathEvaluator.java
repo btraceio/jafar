@@ -155,8 +155,8 @@ public final class HdumpPathEvaluator {
 
   /**
    * Builds the single {@code stats(field)} result row. Shared by the in-memory and the streaming
-   * paths so both name the columns the same way. With no numeric value, {@code min}/{@code max} are
-   * {@code null} rather than {@code ±Infinity}.
+   * paths so both name the columns the same way. With no numeric value, {@code min}/{@code max}/
+   * {@code avg} are {@code null} rather than {@code ±Infinity} (and {@code 0.0} for the average).
    */
   private static Map<String, Object> statsRow(
       String field, long count, double sum, double min, double max) {
@@ -167,7 +167,8 @@ public final class HdumpPathEvaluator {
     row.put(isMemory ? field + "_sum" : "sum", sum);
     row.put(isMemory ? field + "_min" : "min", count > 0 ? min : null);
     row.put(isMemory ? field + "_max" : "max", count > 0 ? max : null);
-    row.put(isMemory ? field + "_avg" : "avg", count > 0 ? sum / count : 0.0);
+    // null with no value, as min/max (and avg in the JFR, pprof and OTLP shells): it was 0.0
+    row.put(isMemory ? field + "_avg" : "avg", count > 0 ? sum / count : null);
     return row;
   }
 

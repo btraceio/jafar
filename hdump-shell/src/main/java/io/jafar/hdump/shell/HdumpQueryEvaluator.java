@@ -110,7 +110,10 @@ public final class HdumpQueryEvaluator implements QueryEvaluator {
           "groupBy(field, agg=count|sum|avg|min|max, value=expr) - Group and aggregate (expr supports +,-,*,/)";
       case "count" -> "count - Count total results";
       case "sum" -> "sum(field) - Sum numeric field values";
-      case "stats" -> "stats(field) - Get statistics (min, max, avg, sum, count)";
+      case "stats" ->
+          "stats(field) - One row: count, sum, min, max, avg; a memory field (shallow, retained,"
+              + " ...size) names them count, <field>_sum, <field>_min, ... (with no value:"
+              + " count and sum 0, min/max/avg null)";
       case "sortby", "sort", "orderby", "order" -> "sortBy(field [asc|desc], ...) - Sort results";
       case "head" -> "head(n) - Take first N results";
       case "tail" -> "tail(n) - Take last N results";

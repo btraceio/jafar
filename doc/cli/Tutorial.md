@@ -386,9 +386,9 @@ jfr> events/jdk.FileRead[path~"/tmp/.*"]/bytesRead | stats()
 
 # Quantiles
 jfr> events/jdk.FileRead/bytesRead | quantiles(0.5, 0.9, 0.99)
-| p50   | p90     | p99      |
-+-------+---------+----------+
-| 4096  | 102400  | 1048576  |
+| count | p50   | p90     | p99      |
++-------+-------+---------+----------+
+| 5432  | 4096  | 102400  | 1048576  |
 
 # Sketch (combined stats + quantiles)
 jfr> events/jdk.FileRead/bytesRead | sketch()

@@ -48,19 +48,23 @@ final class RowOps {
     return List.of(row);
   }
 
+  /**
+   * {@code {sum, count}} over the numeric values, as the streamed {@code sum()} answers
+   * (Aggregations.aggregateSum) and JFRPath.md documents: {@code count} is the number of values
+   * summed.
+   */
   static List<Map<String, Object>> applySum(List<Map<String, Object>> rows, List<String> path) {
     double sum = 0;
-    String key = path.isEmpty() ? "value" : String.join("/", path);
+    long count = 0;
     for (Map<String, Object> row : rows) {
       Object val =
           path.isEmpty() ? row.values().iterator().next() : Values.get(row, path.toArray());
       if (val instanceof Number num) {
         sum += num.doubleValue();
+        count++;
       }
     }
-    Map<String, Object> result = new HashMap<>();
-    result.put("sum(" + key + ")", sum);
-    return List.of(result);
+    return List.of(Aggregations.sumRow(sum, count));
   }
 
   static List<Map<String, Object>> applyStats(List<Map<String, Object>> rows, List<String> path) {
@@ -157,10 +161,7 @@ final class RowOps {
 
     List<Map<String, Object>> result = new ArrayList<>();
     for (var entry : groups.entrySet()) {
-      Map<String, Object> out = new LinkedHashMap<>();
-      out.put("key", entry.getKey());
-      out.put(aggFunc, entry.getValue().getResult());
-      result.add(out);
+      result.add(groupRow(entry.getKey(), aggFunc, entry.getValue().getResult()));
     }
 
     // Sort results if sortBy is specified
@@ -169,6 +170,18 @@ final class RowOps {
     }
 
     return result;
+  }
+
+  /**
+   * One {@code groupBy} result row, {@code key} then the aggregate, as JFRPath.md documents it.
+   * Both routes build their rows here: the streamed one used a {@code HashMap}, which printed
+   * {@code count} before {@code key}.
+   */
+  static Map<String, Object> groupRow(Object key, String aggFunc, Object result) {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("key", key);
+    row.put(aggFunc, result);
+    return row;
   }
 
   /**
@@ -256,9 +269,10 @@ final class RowOps {
 
   /** {@code stats()} and the p50/p90/p99 {@code quantiles()} of the rows, in one row. */
   static List<Map<String, Object>> applySketch(List<Map<String, Object>> rows, List<String> path) {
-    Map<String, Object> out = new HashMap<>(applyStats(rows, path).get(0));
-    out.putAll(applyQuantiles(rows, path, List.of(0.5, 0.9, 0.99)).get(0));
-    return List.of(out);
+    return List.of(
+        Aggregations.sketchRow(
+            applyStats(rows, path).get(0),
+            applyQuantiles(rows, path, List.of(0.5, 0.9, 0.99)).get(0)));
   }
 
   static List<Map<String, Object>> applyQuantiles(
@@ -272,16 +286,7 @@ final class RowOps {
       }
     }
     Collections.sort(values);
-
-    Map<String, Object> result = new LinkedHashMap<>();
-    result.put("count", (long) values.size());
-    for (double q : qs) {
-      // null with no values, as Aggregations.aggregateQuantiles has it: NaN is no JSON (#305)
-      result.put(
-          Aggregations.pcol(q),
-          values.isEmpty() ? null : Aggregations.quantileNearestRank(values, q));
-    }
-    return List.of(result);
+    return List.of(Aggregations.quantileRow(values, qs));
   }
 
   static List<Map<String, Object>> applyLen(List<Map<String, Object>> rows, List<String> path) {
@@ -357,9 +362,7 @@ final class RowOps {
   }
 
   static List<Map<String, Object>> applyNumberTransform(
-      List<Map<String, Object>> rows,
-      List<String> path,
-      java.util.function.DoubleUnaryOperator transform) {
+      List<Map<String, Object>> rows, List<String> path, String opName) {
     List<Map<String, Object>> result = new ArrayList<>();
     String key = path.isEmpty() ? null : String.join("/", path);
     for (Map<String, Object> row : rows) {
@@ -367,7 +370,7 @@ final class RowOps {
       Object val =
           path.isEmpty() ? row.values().iterator().next() : Values.get(row, path.toArray());
       if (val instanceof Number num) {
-        double transformed = transform.applyAsDouble(num.doubleValue());
+        Number transformed = Aggregations.numberTransform(opName, num);
         if (key != null) {
           out.put(key, transformed);
         } else if (!row.isEmpty()) {
@@ -426,11 +429,16 @@ final class RowOps {
     return result;
   }
 
-  static List<Map<String, Object>> applyDistinct(List<Map<String, Object>> rows, String field) {
+  /**
+   * The first row for each value at {@code path}, in row order; with an empty path, the first of
+   * each set of equal rows.
+   */
+  static List<Map<String, Object>> applyDistinct(
+      List<Map<String, Object>> rows, List<String> path) {
     Set<Object> seen = new LinkedHashSet<>();
     List<Map<String, Object>> result = new ArrayList<>();
     for (Map<String, Object> row : rows) {
-      Object val = row.get(field);
+      Object val = path.isEmpty() ? row : Values.get(row, path.toArray());
       if (seen.add(val)) {
         result.add(row);
       }
@@ -464,49 +472,18 @@ final class RowOps {
     return List.of(resultMap);
   }
 
+  /** {@code timerange()} over rows: the streamed route's accumulator and answer. */
   static List<Map<String, Object>> applyTimeRange(
-      List<Map<String, Object>> rows, List<String> valuePath, List<String> durationPath) {
-    long minTicks = Long.MAX_VALUE;
-    long maxTicks = Long.MIN_VALUE;
-    long count = 0;
-    boolean hasDuration = durationPath != null && !durationPath.isEmpty();
-
+      List<Map<String, Object>> rows,
+      List<String> valuePath,
+      List<String> durationPath,
+      String format) {
+    Aggregations.TimeRangeAgg range = new Aggregations.TimeRangeAgg();
+    List<String> duration = durationPath == null ? List.of() : durationPath;
     for (Map<String, Object> row : rows) {
-      Object val = Values.get(row, valuePath.toArray());
-      if (val instanceof Number n) {
-        long ticks = n.longValue();
-        if (ticks < minTicks) minTicks = ticks;
-        long endTicks = ticks;
-        if (hasDuration) {
-          Object durVal = Values.get(row, durationPath.toArray());
-          if (durVal instanceof Number dn) {
-            endTicks = ticks + dn.longValue();
-          }
-        }
-        if (endTicks > maxTicks) maxTicks = endTicks;
-        count++;
-      }
+      range.offer(row, valuePath, duration);
     }
-
-    Map<String, Object> result = new LinkedHashMap<>();
-    result.put("count", count);
-    result.put("field", String.join("/", valuePath));
-
-    if (count == 0) {
-      result.put("minTicks", null);
-      result.put("maxTicks", null);
-      result.put("durationTicks", null);
-      result.put("note", "Time conversion unavailable for cached rows");
-    } else {
-      result.put("minTicks", minTicks);
-      result.put("maxTicks", maxTicks);
-      result.put("durationTicks", maxTicks - minTicks);
-      result.put(
-          "note",
-          "Time conversion unavailable for cached rows; use timerange() directly on events");
-    }
-
-    return List.of(result);
+    return List.of(Aggregations.timeRangeRow(range, valuePath, format));
   }
 
   // ---- Per-event pipeline subset for live streaming (tail) ----
@@ -570,10 +547,10 @@ final class RowOps {
       case JfrPath.LowercaseOp lo ->
           stringTransformEvent(row, lo.valuePath, s -> s.toLowerCase(java.util.Locale.ROOT));
       case JfrPath.TrimOp tr -> stringTransformEvent(row, tr.valuePath, String::trim);
-      case JfrPath.AbsOp ab -> numberTransformEvent(row, ab.valuePath, Math::abs);
-      case JfrPath.RoundOp ro -> numberTransformEvent(row, ro.valuePath, Math::round);
-      case JfrPath.FloorOp fl -> numberTransformEvent(row, fl.valuePath, Math::floor);
-      case JfrPath.CeilOp ce -> numberTransformEvent(row, ce.valuePath, Math::ceil);
+      case JfrPath.AbsOp ab -> numberTransformEvent(row, ab.valuePath, "abs");
+      case JfrPath.RoundOp ro -> numberTransformEvent(row, ro.valuePath, "round");
+      case JfrPath.FloorOp fl -> numberTransformEvent(row, fl.valuePath, "floor");
+      case JfrPath.CeilOp ce -> numberTransformEvent(row, ce.valuePath, "ceil");
       case JfrPath.FormatDurationOp fd -> {
         Object val = eventValue(row, fd.valuePath);
         if (val instanceof Number n) {
@@ -629,13 +606,13 @@ final class RowOps {
   }
 
   private static Map<String, Object> numberTransformEvent(
-      Map<String, Object> row, List<String> path, java.util.function.DoubleUnaryOperator fn) {
+      Map<String, Object> row, List<String> path, String opName) {
     Object val = eventValue(row, path);
     if (!(val instanceof Number n)) {
       return row;
     }
-    double transformed = fn.applyAsDouble(n.doubleValue());
-    // Same value type as the row-based applyNumberTransform: a double, not a string
+    // The same value, of the same type, as on rows and streamed
+    Number transformed = Aggregations.numberTransform(opName, n);
     String key = path.isEmpty() ? null : String.join("/", path);
     if (key != null) {
       row.put(key, transformed);

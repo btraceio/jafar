@@ -1,0 +1,3 @@
+# Exploratory findings that are known and not yet fixed (see ExploratoryQueryTest).
+# One check per line: <check> | <shell or both> | <recording> | <query>.
+# A listed check must still fail; once it passes, delete its line.

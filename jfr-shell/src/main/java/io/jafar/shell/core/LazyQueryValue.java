@@ -175,4 +175,25 @@ public final class LazyQueryValue implements VariableStore.LazyValue {
   public String getQueryString() {
     return queryString;
   }
+
+  /** The query this value was defined with. */
+  public Query query() {
+    return query;
+  }
+
+  /**
+   * The open session this value reads, as {@link #get()} requires it.
+   *
+   * @throws IllegalStateException if the session was collected or closed
+   */
+  public JFRSession session() {
+    SessionRef<JFRSession> ref = sessionRef.get();
+    if (ref == null) {
+      throw new IllegalStateException("Session no longer available (garbage collected)");
+    }
+    if (ref.session.isClosed()) {
+      throw new IllegalStateException("Session has been closed");
+    }
+    return ref.session;
+  }
 }

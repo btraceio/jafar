@@ -114,9 +114,11 @@ final class Aggregations {
     }
 
     if (selectIndex == 0) {
-      // No prior pipeline operations, evaluate base query
+      // No prior pipeline operations: the base query's rows, as on rows (after head()) — a
+      // projected
+      // path's 'value' column; evaluate() gave whole events, so select(value) was null
       Query baseQuery = new Query(query.root, query.segments, query.predicates, List.of());
-      baseResults = eval.evaluate(session, baseQuery);
+      baseResults = eval.collectAllRows(session, baseQuery);
     } else {
       // Evaluate all prior pipeline operations
       List<JfrPath.PipelineOp> priorOps = query.pipeline.subList(0, selectIndex);
@@ -241,11 +243,20 @@ final class Aggregations {
       }
     }
 
-    // Build result
-    long[] minMax = new long[2];
-    long[] count = new long[1];
     TimeRangeAgg range = new TimeRangeAgg();
     for (TimeRangeAgg part : ranges.all()) range.merge(part);
+    return List.of(timeRangeRow(range, valuePath, op.format));
+  }
+
+  /**
+   * The {@code timerange()} row for an accumulated range: both routes (streamed here, on rows in
+   * {@link RowOps#applyTimeRange}) answer with it. Values are epoch nanos, as the parser normalizes
+   * them.
+   */
+  static Map<String, Object> timeRangeRow(
+      TimeRangeAgg range, List<String> valuePath, String format) {
+    long[] minMax = new long[2];
+    long[] count = new long[1];
     range.snapshot(minMax, count);
     Map<String, Object> result = new LinkedHashMap<>();
     result.put("count", count[0]);
@@ -268,7 +279,7 @@ final class Aggregations {
       Instant maxInstant = Instant.ofEpochSecond(0, minMax[1]);
 
       // Format the times
-      DateTimeFormatter formatter = TimeFormats.getFormatter(op.format);
+      DateTimeFormatter formatter = TimeFormats.getFormatter(format);
       result.put("minTime", formatter.format(minInstant.atZone(TimeFormats.SYSTEM_ZONE)));
       result.put("maxTime", formatter.format(maxInstant.atZone(TimeFormats.SYSTEM_ZONE)));
 
@@ -279,7 +290,7 @@ final class Aggregations {
       result.put("duration", TimeFormats.formatDuration(durationNanos));
     }
 
-    return List.of(result);
+    return result;
   }
 
   List<Map<String, Object>> aggregateAsDateTime(
@@ -479,17 +490,21 @@ final class Aggregations {
       for (Object v : vals) if (v instanceof Number n) values.add(n.doubleValue());
     }
     java.util.Collections.sort(values);
-    Map<String, Object> row = new HashMap<>();
-    row.put("count", values.size());
+    return List.of(quantileRow(values, qs));
+  }
+
+  /**
+   * One {@code quantiles()} row over {@code sortedValues}: {@code count}, then a {@code pNN} column
+   * per quantile in the order asked, null with no values (NaN is no JSON, #305). Both routes build
+   * it here: the streamed one used a {@code HashMap}, which printed {@code p90} first.
+   */
+  static Map<String, Object> quantileRow(List<Double> sortedValues, List<Double> qs) {
+    Map<String, Object> row = new java.util.LinkedHashMap<>();
+    row.put("count", (long) sortedValues.size());
     for (Double q : qs) {
-      if (values.isEmpty()) {
-        row.put(pcol(q), null);
-        continue;
-      }
-      double qv = quantileNearestRank(values, q);
-      row.put(pcol(q), qv);
+      row.put(pcol(q), sortedValues.isEmpty() ? null : quantileNearestRank(sortedValues, q));
     }
-    return List.of(row);
+    return row;
   }
 
   List<Map<String, Object>> aggregateSketch(JFRSession session, Query query, List<String> valuePath)
@@ -498,10 +513,28 @@ final class Aggregations {
     Map<String, Object> stats = aggregateStats(session, query, valuePath).get(0);
     Map<String, Object> quants =
         aggregateQuantiles(session, query, valuePath, List.of(0.5, 0.9, 0.99)).get(0);
-    Map<String, Object> out = new HashMap<>();
-    out.putAll(stats);
-    out.putAll(quants);
-    return List.of(out);
+    return List.of(sketchRow(stats, quants));
+  }
+
+  /** The {@code sketch()} columns, in the order JFRPath.md documents. */
+  private static final List<String> SKETCH_COLUMNS =
+      List.of("min", "max", "avg", "stddev", "p50", "p90", "p99", "count");
+
+  /**
+   * One {@code sketch()} row from a {@code stats()} and a p50/p90/p99 {@code quantiles()} row, in
+   * the documented order: {@code min, max, avg, stddev, p50, p90, p99, count}. Both routes build it
+   * here: each merged the two rows into a {@code HashMap}, which printed {@code p99, min, avg, max,
+   * p90, count, p50, stddev}. Both rows count the same numeric values; {@code count} is the stats
+   * row's.
+   */
+  static Map<String, Object> sketchRow(Map<String, Object> stats, Map<String, Object> quantiles) {
+    Map<String, Object> merged = new HashMap<>(quantiles);
+    merged.putAll(stats);
+    Map<String, Object> row = new java.util.LinkedHashMap<>();
+    for (String column : SKETCH_COLUMNS) {
+      row.put(column, merged.get(column));
+    }
+    return row;
   }
 
   List<Map<String, Object>> aggregateSum(
@@ -568,10 +601,19 @@ final class Aggregations {
       }
     }
 
-    Map<String, Object> out = new HashMap<>();
-    out.put("sum", sum);
-    out.put("count", count);
-    return List.of(out);
+    return List.of(sumRow(sum, count));
+  }
+
+  /**
+   * One {@code sum()} row, {@code sum} then {@code count} (the number of values summed), as
+   * JFRPath.md documents it. Both routes build it here: each used a {@code HashMap}, which printed
+   * {@code count} first.
+   */
+  static Map<String, Object> sumRow(double sum, long count) {
+    Map<String, Object> row = new java.util.LinkedHashMap<>();
+    row.put("sum", sum);
+    row.put("count", count);
+    return row;
   }
 
   List<Map<String, Object>> aggregateGroupBy(
@@ -599,6 +641,9 @@ final class Aggregations {
         pathKeyed ? String.join("/", keyPath) : ExpressionEvaluator.describe(keyExpr);
     List<Object> valueTokens =
         (valuePath.isEmpty() && valueExpr == null) ? null : PathValues.buildPathTokens(valuePath);
+    // The columns of a projected path's rows, for the error when the key names none of them
+    java.util.concurrent.atomic.AtomicReference<List<String>> projectedColumns =
+        new java.util.concurrent.atomic.AtomicReference<>();
 
     if (query.root == Root.EVENTS) {
       if (query.eventTypes.isEmpty())
@@ -607,18 +652,23 @@ final class Aggregations {
       // Validate event types exist
       eval.validateEventTypes(session, query.eventTypes);
 
-      if (query.isMultiType) {
-        // Multi-type query: use Set for O(1) lookup
-        Set<String> typeSet = new HashSet<>(query.eventTypes);
-        eval.forEachMatching(
-            session.getRecordingPath(),
-            typeSet,
-            query.predicates,
-            map -> {
+      // A projected path (events/<type>/<field>) groups the rows the projection gives, a 'value'
+      // column, as on rows (after head(), or a variable): it grouped the whole events, so
+      // groupBy(value) matched nothing
+      List<String> proj =
+          query.segments.size() >= 2 ? query.segments.subList(1, query.segments.size()) : null;
+      java.util.function.Consumer<Map<String, Object>> grouper =
+          map -> {
+            List<Map<String, Object>> rows =
+                proj == null ? List.of(map) : JfrPathEvaluator.projectedRows(map, proj);
+            for (Map<String, Object> row : rows) {
+              if (proj != null && projectedColumns.get() == null) {
+                projectedColumns.compareAndSet(null, List.copyOf(row.keySet()));
+              }
               offered.increment();
               addToGroups(
                   local.get(),
-                  map,
+                  row,
                   keyTokens,
                   keyExpr,
                   pathKeyed,
@@ -626,27 +676,18 @@ final class Aggregations {
                   keyDisplay,
                   valueExpr,
                   valueTokens);
-            });
+            }
+          };
+
+      if (query.isMultiType) {
+        // Multi-type query: use Set for O(1) lookup
+        Set<String> typeSet = new HashSet<>(query.eventTypes);
+        eval.forEachMatching(session.getRecordingPath(), typeSet, query.predicates, grouper);
       } else {
         // Single-type query: use direct comparison (faster)
         String eventType = query.eventTypes.get(0);
         eval.forEachMatching(
-            session.getRecordingPath(),
-            List.of(eventType),
-            query.predicates,
-            map -> {
-              offered.increment();
-              addToGroups(
-                  local.get(),
-                  map,
-                  keyTokens,
-                  keyExpr,
-                  pathKeyed,
-                  aggFunc,
-                  keyDisplay,
-                  valueExpr,
-                  valueTokens);
-            });
+            session.getRecordingPath(), List.of(eventType), query.predicates, grouper);
       }
     } else {
       // For metadata/chunks/cp: materialize rows first
@@ -669,15 +710,23 @@ final class Aggregations {
     Map<Object, GroupAccumulator> groups = mergeGroups(local.all(), keyDisplay);
 
     if (groups.isEmpty() && offered.sum() > 0) {
+      if (projectedColumns.get() != null) {
+        throw new IllegalArgumentException(
+            "groupBy: key '"
+                + keyDisplay
+                + "' matched nothing in "
+                + offered.sum()
+                + " values of "
+                + String.join("/", query.segments)
+                + ". Available: "
+                + projectedColumns.get());
+      }
       reportUnmatchedKey(session, query, keyDisplay, offered.sum());
     }
 
     List<Map<String, Object>> result = new ArrayList<>();
     for (Map.Entry<Object, GroupAccumulator> entry : groups.entrySet()) {
-      Map<String, Object> row = new HashMap<>();
-      row.put("key", entry.getKey());
-      row.put(aggFunc, entry.getValue().getResult());
-      result.add(row);
+      result.add(RowOps.groupRow(entry.getKey(), aggFunc, entry.getValue().getResult()));
     }
 
     // Sort results if sortBy is specified
@@ -875,34 +924,18 @@ final class Aggregations {
 
   List<Map<String, Object>> aggregateSortBy(
       JFRSession session, Query query, List<JfrPath.SortField> sortFields) throws Exception {
-    // Materialize all rows first, then sort
-    List<Map<String, Object>> rows =
-        eval.evaluate(session, new Query(query.root, query.segments, query.predicates));
-    return RowOps.applySortBy(rows, sortFields);
+    // Materialize all rows first, then sort. collectAllRows: a projected path's rows, a 'value'
+    // column, as on rows; evaluate() gave whole events, so sortBy(value) found no field
+    return RowOps.applySortBy(eval.collectAllRows(session, query), sortFields);
   }
 
   List<Map<String, Object>> aggregateTop(
       JFRSession session, Query query, int n, List<String> byPath, boolean ascending)
       throws Exception {
-    // Materialize all rows, then sort and take top N
-    List<Map<String, Object>> rows;
-
-    if (query.segments.size() > 1) {
-      // Value projection: convert to single-column rows
-      List<Object> values = eval.evaluateValues(session, query);
-      rows =
-          values.stream()
-              .map(
-                  v -> {
-                    Map<String, Object> m = new HashMap<>();
-                    m.put("value", v);
-                    return m;
-                  })
-              .collect(java.util.stream.Collectors.toList());
-    } else {
-      // Full rows
-      rows = eval.evaluate(session, new Query(query.root, query.segments, query.predicates));
-    }
+    // Materialize all rows, then sort and take top N. collectAllRows gives a projected path's
+    // rows, a 'value' column, as on rows; evaluateValues was handed the query with its pipeline
+    // and threw "Use evaluate(...) for aggregation pipelines"
+    List<Map<String, Object>> rows = eval.collectAllRows(session, query);
 
     // Sort by path (resolveSingle: one value per row, tolerates Collection-valued fields)
     rows = new ArrayList<>(rows);
@@ -952,7 +985,9 @@ final class Aggregations {
         case "avg" -> count == 0 ? 0.0 : sum / count;
         case "min" -> count == 0 ? null : min;
         case "max" -> count == 0 ? null : max;
-        default -> count;
+        // The parser admits only JfrPathParser.GROUP_AGGREGATES; counting under another name
+        // printed a count headed 'median'
+        default -> throw new IllegalArgumentException("Unknown groupBy aggregate: " + func);
       };
     }
   }
@@ -1108,6 +1143,29 @@ final class Aggregations {
     return out;
   }
 
+  /**
+   * {@code abs}, {@code round}, {@code floor} or {@code ceil} of one value, for every route
+   * (streamed, on rows, per event): {@code abs} keeps the value's type, so a whole number stays
+   * whole; {@code round} answers a whole number.
+   */
+  static Number numberTransform(String opName, Number n) {
+    return switch (opName) {
+      case "abs" -> {
+        if (n instanceof Integer) yield Math.abs(n.intValue());
+        if (n instanceof Long) yield Math.abs(n.longValue());
+        if (n instanceof Short) yield (short) Math.abs(n.shortValue());
+        if (n instanceof Byte) yield (byte) Math.abs(n.byteValue());
+        if (n instanceof Float) yield Math.abs(n.floatValue());
+        yield Math.abs(n.doubleValue());
+      }
+      case "round" ->
+          n instanceof Float || n instanceof Double ? Math.round(n.doubleValue()) : n.longValue();
+      case "floor" -> Math.floor(n.doubleValue());
+      case "ceil" -> Math.ceil(n.doubleValue());
+      default -> throw new IllegalArgumentException("Unsupported op: " + opName);
+    };
+  }
+
   List<Map<String, Object>> aggregateNumberTransform(
       JFRSession session, Query query, List<String> valuePathOverride, String opName)
       throws Exception {
@@ -1133,24 +1191,7 @@ final class Aggregations {
             throw new IllegalArgumentException(
                 opName + "() expects number, got " + val.getClass().getName());
           }
-          Number res;
-          switch (opName) {
-            case "abs" -> {
-              if (n instanceof Integer) res = Math.abs(n.intValue());
-              else if (n instanceof Long) res = Math.abs(n.longValue());
-              else if (n instanceof Short) res = (short) Math.abs(n.shortValue());
-              else if (n instanceof Byte) res = (byte) Math.abs(n.byteValue());
-              else if (n instanceof Float) res = Math.abs(n.floatValue());
-              else res = Math.abs(n.doubleValue());
-            }
-            case "round" -> {
-              if (n instanceof Float || n instanceof Double) res = Math.round(n.doubleValue());
-              else res = n.longValue();
-            }
-            case "floor" -> res = Math.floor(n.doubleValue());
-            case "ceil" -> res = Math.ceil(n.doubleValue());
-            default -> throw new IllegalArgumentException("Unsupported op: " + opName);
-          }
+          Number res = numberTransform(opName, n);
           Map<String, Object> row = new HashMap<>();
           row.put("value", res);
           synchronized (out) {
@@ -1512,14 +1553,18 @@ final class Aggregations {
       return out;
     }
 
+    /**
+     * The {@code stats()} row in the order JFRPath.md documents: {@code min, max, avg, stddev,
+     * count}. A {@code HashMap} printed {@code min, avg, max, count, stddev}.
+     */
     Map<String, Object> toRow() {
-      Map<String, Object> row = new HashMap<>();
-      row.put("count", count);
+      Map<String, Object> row = new java.util.LinkedHashMap<>();
       row.put("min", count > 0 ? min : null);
       row.put("max", count > 0 ? max : null);
       row.put("avg", count > 0 ? mean : null);
       double variance = (count > 0) ? (m2 / count) : Double.NaN; // population variance
       row.put("stddev", count > 0 ? Math.sqrt(variance) : null);
+      row.put("count", count);
       return row;
     }
   }

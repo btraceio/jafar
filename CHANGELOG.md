@@ -15,6 +15,120 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`[class ~ "java.util.HashMap"]`) now also match longer values (`java.util.HashMap$Node`).
   `matches(field, "re")` still matches the whole value.
 
+### Fixed
+- **An empty `stats()` has all its columns, in one order (pprof and OTLP shells).** With no value
+  to aggregate, the row was a `Map.of` of `field` and `count` only, whose iteration order is
+  randomized per JVM run, so the same query printed `count, field` in some runs and `field, count`
+  in others. It now has the six columns a row with values has, in their order: `count` and `sum`
+  are `0`, and `min`, `max` and `avg` are `null`, as in JFR's `stats()`. The heap dump shell's
+  empty `stats()` already had every column; its `avg` is now `null` too, where it was `0.0`.
+  The pprof and OTLP `stats` help (in-shell, completion and MCP) now names the columns it prints,
+  in order, and the empty case; it listed `min, max, avg, sum, count` without the `field` column.
+  So does the JFR and heap dump `stats` help: the JFR in-shell help listed a `sum` that JFR's
+  `stats()` does not have and left out `stddev`, and jfr-shell's `help` left out `count`; the heap
+  dump help now gives its order and the `<field>_` names of a memory field.
+- **The heap dump docs show `stats()`'s real column names.** For a memory field (`shallow`,
+  `retained`, ...) the columns are `count, shallow_sum, shallow_min, shallow_max, shallow_avg`, as
+  README.md showed; HdumpPath.md and the hdump tutorial showed plain `sum, min, max, avg`.
+  HdumpPath.md also states that `sum(shallow)` names its column `shallow`.
+- **Result columns print in one order, whatever route a query takes.** As a pipeline's first stage,
+  `groupBy` printed `count, key` and `quantiles` `p90, count, p50`, built in a `HashMap`; after
+  `| head(…)` or on a variable they printed `key, count` and `count, p50, p90`. Both now print the
+  documented order: `key` then the aggregate, and `count` then the quantiles as asked. `sketch()`
+  printed `p99, min, avg, max, p90, count, p50, stddev` on every route (stats and quantiles merged
+  into a `HashMap`); it now prints `min, max, avg, stddev, p50, p90, p99, count`, as documented.
+  `stats()` printed `min, avg, max, count, stddev` and `sum()` `count, sum`; they now print
+  `min, max, avg, stddev, count` and `sum, count`, as documented. Events
+  decorated by `decorateByTime`/`decorateByKey` printed their fields in an order that changed from
+  run to run (a `HashSet` ordered them by their values' hashes); they now print the event's fields
+  in order, then the `$decorator.` fields. The exploratory suite now compares column order, which
+  it had sorted away.
+- **`groupBy`, `sortBy`, `top` and `select` see the values of a projected path.** As the first
+  stage after `events/<type>/<field>`, they read the whole events instead of the projected values:
+  `events/jdk.ExecutionSample/sampledThread/javaName | groupBy(value)` failed with
+  `key 'value' matched nothing … Available: [<event fields>]`, `| sortBy(value)` with
+  `field 'value' not found`, and `| top(1, by=value)` with
+  `Use evaluate(...) for aggregation pipelines`, while the same stage after `| head(…)` or on a
+  variable worked. They now read the same rows as every later stage: `value` for a projected value,
+  the struct's own fields for a projected struct. A variable holding a projected struct pipes those
+  fields too: after `set t = events/jdk.ExecutionSample/sampledThread`, `show ${t} | groupBy(javaName)`
+  printed `[]`, because each thread was piped as one `value` column.
+- **`show` no longer cuts option words out of string literals (jfr-shell).** Options were removed
+  from the whole line with regular expressions, so `events/jdk.FileRead[path ~ "--tree"]` lost its
+  pattern and matched every event, and `[contains(path, "x --limit 5")]` failed to parse. Options
+  are now read only outside literals, brackets and parentheses. An unknown option
+  (`--limitt 2`) and a bad value (`--limit abc`, `--limit -1`) are errors that name the option,
+  and an option value may be a variable: `--limit ${n}`, as Scripting.md showed, failed with
+  `For input string: "${n}"`.
+- **JfrPath string templates work in the shells.** `select("File: ${path}" as d)` and
+  `groupBy("${a}-${b}")` failed with `Undefined variable: path` in both shells, because the
+  shell read every `${...}` in a query as a shell variable. In a query, a `${name}` inside a string
+  literal is now a shell variable only when one of that name is defined; otherwise it is left for
+  the template. `$${name}` is always a template. Outside literals nothing changed.
+- **`matches(field, "re")` matches the whole value**, as documented and as HdumpPath's `matches()`
+  does. It matched anywhere, the same as `~`, so `matches(name, "ork")` matched `worker-1`.
+- **`groupBy(agg=...)` rejects an aggregate it does not compute.** `agg=median` was accepted and
+  printed the count under a column named `median`. `count`, `sum`, `avg`, `min` and `max` are the
+  aggregates.
+- **Arithmetic on whole numbers is exact in `select()` and computed keys.** Every operator worked in
+  double, so `startTime + duration` lost up to 128 ns of an epoch-nanosecond timestamp and printed
+  as `1.7976902466326508E18`. `+`, `-` and `*` on whole numbers now give whole numbers (double only
+  on overflow), and `/` gives a whole number when the division is exact (`bytesRead / 1024` is
+  `576`, not `576.0`); other divisions are decimal as before.
+- **A filter across an array uses the list mode.** `[stackTrace/frames/lineNumber > 0]` crosses the
+  `frames` array without an index and matched no event, although `any:` is the documented default;
+  `show --list-match all|none` had no effect on it. It now matches as `[any:...]` does, or with the
+  mode `--list-match` names. A `null` literal is still a presence check of the path itself.
+- **jfr-shell prints map-valued columns.** The table removed every column holding a map, so
+  `select(sampledThread as t)` printed empty rows and `groupBy(sampledThread)` printed counts
+  without their keys. Such a cell now shows the map on one line (`{javaName=main, ...}`); use
+  `--format json` for all of it.
+- **`chunks | count()` is a query in jfr-shell.** `chunks`, `metadata`, `constants` and `cp` with a
+  pipeline ran the command of that name and dropped the pipeline: `chunks | count()` listed the
+  chunks and `metadata | count()` answered "Available Types (0)". They now run as queries, as in
+  jafar-shell, and so do `chunks/1` and `chunks[size>1000]`. `chunks|count()` without spaces
+  parses too.
+- **A variable holding a projected path pipes its values.** After `set v = events/jdk.FileRead/bytesRead`,
+  `show ${v} | sum()` summed the first numeric field of whole events (`duration`), and
+  `show ${v} | abs()` printed whole events; the variable's path was ignored. The pipeline now runs
+  on the values the path names, as `show events/jdk.FileRead/bytesRead | sum()` does.
+- **Pipeline operators answer the same shape wherever they stand.** On rows (after `head()`, or on
+  a variable) `sum()` answered one column named `sum(bytesRead)`, not `{sum, count}`; `timerange()`
+  answered raw ticks and the note "Time conversion unavailable for cached rows", not times; and
+  `abs()` turned whole numbers into decimals (`7441` became `7441.0`). As the first operator,
+  `len()`, `asDateTime()` and the other value transforms answered the value alone, where on rows
+  they keep the event's fields beside the new column, as JFRPath.md says ("After `len(path)` → all
+  original fields + `len`"); they now keep the fields in both places.
+- **Streamed `groupBy()` leaves out events whose key is missing**, as it does on rows and as
+  JFRPath.md says. A key that pointed at an absent constant-pool entry made a `null` group
+  (3432 events of `tck-test.jfr`).
+- **jafar-shell shows `metadata/<type> --tree [--depth N]`**, the tree jfr-shell shows; it failed with
+  "Trailing characters". jafar-shell's `show` on a recording also reads its options outside string
+  literals and brackets now, as jfr-shell's does: `[path ~ "--limit 5"]` lost its literal there.
+- **`distinct()` takes a nested path and no argument.** `distinct(sampledThread/javaName)`, as
+  JFRPath.md shows, failed with "Expected ')'", and `distinct()`, which the reference documents as
+  comparing whole rows, failed with "distinct() requires a field name".
+- **`length()` in `select()` counts the elements of a list or array.** It measured the value's
+  text, so `length(stackTrace/frames)`, as JFRPath.md shows it, counted the characters of
+  `[Ljava.lang.Object;@<identity hash>` and answered 26, 27 or 28 from run to run, and
+  `length(<missing field>)` answered 4 (`"null"`). It now answers as `len()` in a filter does: the
+  characters of a string, the elements of a list or array, `null` for any other value.
+- **`show ${v}` and `show ${v} | <pipeline>` work in both shells.** jafar-shell substituted a query
+  variable piped into a pipeline as text, its first value, so after
+  `set v = events/jdk.FileRead/bytesRead`, `show ${v} | sum()` failed with "Unknown root: 3879";
+  jfr-shell did the same for `show ${v}` alone. Both now show what the variable's query shows and
+  run the pipeline on it, and substitute variables inside the pipeline (`${v} | head(${n})` failed
+  with "Expected literal" in jfr-shell). In jafar-shell the options of `show` on a recording are
+  read before variables are substituted, so a variable holding option text (`--limit 5`) is no
+  longer read as an option.
+- **Misspelt `asc=` and `direction=` values are errors.** `sortBy(path, asc=truezz)`,
+  `top(10, asc=yes)` and `flamegraph(direction=top-downzz)` were accepted and meant the default.
+  `asc=` takes `true` or `false`, `direction=` takes `top-down` or `bottom-up`.
+- **The `chunks` command rejects an unknown option.** `chunks --summaryzz` listed the chunks as
+  `chunks` does. JFRPath.md's `show chunks --summary`, which is an error, now reads
+  `chunks --summary`, and its `formatDuration` example sorts with `top(10, by=duration)` before the
+  `select()` that drops `duration`; it failed with "field 'duration' not found".
+
 ### Added
 - **VIREL writer (`virel-writer/`).** A Rust `no_std` library with a C ABI that writes VIREL
   native chunks, finalized or streaming, to a file descriptor, a memory region or callbacks,

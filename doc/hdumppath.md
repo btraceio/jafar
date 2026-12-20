@@ -443,7 +443,8 @@ objects[shallow > 1MB] | count             # Count large objects
 ```
 
 ### `sum(field)`
-Sum numeric field values.
+Sum numeric field values. The result column is `sum`, or the field's own name for a memory field
+(`shallow`, `retained`, a name ending in `size`, ...): `objects | sum(shallow)` gives `shallow`.
 
 ```
 objects/java.lang.String | sum(shallow)    # Total string memory
@@ -451,7 +452,10 @@ objects | sum(shallow)                     # Total heap usage
 ```
 
 ### `stats(field)`
-Calculate statistics: count, sum, min, max, avg.
+Calculate statistics: `count`, `sum`, `min`, `max`, `avg`, in that order. For a memory field
+(`shallow`, `retained`, a name ending in `size`, ...) all but `count` carry the field's name as a
+prefix: `stats(shallow)` gives `count, shallow_sum, shallow_min, shallow_max, shallow_avg`, while
+`stats(arrayLength)` gives `count, sum, min, max, avg`.
 
 ```
 objects/java.lang.String | stats(shallow)
@@ -459,13 +463,13 @@ objects/java.lang.String | stats(shallow)
 
 Output:
 ```
-| count  | sum       | min | max    | avg    |
-|--------|-----------|-----|--------|--------|
-| 238750 | 9072500   | 38  | 38     | 38.0   |
+| count  | shallow_sum | shallow_min | shallow_max | shallow_avg |
+|--------|-------------|-------------|-------------|-------------|
+| 238750 | 9072500.0   | 38.0        | 38.0        | 38.0        |
 ```
 
-With no numeric value (an empty input, or a field that is null on every row) `count` is `0` and
-`min`/`max` are `null`. `stats`, `sum`, `top` and `sortBy` fail with
+With no numeric value (an empty input, or a field that is null on every row) `count` and `sum` are
+`0` and `min`/`max`/`avg` are `null`. `stats`, `sum`, `top` and `sortBy` fail with
 `field '<name>' is not present in its input rows (available: ...)` when no input row carries the
 field, instead of returning an empty or unsorted result; so does a `filter` that matched nothing
 for that reason (see `filter(predicate)`).

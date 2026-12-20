@@ -130,7 +130,7 @@ class SyntheticHeapEvaluatorTest {
   }
 
   @Test
-  void statsOnEmptyInputHasNullMinMaxNotInfinity() {
+  void statsOnEmptyInputHasNullMinMaxAvg() {
     List<Map<String, Object>> result =
         HdumpPathEvaluator.evaluate(
             session, HdumpPathParser.parse("objects/com.example.Absent | stats(shallow)"));
@@ -139,6 +139,10 @@ class SyntheticHeapEvaluatorTest {
     assertTrue(row.containsKey("shallow_min"));
     assertNull(row.get("shallow_min"));
     assertNull(row.get("shallow_max"));
+    // avg was 0.0, an average of nothing
+    assertTrue(row.containsKey("shallow_avg"));
+    assertNull(row.get("shallow_avg"));
+    assertEquals(0.0, ((Number) row.get("shallow_sum")).doubleValue());
   }
 
   @Test

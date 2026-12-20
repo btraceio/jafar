@@ -168,6 +168,62 @@ tasks.register('jdkMetadataTest', Test) {
 }
 tasks.named('check') { dependsOn 'jdkMetadataTest' }
 
+// Exploratory checks: the queries doc/cli/JFRPath.md shows, typed into both shell jars on a real
+// recording, against rules every answer must keep (see ExploratoryQueryTest). Separate source set:
+// it runs the jars, not the classes, and needs only the JDK, JUnit and Gson.
+sourceSets {
+    exploratoryTest {}
+}
+dependencies {
+    exploratoryTestImplementation 'com.google.code.gson:gson:2.10.1'
+    exploratoryTestImplementation 'org.junit.jupiter:junit-jupiter-api:5.10.2'
+    exploratoryTestRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.10.2'
+    exploratoryTestRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
+}
+tasks.register('exploratoryTest', Test) {
+    group = 'verification'
+    description = 'Runs the documented JfrPath queries through both shell jars and checks they run, agree and reject misspelt names'
+    testClassesDirs = sourceSets.exploratoryTest.output.classesDirs
+    classpath = sourceSets.exploratoryTest.runtimeClasspath
+    dependsOn 'shadowJar', ':jfr-shell-jafar:jar', ':jafar-shell:shadowJar'
+    inputs.files(tasks.named('shadowJar'), project(':jafar-shell').tasks.named('shadowJar'),
+            project(':jfr-shell-jafar').tasks.named('jar'))
+        .withPropertyName('shellArtifacts').withPathSensitivity(PathSensitivity.NONE)
+    def doc = rootProject.file('doc/cli/JFRPath.md')
+    def tck = rootProject.file('jfr-shell-tck/src/main/resources/tck-test.jfr')
+    inputs.files(doc, tck).withPropertyName('exploratoryInputs').withPathSensitivity(PathSensitivity.RELATIVE)
+    useJUnitPlatform()
+    maxHeapSize = '1g'
+    systemProperty 'exploratory.doc', doc
+    systemProperty 'exploratory.recording', file('src/exploratoryTest/resources/exploratory.jfr')
+    systemProperty 'exploratory.tck.recording', tck
+    systemProperty 'exploratory.work', layout.buildDirectory.dir('exploratory').get().asFile
+    // -PexploratoryJfrShellJar=... (and ...JafarShellJar, ...BackendJar) run the checks against other
+    // builds, e.g. a release, to see which findings it has
+    def jarOf = { String prop, Closure<File> built ->
+        project.hasProperty(prop) ? file(project.property(prop)).absolutePath : built().absolutePath
+    }
+    // The jars a run checks are its inputs: without these, a run with another -P...Jar was
+    // UP-TO-DATE and reported the last run's results
+    ['exploratoryJfrShellJar', 'exploratoryJafarShellJar', 'exploratoryBackendJar'].each { prop ->
+        if (project.hasProperty(prop)) {
+            inputs.file(project.property(prop)).withPropertyName(prop)
+                .withPathSensitivity(PathSensitivity.NONE)
+        }
+    }
+    doFirst {
+        delete layout.buildDirectory.dir('exploratory')
+        systemProperty 'jfr.shell.jar', jarOf('exploratoryJfrShellJar') { shadowJar.archiveFile.get().asFile }
+        systemProperty 'jafar.shell.jar', jarOf('exploratoryJafarShellJar') {
+            project(':jafar-shell').tasks.named('shadowJar').get().archiveFile.get().asFile
+        }
+        systemProperty 'jfr.shell.jafar.backend.jar', jarOf('exploratoryBackendJar') {
+            project(':jfr-shell-jafar').tasks.named('jar').get().archiveFile.get().asFile
+        }
+    }
+}
+tasks.named('check') { dependsOn 'exploratoryTest' }
+
 processResources {
     from(rootProject.file('jfr-shell-plugins.json'))
 }

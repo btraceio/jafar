@@ -57,7 +57,7 @@ public final class OtlpPipelineOperatorCompleter implements ContextCompleter<Otl
       case "count" -> "count total samples";
       case "top" -> "get top N results sorted by field";
       case "groupBy" -> "group and aggregate";
-      case "stats" -> "get statistics (min, max, avg, sum, count)";
+      case "stats" -> "field, count, sum, min, max, avg in one row";
       case "head" -> "take first N results";
       case "tail" -> "take last N results";
       case "filter" -> "filter results by condition";

@@ -92,11 +92,12 @@ class JfrPathTimeRangeTest {
     assertEquals(1, result.size());
     Map<String, Object> r = result.get(0);
     assertEquals(3L, r.get("count"));
-    assertEquals(1000L, r.get("minTicks"));
-    assertEquals(2000L, r.get("maxTicks"));
-    assertEquals(1000L, r.get("durationTicks"));
-    // Note: For cached rows, time conversion is not available
-    assertNotNull(r.get("note"));
+    // Rows hold epoch nanos, as events do: the same answer as the streamed timerange()
+    assertEquals(1000L, r.get("minEpochNanos"));
+    assertEquals(2000L, r.get("maxEpochNanos"));
+    assertEquals(1000L, r.get("durationNanos"));
+    assertNotNull(r.get("minTime"));
+    assertFalse(r.containsKey("note"));
   }
 
   @Test

@@ -350,14 +350,15 @@ public final class OtlpPathEvaluator {
         count++;
       }
     }
-    if (count == 0) return List.of(Map.of("field", field, "count", 0L));
+    // The same six columns with no value: sum 0, and min/max/avg null (there is none), as JFR's
+    // stats() has them. The empty row was {field, count} only
     Map<String, Object> stats = new LinkedHashMap<>();
     stats.put("field", field);
     stats.put("count", count);
     stats.put("sum", sum);
-    stats.put("min", min);
-    stats.put("max", max);
-    stats.put("avg", Math.round((double) sum / count));
+    stats.put("min", count > 0 ? min : null);
+    stats.put("max", count > 0 ? max : null);
+    stats.put("avg", count > 0 ? Math.round((double) sum / count) : null);
     return List.of(stats);
   }
 
