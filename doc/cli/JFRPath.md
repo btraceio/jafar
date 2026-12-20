@@ -35,6 +35,8 @@ Access type metadata (structure, fields, annotations).
 Access chunk-level information from the recording.
 - **Returns**: Chunk metadata (offset, size, duration, compression status)
 - **Example**: `chunks`
+- **Pipeline**: `chunks | count()` (in jfr-shell a root word followed by `|`, `/` or `[` is a query,
+  not the command of the same name; `chunks|count()` without spaces works too)
 - **Specific chunk**: `chunks/1` (by the `index` that `chunks` lists: 1-based, in file order)
 - **Field of a chunk**: `chunks/1/size`
 
@@ -147,8 +149,11 @@ Tab completion offers such names already in backticks.
 
 Against `null`, `=` and `!=` are presence checks: `[field = null]` matches events where the field
 is missing or null (a missing step on a nested path included), `[field != null]` events where it is
-present. A path that crosses an array needs an index (`frames/0/lineNumber`); without one it does
-not resolve, and reads as missing. The `any:`/`all:`/`none:` forms keep their own rules: there a
+present. Against `null`, a path that crosses an array needs an index (`frames/0/lineNumber`);
+without one it does not resolve, and reads as missing. Any other comparison on a path that crosses
+an array without an index tests the elements, as [List/Array Matching](#listarray-matching)
+describes: `[stackTrace/frames/lineNumber > 0]` is `[any:stackTrace/frames/lineNumber > 0]`, or
+the mode `show --list-match` names. The `any:`/`all:`/`none:` forms keep their own rules: there a
 missing list or element matches nothing.
 
 **Examples**:
@@ -220,7 +225,7 @@ events/jdk.FileRead[not (bytesRead<100)]
 - `contains(field, "substr")` - Check if string contains substring
 - `startsWith(field, "prefix")` - Check if string starts with prefix
 - `endsWith(field, "suffix")` - Check if string ends with suffix
-- `matches(field, "regex")` - Check if string matches regex
+- `matches(field, "regex")` - Check if the whole string matches regex (`~` matches anywhere)
 - `matches(field, "regex", "i")` - Case-insensitive regex match
 
 **Examples**:
@@ -312,6 +317,11 @@ For list and array fields, control how filters apply to elements:
 
 The condition applies when the field path resolves to a list; each element is tested in turn.
 
+Without a prefix, a comparison on a path that crosses an array uses the default mode: `any`, or
+the one `show --list-match any|all|none` names. `[stackTrace/frames/lineNumber > 0]` is
+`[any:stackTrace/frames/lineNumber > 0]`, and with `--list-match all` it is `[all:...]`. A
+comparison against `null` is not one of these: it checks whether the path itself resolves.
+
 **Examples**:
 ```
 events/jdk.ExecutionSample[any:stackTrace/frames/method/name/string ~ ".*Foo.*"]
@@ -399,7 +409,8 @@ events/jdk.FileRead | stats(bytesRead)
 
 Compute percentiles at specified quantiles (0.0 to 1.0).
 
-**Returns**: Columns `pXX` for each quantile (e.g., `p50`, `p90`, `p99`)
+**Returns**: One row: `count` (the number of values), then a `pXX` column for each quantile, in the
+order given (e.g., `p50`, `p90`, `p99`)
 
 **Examples**:
 ```
@@ -470,10 +481,11 @@ where it is present.
 
 ### Distinct
 ```
-| distinct([field])
+| distinct([path])
 ```
 
-Return only distinct rows by the specified field, or deduplicate the entire row if no field is given.
+Return the first row for each distinct value at `path`, which may be nested (`sampledThread/javaName`),
+in row order; with no path, the first of each set of equal rows.
 
 **Examples**:
 ```
@@ -530,7 +542,8 @@ Group results by key and apply aggregation function with optional sorting.
   crosses — one group per element; an indexed path (`frames[0]`) selects a single element per
   event; a slice (`frames[0:2]`) fans out over the selected range. A template or expression
   evaluates to one key per event; an event where it evaluates to nothing contributes no group.
-- `agg` - Aggregation function (default: `count`)
+- `agg` - Aggregation function: `count` (default), `sum`, `avg`, `min` or `max`. Any other name is
+  an error.
 - `value` - Value path for sum/avg/min/max (accepts array indexing too)
 - `sortBy` - Sort results by `key` (grouping key) or `value` (aggregated value)
 - `asc` - Sort ascending (default: `false`, descending)
@@ -557,10 +570,12 @@ events/jdk.FileRead | groupBy(path, agg=sum, value=bytesRead)                   
 events/jdk.ExecutionSample | groupBy(sampledThread/javaName, agg=count)                # Count by thread name
 events/jdk.ExecutionSample | groupBy(stackTrace/frames[0]/lineNumber, agg=count)   # Count by top frame line
 events/jdk.FileRead | groupBy("${path}:${bytesRead}", agg=count)                # Composed template key
-events/jdk.FileRead | groupBy(bytesRead / 1024, agg=count)                      # Bucketing by expression
+events/jdk.FileRead | groupBy(bytesRead / 10, agg=count)                        # Computed key (exact division gives a whole number, others a decimal)
 events/jdk.FileRead | groupBy(path, agg=avg, value=bytesRead)                   # Avg bytes by path
 events/jdk.FileRead | groupBy(path, agg=min, value=bytesRead)                   # Min bytes by path
 events/jdk.FileRead | groupBy(path, agg=max, value=bytesRead)                   # Max bytes by path
+events/jdk.ExecutionSample/sampledThread/javaName | groupBy(value)              # Group a projected path's values
+events/jdk.ExecutionSample/sampledThread | groupBy(javaName)                    # Group by a field of a projected struct
 
 # Sorted results
 events/jdk.ExecutionSample | groupBy(sampledThread/javaName, sortBy=value)             # Sort by count descending
@@ -585,6 +600,9 @@ Sort rows by any field in the current result set. Works after any operator that 
   aggregate column, so `groupBy(path, agg=sum, value=bytesRead) | sortBy(value)` and `| sortBy(sum)`
   are the same sort. `top(n, by=value)` reads it the same way.
 - After `len(path)` → all original fields + `len`
+- After a projected path (`events/jdk.FileRead/bytesRead`) → `value`, the projected value; a
+  projected struct (`events/jdk.ExecutionSample/sampledThread`) gives its own fields instead.
+  `groupBy`, `top` and `select` read the same rows.
 
 **Examples**:
 ```
@@ -611,6 +629,7 @@ Sort and return top N rows.
 events/jdk.FileRead | top(10, by=bytesRead)                   # Top 10 by bytes (descending)
 events/jdk.FileRead | top(5, by=bytesRead)                     # Top 5 by bytes
 events/jdk.FileRead | top(10, by=bytesRead, asc=true)         # Bottom 10 by bytes (ascending)
+events/jdk.FileRead/bytesRead | top(3)                          # Top 3 projected values (by=value)
 ```
 
 ### Decorate By Time
@@ -619,6 +638,9 @@ events/jdk.FileRead | top(10, by=bytesRead, asc=true)         # Bottom 10 by byt
 ```
 
 Decorate events with information from time-overlapping events on the same thread.
+
+`decorateByTime()` reads the recording again for its decorator events, so it must be the first
+operator of the pipeline: after another operator it is an error.
 
 **Use Cases**: Correlate events that occur during the same time period (e.g., execution samples during monitor waits, allocations during GC phases).
 
@@ -662,6 +684,8 @@ events/jdk.ExecutionSample | decorateByTime(jdk.JavaMonitorEnter, fields=monitor
 ```
 
 Decorate events using correlation keys derived from event fields.
+
+Like `decorateByTime()`, `decorateByKey()` must be the first operator of the pipeline.
 
 **Use Cases**: Join events with shared identifiers (e.g., request tracing, correlation by thread or custom IDs).
 
@@ -834,6 +858,12 @@ Templates are equivalent to string concatenation but more readable:
 - Any expression can be embedded in `${...}`
 - Null values render as empty strings
 
+**Templates and shell variables.** The shells also read `${name}` as a shell variable. In a query,
+a `${name}` inside a string literal is a shell variable only when one of that name is defined, so
+`select("File: ${path}" as d)` keeps its template while there is no shell variable `path`. Write
+`$${path}` to keep a template even when such a variable exists. Outside string literals, `${name}`
+is always a shell variable and an undefined one is an error.
+
 **Built-in Functions**:
 
 **if(condition, trueValue, falseValue)** - Conditional expression
@@ -863,10 +893,12 @@ events/jdk.FileRead | select(substring(path, 5) as pathTail)
 events/jdk.FileRead | select(substring(path, 0, 10) as prefix)
 ```
 
-**length(string)** - Get string length
+**length(value)** - The length of a string, or the number of elements of a list or array, as
+`len()` in a filter; `null` for any other value
 ```
 events/jdk.FileRead | select(length(path) as pathLength)
 events/jdk.ExecutionSample | select(length(sampledThread/javaName) as nameLen)
+events/jdk.ExecutionSample | select(length(stackTrace/frames) as stackDepth)
 ```
 
 **coalesce(value1, value2, ...)** - Return first non-null value
@@ -893,7 +925,7 @@ events/jdk.ExecutionSample
 **formatDuration(nanos)** - Format nanosecond duration as human-readable string. Also available as a pipeline operator: `| formatDuration([path])`
 ```
 events/jdk.JavaMonitorEnter | select(startTime, formatDuration(duration) as dur, monitorClass)
-events/jdk.FileRead | select(path, formatDuration(duration) as dur) | sortBy(duration) | top(10)
+events/jdk.FileRead | top(10, by=duration) | select(path, formatDuration(duration) as dur)
 events/jdk.JavaMonitorEnter/duration | formatDuration()
 ```
 
@@ -922,6 +954,10 @@ events/jdk.ExecutionSample | select(
 **Expression Evaluation**:
 - Field references in expressions access the current row's data
 - Arithmetic operations convert values to numbers (null becomes 0)
+- `+`, `-` and `*` on two whole numbers give a whole number, exactly (`startTime + duration` keeps
+  every nanosecond); only on overflow is the result a double
+- `/` gives a whole number when the division is exact (`bytesRead / 1024` on 589824 is `576`),
+  otherwise a decimal
 - String concatenation converts all values to strings
 - Division by zero returns NaN
 - Functions receive evaluated arguments
@@ -1048,7 +1084,7 @@ events/jdk.ObjectAllocationSample
 events/jdk.JavaMonitorEnter | select(startTime, formatDuration(duration) as dur, monitorClass)
 
 # Top slowest file reads
-events/jdk.FileRead | select(path, formatDuration(duration) as dur) | sortBy(duration) | top(10)
+events/jdk.FileRead | top(10, by=duration) | select(path, formatDuration(duration) as dur)
 ```
 
 ## Usage Patterns
@@ -1358,8 +1394,8 @@ show metadata/jdk.types.Method/name | count()
 # List all chunks
 show chunks
 
-# Chunk summary stats
-show chunks --summary
+# Chunk summary stats (an option of the chunks command, not of show)
+chunks --summary
 
 # Large chunks only
 show chunks[size>10000000]
@@ -1404,10 +1440,13 @@ In the interactive shell, use these commands:
 - `use <id|alias>` (or `session`) - Switch session
 - `close [<id|alias>|--all]` - Close session(s)
 - `info [<id|alias>]` - Show session info
-- `show <expr> [options]` - Execute JfrPath query
+- `show <expr> [options]` - Execute JfrPath query. Options (`--limit N`, `--format`, `--tree`,
+  `--depth N`, `--list-match any|all|none`) are read outside string literals, brackets and
+  parentheses, so `[path ~ "--tree"]` is a pattern; an unknown option or a bad value is an error.
+  An option value may be a variable: `--limit ${n}`
 - `metadata [options]` - List types
 - `metadata class <name> [options]` - Inspect class
-- `chunks [options]` - List chunks
+- `chunks [options]` - List chunks (`chunks | count()`, `chunks/1` and `chunks[...]` are queries)
 - `chunk <index> show` - Show specific chunk
 - `index [--sidecar]` / `index status` - Build the recording's index, or show which index answers
   ([The recording index](#the-recording-index))

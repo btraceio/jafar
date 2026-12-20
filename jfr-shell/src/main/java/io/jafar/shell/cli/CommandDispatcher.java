@@ -1000,6 +1000,19 @@ public class CommandDispatcher {
         return true;
       }
 
+      // 'chunks | count()', 'metadata | count()', 'chunks/1', 'chunks[size>1000]': a JfrPath root
+      // with a pipeline, an index or a filter is a query, not the command of the same name, as in
+      // jafar-shell (JfrCommandLine). The commands used to print their listing and drop the rest.
+      if (isRootQuery(cmd, line)) {
+        if (liveSessionGuard("queries")) return true;
+        if (currentJfrSession() == null) return false;
+        List<String> showArgs = new ArrayList<>(args.size() + 1);
+        showArgs.add(parts[0]);
+        showArgs.addAll(args);
+        cmdShow(showArgs, "show " + line.trim());
+        return true;
+      }
+
       // Handle module-specific root types as show aliases (e.g. objects/, classes, gcroots)
       if (moduleEvaluator != null && currentJfrSession() == null) {
         for (String root : moduleEvaluator.getRootTypes()) {
@@ -1801,148 +1814,132 @@ public class CommandDispatcher {
     return true;
   }
 
+  private static final Set<String> SHOW_VALUE_OPTIONS =
+      Set.of("--limit", "--format", "--depth", "--list-match");
+  private static final Set<String> SHOW_FLAGS = Set.of("--tree");
+  private static final Set<String> MODULE_SHOW_OPTIONS = Set.of("--limit", "--format");
+
+  /** The line after its first word: the command ({@code show}, {@code select}) or the root. */
+  /** Whether {@code line}, whose first word is {@code cmd}, is a query on a command's root word. */
+  static boolean isRootQuery(String cmd, String line) {
+    if (JfrCommandLine.QUERY_ROOTS.contains(cmd)) {
+      return JfrCommandLine.commandOf(line) == null;
+    }
+    for (String root : JfrCommandLine.QUERY_ROOTS) {
+      if (cmd.length() > root.length()
+          && cmd.startsWith(root)
+          && "|[/".indexOf(cmd.charAt(root.length())) >= 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String afterCommandWord(String fullLine) {
+    String t = fullLine.trim();
+    int space = 0;
+    while (space < t.length() && !Character.isWhitespace(t.charAt(space))) space++;
+    String first = t.substring(0, space).toLowerCase(Locale.ROOT);
+    return "show".equals(first) || "select".equals(first) ? t.substring(space).trim() : t;
+  }
+
+  /** An option value with its {@code ${var}} references substituted ({@code --limit ${n}}). */
+  private String substituteOption(String value) {
+    if (!VariableSubstitutor.hasVariables(value)) {
+      return value;
+    }
+    try {
+      return new VariableSubstitutor(getSessionStore(), globalStore).substitute(value);
+    } catch (Exception e) {
+      throw new IllegalArgumentException("Variable substitution failed: " + e.getMessage());
+    }
+  }
+
   private void cmdShow(List<String> args, String fullLine) throws Exception {
     var cur = sessions.current();
     if (cur.isEmpty()) {
       io.error("No session open");
       return;
     }
-    // parse options: support --limit N, --format json, and metadata-only: --tree [--depth N]
+    // Options are words starting with -- outside literals, brackets and parentheses (ShowLine):
+    // --limit N, --format F, --list-match M, and for metadata --tree [--depth N]
+    showTruncated = false;
+    ShowLine parsed;
     Integer limit = null;
     String format = cur.get().outputFormat;
-    showTruncated = false;
-    boolean tree = false;
+    boolean tree;
     Integer depth = null;
     JfrPath.MatchMode listMatchMode = JfrPath.MatchMode.ANY;
-    List<String> tokens = args;
-    for (int i = 0; i < tokens.size(); i++) {
-      String t = tokens.get(i);
-      if ("--limit".equals(t) && i + 1 < tokens.size()) {
-        limit = Integer.parseInt(tokens.get(i + 1));
-        tokens = new ArrayList<>(tokens);
-        tokens.remove(i + 1);
-        tokens.remove(i);
-        i -= 1;
-        continue;
+    try {
+      parsed = ShowLine.parse(afterCommandWord(fullLine), SHOW_VALUE_OPTIONS, SHOW_FLAGS);
+      tree = parsed.has("--tree");
+      if (parsed.has("--limit")) {
+        limit = ShowLine.count("--limit", substituteOption(parsed.option("--limit")));
       }
-      if ("--format".equals(t) && i + 1 < tokens.size()) {
-        format = tokens.get(i + 1);
-        tokens = new ArrayList<>(tokens);
-        tokens.remove(i + 1);
-        tokens.remove(i);
-        i -= 1;
-        continue;
+      if (parsed.has("--format")) {
+        format = substituteOption(parsed.option("--format"));
       }
-      if ("--tree".equals(t)) {
-        tree = true;
-        tokens = new ArrayList<>(tokens);
-        tokens.remove(i);
-        i -= 1;
-        continue;
+      if (parsed.has("--depth")) {
+        depth = ShowLine.count("--depth", substituteOption(parsed.option("--depth")));
       }
-      if ("--depth".equals(t) && i + 1 < tokens.size()) {
-        try {
-          depth = Integer.parseInt(tokens.get(i + 1));
-        } catch (NumberFormatException nfe) {
-          io.error("Invalid --depth value: " + tokens.get(i + 1));
-          return;
-        }
-        tokens = new ArrayList<>(tokens);
-        tokens.remove(i + 1);
-        tokens.remove(i);
-        i -= 1;
-        continue;
+      if (parsed.has("--list-match")) {
+        String mm = substituteOption(parsed.option("--list-match"));
+        listMatchMode =
+            switch (mm.toLowerCase(Locale.ROOT)) {
+              case "any" -> JfrPath.MatchMode.ANY;
+              case "all" -> JfrPath.MatchMode.ALL;
+              case "none" -> JfrPath.MatchMode.NONE;
+              default -> throw new IllegalArgumentException("Invalid --list-match value: " + mm);
+            };
       }
-      if ("--list-match".equals(t) && i + 1 < tokens.size()) {
-        String mm = tokens.get(i + 1).toLowerCase(Locale.ROOT);
-        switch (mm) {
-          case "any" -> listMatchMode = JfrPath.MatchMode.ANY;
-          case "all" -> listMatchMode = JfrPath.MatchMode.ALL;
-          case "none" -> listMatchMode = JfrPath.MatchMode.NONE;
-          default -> {
-            io.error("Invalid --list-match value: " + tokens.get(i + 1));
-            return;
-          }
-        }
-        tokens = new ArrayList<>(tokens);
-        tokens.remove(i + 1);
-        tokens.remove(i);
-        i -= 1;
-        continue;
-      }
+    } catch (IllegalArgumentException e) {
+      io.error(e.getMessage());
+      return;
     }
     if (showSink != null) {
       // --json: the result goes to the sink, whatever --format says
       format = "json";
     }
-    if (tokens.isEmpty()) {
+    String expr = parsed.expression();
+    if (expr.isEmpty()) {
       io.error(
           "Usage: show <expr> [--limit N] [--format table|json|csv|tui] [--tree] [--depth N]"
               + " [--list-match any|all|none]");
       return;
     }
-    // Extract expression from fullLine to preserve pipe operators that get lost in tokenization
-    String expr;
-    int showIdx = fullLine.indexOf("show");
-    if (showIdx >= 0) {
-      String afterShow = fullLine.substring(showIdx + 4).trim();
-      // Remove options from the beginning/end while preserving the core expression
-      expr =
-          afterShow
-              .replaceAll("--limit\\s+\\d+", "")
-              .replaceAll("--format\\s+\\S+", "")
-              .replaceAll("--tree", "")
-              .replaceAll("--depth\\s+\\d+", "")
-              .replaceAll("--list-match\\s+\\S+", "")
-              .trim();
-    } else {
-      expr = String.join(" ", tokens);
-    }
 
-    // Check for piping from lazy variable: ${var} | pipeline
-    Pattern varPipePattern = Pattern.compile("^\\$\\{([a-zA-Z_][a-zA-Z0-9_]*)\\}\\s*\\|(.+)$");
-    Matcher varPipeMatcher = varPipePattern.matcher(expr.trim());
-    if (varPipeMatcher.matches()) {
-      String varName = varPipeMatcher.group(1);
-      String pipelinePart = varPipeMatcher.group(2).trim();
-
-      // Look up the variable
+    // Piping from a query variable: ${var} | pipeline
+    String[] varPipe = VariablePipe.split(expr);
+    if (varPipe != null) {
+      String varName = varPipe[0];
       Value val = null;
       if (getSessionStore() != null && getSessionStore().contains(varName)) {
         val = getSessionStore().get(varName);
       } else if (globalStore.contains(varName)) {
         val = globalStore.get(varName);
       }
-
       if (val instanceof LazyQueryValue lqv) {
         try {
-          // Get cached result
-          Object cached = lqv.get();
-          if (cached instanceof List<?> cachedList) {
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> rows = (List<Map<String, Object>>) cachedList;
-
-            // Parse the pipeline part using a dummy expression
-            String dummyExpr = "events/_dummy | " + pipelinePart;
-            var dummyQuery = JfrPathParser.parse(dummyExpr);
-            if (dummyQuery.pipeline != null && !dummyQuery.pipeline.isEmpty()) {
-              var eval = new JfrPathEvaluator(listMatchMode);
-              rows = eval.applyToRows(rows, dummyQuery.pipeline);
-              rows = cut(rows, limit);
-              if (isFlameGraph(rows)) {
-                if (!noJsonForm("a flame graph"))
-                  FlameGraphRenderer.render((FlameNode) rows.get(0).get("__flamegraph"), io);
-              } else if ("json".equalsIgnoreCase(format)) {
-                emitJson(fullLine, forOutput(rows, lqv.getQueryString()), limit);
-              } else if ("csv".equalsIgnoreCase(format)) {
-                CsvRenderer.render(forOutput(rows, lqv.getQueryString()), io);
-              } else if ("tui".equalsIgnoreCase(format)) {
-                TuiTableRenderer.render(rows, io);
-              } else {
-                TableRenderer.render(rows, io);
-              }
-              return;
+          // Variables in the pipeline are text, as anywhere in a query: '${v} | head(${n})'
+          String pipeline =
+              new VariableSubstitutor(getSessionStore(), globalStore).substituteQuery(varPipe[1]);
+          List<Map<String, Object>> rows =
+              VariablePipe.rows(lqv.query(), lqv.session(), lqv::get, pipeline, listMatchMode);
+          if (rows != null) {
+            rows = cut(rows, limit);
+            if (isFlameGraph(rows)) {
+              if (!noJsonForm("a flame graph"))
+                FlameGraphRenderer.render((FlameNode) rows.get(0).get("__flamegraph"), io);
+            } else if ("json".equalsIgnoreCase(format)) {
+              emitJson(fullLine, forOutput(rows, lqv.getQueryString()), limit);
+            } else if ("csv".equalsIgnoreCase(format)) {
+              CsvRenderer.render(forOutput(rows, lqv.getQueryString()), io);
+            } else if ("tui".equalsIgnoreCase(format)) {
+              TuiTableRenderer.render(rows, io);
+            } else {
+              TableRenderer.render(rows, io);
             }
+            return;
           }
         } catch (Exception e) {
           io.error("Error piping from variable: " + e.getMessage());
@@ -1954,7 +1951,7 @@ public class CommandDispatcher {
     // Substitute variables if present
     if (VariableSubstitutor.hasVariables(expr)) {
       VariableSubstitutor sub = new VariableSubstitutor(getSessionStore(), globalStore);
-      expr = sub.substitute(expr);
+      expr = sub.substituteQuery(expr);
     }
 
     // Evaluate
@@ -2004,44 +2001,7 @@ public class CommandDispatcher {
       if (noJsonForm("a --tree rendering")) {
         return;
       }
-      if (q.segments.isEmpty()) {
-        io.error("--tree requires 'metadata/<type>' expression");
-        return;
-      }
-      String typeName = q.segments.get(0);
-      int maxDepth = depth != null ? Math.max(0, depth) : 10;
-      // If path targets a specific field, render field-focused tree
-      if (q.segments.size() >= 2) {
-        String seg1 = q.segments.get(1);
-        String fieldName = null;
-        if ("fields".equals(seg1) || "fieldsByName".equals(seg1)) {
-          if (q.segments.size() >= 3) {
-            fieldName = q.segments.get(2);
-          }
-        } else if (seg1.startsWith("fields.")) {
-          fieldName = seg1.substring("fields.".length());
-        } else if (seg1.startsWith("fieldsByName.")) {
-          fieldName = seg1.substring("fieldsByName.".length());
-        }
-        if (fieldName != null && !fieldName.isEmpty()) {
-          if ("tui".equalsIgnoreCase(format)) {
-            TuiTreeRenderer.renderFieldRecursive(
-                cur.get().session.getFilePath(), typeName, fieldName, io, maxDepth);
-          } else {
-            TreeRenderer.renderFieldRecursive(
-                cur.get().session.getFilePath(), typeName, fieldName, io, maxDepth);
-          }
-          return;
-        }
-      }
-      // Otherwise, render the class tree for the requested type
-      if ("tui".equalsIgnoreCase(format)) {
-        TuiTreeRenderer.renderMetadataRecursive(
-            cur.get().session.getFilePath(), typeName, io, maxDepth);
-      } else {
-        TreeRenderer.renderMetadataRecursive(
-            cur.get().session.getFilePath(), typeName, io, maxDepth);
-      }
+      MetadataTree.render(q, cur.get().session.getFilePath(), format, depth, io);
       return;
     }
     if (q.root == JfrPath.Root.METADATA && q.segments.isEmpty() && q.predicates.isEmpty()) {
@@ -2156,45 +2116,31 @@ public class CommandDispatcher {
       io.error("No session open");
       return;
     }
-    // Parse --limit and --format options
+    // Options outside literals, brackets and parentheses only (ShowLine)
     Integer limit = null;
     String format = cur.get().outputFormat;
-    List<String> tokens = args;
-    for (int i = 0; i < tokens.size(); i++) {
-      String t = tokens.get(i);
-      if ("--limit".equals(t) && i + 1 < tokens.size()) {
-        limit = Integer.parseInt(tokens.get(i + 1));
-        tokens = new ArrayList<>(tokens);
-        tokens.remove(i + 1);
-        tokens.remove(i);
-        i -= 1;
-        continue;
+    String expr;
+    try {
+      ShowLine parsed = ShowLine.parse(afterCommandWord(fullLine), MODULE_SHOW_OPTIONS, Set.of());
+      if (parsed.has("--limit")) {
+        limit = ShowLine.count("--limit", substituteOption(parsed.option("--limit")));
       }
-      if ("--format".equals(t) && i + 1 < tokens.size()) {
-        format = tokens.get(i + 1);
-        tokens = new ArrayList<>(tokens);
-        tokens.remove(i + 1);
-        tokens.remove(i);
-        i -= 1;
+      if (parsed.has("--format")) {
+        format = substituteOption(parsed.option("--format"));
       }
-    }
-    if (tokens.isEmpty()) {
-      io.error("Usage: show <expr> [--limit N] [--format table|json|csv|tui]");
+      expr = parsed.expression();
+    } catch (IllegalArgumentException e) {
+      io.error(e.getMessage());
       return;
     }
-    // Extract expression from fullLine to preserve pipe operators
-    String expr;
-    int showIdx = fullLine.indexOf("show");
-    if (showIdx >= 0) {
-      String afterShow = fullLine.substring(showIdx + 4).trim();
-      expr = afterShow.replaceAll("--limit\\s+\\d+", "").replaceAll("--format\\s+\\S+", "").trim();
-    } else {
-      expr = String.join(" ", tokens);
+    if (expr.isEmpty()) {
+      io.error("Usage: show <expr> [--limit N] [--format table|json|csv|tui]");
+      return;
     }
     // Substitute variables if present
     if (VariableSubstitutor.hasVariables(expr)) {
       VariableSubstitutor sub = new VariableSubstitutor(getSessionStore(), globalStore);
-      expr = sub.substitute(expr);
+      expr = sub.substituteQuery(expr);
     }
     Object query = evaluator.parse(expr);
     @SuppressWarnings("unchecked")
@@ -2457,7 +2403,7 @@ public class CommandDispatcher {
       io.println("  Aggregations:");
       io.println("    | count()                  → number of rows/events");
       io.println("    | sum([path])              → sum of numeric values");
-      io.println("    | stats([path])            → min,max,avg,stddev for numeric values");
+      io.println("    | stats([path])            → min,max,avg,stddev,count of numeric values");
       io.println("    | quantiles(q1,q2[,path=]) → pXX columns at requested quantiles");
       io.println("    | sketch([path])           → stats + p50,p90,p99");
       io.println(
@@ -2813,6 +2759,7 @@ public class CommandDispatcher {
     return forOutput(rows, ConstantValues.holdsRecordingValues(query));
   }
 
+  /** One {@code value} row per value: the rows a projected path's values become in a pipeline. */
   private static boolean isFlameGraph(List<Map<String, Object>> rows) {
     return rows.size() == 1 && rows.get(0).containsKey("__flamegraph");
   }
@@ -3121,7 +3068,7 @@ public class CommandDispatcher {
     }
   }
 
-  /** chunks [--summary|--list] [--range N-M] Default: list all chunks */
+  /** chunks [--summary] [--range N-M] [--format F]: lists the chunks, or sums them up. */
   private void cmdChunks(List<String> args) throws Exception {
     var cur = sessions.current();
     if (cur.isEmpty()) {
@@ -3137,15 +3084,32 @@ public class CommandDispatcher {
       return;
     }
 
-    boolean summary = args.contains("--summary");
-    String range = extractOption(new ArrayList<>(args), "--range");
+    boolean summary = false;
+    String range = null;
     String format = cur.get().outputFormat;
-
-    // Parse --format option
     for (int i = 0; i < args.size(); i++) {
-      if ("--format".equals(args.get(i)) && i + 1 < args.size()) {
-        format = args.get(i + 1);
-        break;
+      String arg = args.get(i);
+      switch (arg) {
+        case "--summary" -> summary = true;
+        case "--range", "--format" -> {
+          if (i + 1 >= args.size()) {
+            io.error(arg + " needs a value");
+            return;
+          }
+          String value = args.get(++i);
+          if ("--range".equals(arg)) {
+            range = value;
+          } else {
+            format = value;
+          }
+        }
+        default -> {
+          io.error(
+              (arg.startsWith("--") ? "Unknown option: " : "Unexpected argument: ")
+                  + arg
+                  + " (usage: chunks [--summary] [--range N-M] [--format table|json|csv|tui])");
+          return;
+        }
       }
     }
 
@@ -3503,7 +3467,12 @@ public class CommandDispatcher {
     if (VariableSubstitutor.hasVariables(exprPart) && !MapMerge.isMergeCall(exprPart)) {
       try {
         VariableSubstitutor sub = new VariableSubstitutor(getSessionStore(), globalStore);
-        exprPart = sub.substitute(exprPart);
+        // A quoted value is text: every ${name} in it is a variable. Anything else may be a
+        // query, whose string literals can hold templates ('select("${path}" as p)').
+        exprPart =
+            exprPart.startsWith("\"") && exprPart.endsWith("\"")
+                ? sub.substitute(exprPart)
+                : sub.substituteQuery(exprPart);
       } catch (Exception e) {
         io.error("Variable substitution failed: " + e.getMessage());
         return;

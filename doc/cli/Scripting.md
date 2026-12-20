@@ -94,9 +94,8 @@ same, but running the shipped examples both ways shows what changes:
 
 - Tables are drawn without the box and end with `(N rows)`; `info` prints its own layout. A
   column holding a multi-field value, such as `eventThread`, is printed as
-  `{virtual=false, javaThreadId=0, osName=VM Thread, ...}`, where jfr-shell's table leaves the
-  column out.
-- The other rows of the table below: `show ${var} | ...` and `true`/`false`.
+  `{virtual=false, javaThreadId=0, osName=VM Thread, ...}`, as jfr-shell's table now does too.
+- The other rows of the table below, such as `true`/`false`.
 
 To keep jfr-shell's behaviour, run the script with `jfr-shell script` (the `jfr-shell` jbang alias,
 or `java -cp jafar-shell-<version>-all.jar io.jafar.shell.Main script ...`). `-b/--backend` on
@@ -109,7 +108,7 @@ Where the two shells differ:
 | | `jfr-shell` | `jafar-shell` |
 |---|---|---|
 | Query variables | JfrPath; `count()`/`sum()` results are stored as scalars at once, `toMap()` as a map | any session's language; always lazy. `${n}` still reads a count's value; a query ending in `toMap()` is read as its map (`${v.size}` counts entries, `${v.key}` reads one), decided from the query, so a one-row result of any other query, such as `top(1)`, still has `.size` 1; `merge()` takes a variable whose rows are one map |
-| `show ${var}` | `show ${var} \| <pipeline>` re-pipes a JfrPath variable's rows | `show ${var}` alone prints the variable's rows — or, for a JfrPath variable whose query is a projected path (`events/<type>/<field>`), the values it names, as typing the path does; `${var[0]}` and `${var.size}` still read the rows. Piping a variable is not supported |
+| `show ${var}` | the same in both shells, for a JfrPath variable: `show ${var}` prints what its query shows, and `show ${var} \| <pipeline>` runs the pipeline on it, as typing the query with the pipeline does — for a projected path (`events/<type>/<field>`), on the values it names. Variables inside the pipeline (`head(${n})`) are substituted | the same; `show ${var}` also prints the rows of a variable of another format, and `${var[0]}` and `${var.size}` still read the rows |
 | Running scripts | `script <path>`, `script run <name>`, `script list`, `jfr-shell script <file\|-> [args]` | `script <path> [args]` at the prompt, and `jafar-shell script <file\|-> [args] [--continue-on-error] [-b <backend>]` on the command line — both in this shell, so a script can open every format. On the command line it is quiet like jfr-shell's, errors go to stderr, and the exit status is 1 on failure; `-b` picks the backend for recordings, as in jfr-shell |
 | `$1` in an interactive `script` | the current session's recording is prepended as `$1` | arguments are exactly what you typed |
 | JFR commands | `metadata`, `chunks`, `chunk`, `constants`/`cp`, `backend` | the same commands (jfr-shell's implementations) on a recording; `metadata/...`, `chunks \| ...` and `show metadata` remain queries |
@@ -342,6 +341,21 @@ events/jdk.FileRead[bytesRead>=${threshold}] --limit ${limit}
 set count = events/jdk.FileRead | count()
 echo "Found ${count.count} file read events"
 ```
+
+**Variables and JfrPath string templates.** A query's string literal can hold a JfrPath template,
+`"${path}"`, which reads a field of each event. In a query (`show`, a bare query line, or the right
+side of `set` when it is not quoted), a `${name}` inside a string literal is a shell variable only
+when one of that name is defined; otherwise it is left for the template:
+
+```bash
+events/jdk.FileRead | select("File: ${path}" as d)    # template: no variable 'path'
+set p = "/tmp"
+events/jdk.FileRead[path ~ "${p}"]                    # variable p wins
+events/jdk.FileRead | select("$${p}" as d)            # $${...} is always a template
+```
+
+Outside string literals, and in `echo`, `if` and quoted `set` values, every `${name}` is a shell
+variable, and an undefined one is an error.
 
 #### Advanced Substitution Syntax
 

@@ -52,12 +52,13 @@ final class PathValues {
   @SuppressWarnings("unchecked")
   static void extractWithArrayIteration(Object current, List<Object> pathTokens, List<Object> out) {
     if (pathTokens.isEmpty()) {
-      // Reached end of path
+      // Reached end of path. Unwrap ComplexType first: a constant-pool reference to nothing is a
+      // ComplexType whose value is null, and is no value, as a missing field is not (the rows
+      // route sees it resolved to null; a null here made streamed groupBy() a null group)
+      if (current instanceof ComplexType ct) {
+        current = ct.getValue();
+      }
       if (current != null) {
-        // Unwrap ComplexType and ArrayType for final result
-        if (current instanceof ComplexType ct) {
-          current = ct.getValue();
-        }
         Object unwrapped = unwrapArrayLike(current);
         if (unwrapped != null) {
           out.add(unwrapped);
@@ -368,8 +369,8 @@ final class PathValues {
     if (val == null) return null;
     if (val instanceof CharSequence s) return s.length();
     if (val instanceof java.util.Collection<?> c) return c.size();
-    Object arr = val;
-    if (arr.getClass().isArray()) return java.lang.reflect.Array.getLength(arr);
+    Object arr = unwrapArrayLike(val); // arrays and ArrayType
+    if (arr != null) return java.lang.reflect.Array.getLength(arr);
     return null;
   }
 }

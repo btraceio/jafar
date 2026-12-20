@@ -4,7 +4,11 @@ import io.jafar.shell.JFRSession;
 import io.jafar.shell.cli.CommandDispatcher;
 import io.jafar.shell.cli.ConstantValues;
 import io.jafar.shell.cli.FlameGraphRenderer;
+import io.jafar.shell.cli.JfrCommandLine;
+import io.jafar.shell.cli.MetadataTree;
+import io.jafar.shell.cli.ShowLine;
 import io.jafar.shell.cli.ShowShape;
+import io.jafar.shell.cli.VariablePipe;
 import io.jafar.shell.core.CrossSessionContext;
 import io.jafar.shell.core.FlameNode;
 import io.jafar.shell.core.JsonText;
@@ -646,86 +650,18 @@ public final class Shell implements AutoCloseable {
    * JFR session: run by that dispatcher, which shares this shell's {@link #sessions} and prints to
    * this terminal. Shared with {@link ShellCompleter} so completion offers exactly what runs.
    */
-  static final java.util.Set<String> JFR_COMMANDS =
-      java.util.Set.of("metadata", "chunks", "chunk", "cp", "constants", "backend", "index");
-
-  // The same names as an array, for the per-line match below: iterating it allocates nothing.
-  private static final String[] JFR_COMMAND_NAMES = JFR_COMMANDS.toArray(new String[0]);
+  static final java.util.Set<String> JFR_COMMANDS = JfrCommandLine.COMMANDS;
 
   /**
-   * True for {@code metadata --summary} or {@code chunks}; false for a query that starts with the
-   * same word. {@code metadata/jdk.ExecutionSample}, {@code constants/...} and {@code chunks[...]}
-   * are not the bare word. A line with a pipeline ({@code chunks --format json | count()}) or
-   * {@code --limit} is a query too: jfr-shell's commands have neither, so its handlers would print
-   * every row and ignore the rest. Two exceptions, both jfr-shell's {@code cmdCp}: the one pipeline
-   * a command takes, {@code cp <type> | crossref()} (spaces around the pipe optional), and {@code
-   * --limit} on {@code cp} / {@code constants}, which that command implements.
+   * {@link JfrCommandLine#commandOf}: whether a line is one of {@link #JFR_COMMANDS} or a query.
    */
   static boolean isJfrCommand(String input) {
-    return jfrCommandOf(input) != null;
+    return JfrCommandLine.commandOf(input) != null;
   }
 
-  /**
-   * The JFR command {@code input} starts with, or {@code null}. Runs for every line typed or read
-   * from a script, so it scans in place: no split, no regex, no lower-cased copy.
-   */
+  /** {@link JfrCommandLine#commandOf}. */
   static String jfrCommandOf(String input) {
-    int n = input.length();
-    int start = skipSpace(input, 0);
-    int end = skipWord(input, start);
-    String command = null;
-    for (String name : JFR_COMMAND_NAMES) {
-      if (name.length() == end - start && input.regionMatches(true, start, name, 0, end - start)) {
-        command = name;
-        break;
-      }
-    }
-    if (command == null) {
-      return null;
-    }
-    // The remaining words: a pipeline (a word starting with '|') or --limit makes it a query.
-    // A '|' inside a word is an argument, e.g. 'metadata --regex ^(jdk|datadog)\..*'.
-    for (int word = skipSpace(input, end); word < n; word = skipSpace(input, end)) {
-      end = skipWord(input, word);
-      if (input.charAt(word) == '|') {
-        return isCrossref(command, input, word) ? command : null;
-      }
-      if (end - word == 7
-          && input.startsWith("--limit", word)
-          && !command.equals("cp")
-          && !command.equals("constants")) {
-        return null; // cp / constants take --limit; the other commands would ignore it
-      }
-    }
-    return command;
-  }
-
-  /** {@code cp <type> | crossref()}: the form jfr-shell's {@code cmdCp} takes as a command. */
-  private static boolean isCrossref(String command, String input, int pipe) {
-    if (!command.equals("cp") && !command.equals("constants")) {
-      return false;
-    }
-    int n = input.length();
-    // cmdCp matches '| crossref()' with or without a space after the pipe
-    int word = skipSpace(input, pipe + 1);
-    int end = skipWord(input, word);
-    return end - word == 10
-        && input.regionMatches(true, word, "crossref()", 0, 10)
-        && skipSpace(input, end) == n;
-  }
-
-  private static int skipSpace(String s, int i) {
-    while (i < s.length() && Character.isWhitespace(s.charAt(i))) {
-      i++;
-    }
-    return i;
-  }
-
-  private static int skipWord(String s, int i) {
-    while (i < s.length() && !Character.isWhitespace(s.charAt(i))) {
-      i++;
-    }
-    return i;
+    return JfrCommandLine.commandOf(input);
   }
 
   private void handleJfrCommand(String command, String input) {
@@ -1201,11 +1137,16 @@ public final class Shell implements AutoCloseable {
       return;
     }
 
+    if (ref.session instanceof JFRSession jfr) {
+      showJfr(evaluator, jfr, query, ref.outputFormat);
+      return;
+    }
+
     // ${var} first, as in 'objects[shallow > ${min}]', and before the flags are read so that
     // '--limit ${n}' is a number by the time it is parsed
     String cleanQuery;
     try {
-      cleanQuery = variables.substitute(query);
+      cleanQuery = variables.substituteQuery(query);
     } catch (IllegalArgumentException e) {
       printError(e.getMessage());
       return;
@@ -1232,16 +1173,6 @@ public final class Shell implements AutoCloseable {
       // display shaping, rather than each of them parsing the text again. Other formats keep the
       // text, as their evaluators were always given.
       Object parsedOrText = cleanQuery;
-      if (ref.session instanceof JFRSession jfr
-          && evaluator.parse(cleanQuery) instanceof JfrPath.Query q) {
-        // JfrQueryEvaluator.evaluate returns whole events for events/<type>/<path>; the path is
-        // honoured here, the way jfr-shell's show honours it
-        if (ShowShape.of(q) != ShowShape.ROWS) {
-          showJfrProjection(jfr, q, cleanQuery, limit, format);
-          return;
-        }
-        parsedOrText = q;
-      }
       CrossSessionContext ctx = buildCrossSessionContext();
       Object result = evaluator.evaluate(ref.session, parsedOrText, ctx);
       if (limit != null && result instanceof List<?> list) {
@@ -1254,6 +1185,123 @@ public final class Shell implements AutoCloseable {
       printStackTraceIfInteractive(e);
       flush();
     }
+  }
+
+  private static final Set<String> JFR_SHOW_VALUE_OPTIONS =
+      Set.of("--limit", "--format", "--depth");
+  private static final Set<String> JFR_SHOW_FLAGS = Set.of("--tree");
+
+  /**
+   * {@code show} on a JFR session. The options are read with jfr-shell's {@link ShowLine}, so an
+   * option word inside a literal or brackets stays part of the query, as in jfr-shell; {@code
+   * metadata/<type> --tree [--depth N]} renders the tree jfr-shell renders ({@link MetadataTree}).
+   */
+  private void showJfr(
+      QueryEvaluator evaluator, JFRSession jfr, String line, String defaultFormat) {
+    String query;
+    Integer limit = null;
+    String format = defaultFormat;
+    boolean tree;
+    Integer depth = null;
+    String expression;
+    String[] varPipe;
+    try {
+      // The options are split from the line as typed, and the variables substituted after: in the
+      // expression, and in each option value ('--limit ${n}'). So '${v} | sum()' is seen before
+      // ${v} becomes the text of its first value
+      ShowLine parsed = ShowLine.parse(line, JFR_SHOW_VALUE_OPTIONS, JFR_SHOW_FLAGS);
+      expression = parsed.expression();
+      varPipe = VariablePipe.split(expression);
+      query = varPipe != null ? null : variables.substituteQuery(expression);
+      tree = parsed.has("--tree");
+      if (parsed.has("--limit")) {
+        limit = ShowLine.count("--limit", variables.substitute(parsed.option("--limit")));
+      }
+      if (parsed.has("--format")) {
+        format = variables.substitute(parsed.option("--format")).toLowerCase(Locale.ROOT);
+      }
+      if (parsed.has("--depth")) {
+        depth = ShowLine.count("--depth", variables.substitute(parsed.option("--depth")));
+      }
+    } catch (IllegalArgumentException e) {
+      printError(e.getMessage());
+      return;
+    }
+    if (varPipe != null) {
+      if (showVariablePipe(varPipe, limit, format)) {
+        return;
+      }
+      try {
+        query = variables.substituteQuery(expression);
+      } catch (IllegalArgumentException e) {
+        printError(e.getMessage());
+        return;
+      }
+    }
+    try {
+      // Parsed once here and the parsed query passed on, to evaluate() and to the display shaping
+      if (!(evaluator.parse(query) instanceof JfrPath.Query q)) {
+        throw new IllegalStateException("not a JfrPath query: " + query);
+      }
+      if (tree && q.root == JfrPath.Root.METADATA && (q.pipeline == null || q.pipeline.isEmpty())) {
+        MetadataTree.render(q, jfr.getFilePath(), format, depth, jfrIo);
+        flush();
+        return;
+      }
+      // JfrQueryEvaluator.evaluate returns whole events for events/<type>/<path>; the path is
+      // honoured here, the way jfr-shell's show honours it
+      if (ShowShape.of(q) != ShowShape.ROWS) {
+        showJfrProjection(jfr, q, query, limit, format);
+        return;
+      }
+      Object result = evaluator.evaluate(jfr, q, buildCrossSessionContext());
+      if (limit != null && result instanceof List<?> list) {
+        result = list.subList(0, Math.min(limit, list.size()));
+      }
+      rememberResult(query, result);
+      printResult(result, format, jfr.getType(), q);
+    } catch (Exception e) {
+      error("Query error: " + e.getMessage());
+      printStackTraceIfInteractive(e);
+      flush();
+    }
+  }
+
+  /**
+   * {@code show ${v} | <pipeline>} for a query variable bound to a recording: the pipeline runs on
+   * the variable's rows ({@link VariablePipe}), as in jfr-shell. Substituting the variable as text
+   * put its first value in front of the pipeline, so {@code show ${v} | sum()} failed with "Unknown
+   * root: 3879".
+   *
+   * @return false when {@code ${v}} is not such a variable, so the line is substituted as text
+   */
+  private boolean showVariablePipe(String[] varPipe, Integer limit, String format) {
+    if (!(variables.scopes().resolve(varPipe[0]) instanceof EvaluatorLazyValue lazy)) {
+      return false;
+    }
+    try {
+      if (!(lazy.boundSession().session instanceof JFRSession jfr)) {
+        return false;
+      }
+      JfrPath.Query definedAs = lazy.parsedQuery() instanceof JfrPath.Query q ? q : null;
+      // Variables in the pipeline are text, as anywhere in a query: '${v} | head(${n})'
+      String pipeline = variables.substituteQuery(varPipe[1]);
+      List<Map<String, Object>> rows =
+          VariablePipe.rows(definedAs, jfr, lazy::get, pipeline, JfrPath.MatchMode.ANY);
+      if (rows == null) {
+        return false;
+      }
+      if (limit != null) {
+        rows = rows.subList(0, Math.min(limit, rows.size()));
+      }
+      rememberResult(lazy.getQueryString(), rows);
+      printResult(rows, format, jfr.getType(), definedAs);
+    } catch (Exception e) {
+      error("Query error: " + e.getMessage());
+      printStackTraceIfInteractive(e);
+      flush();
+    }
+    return true;
   }
 
   /**
@@ -1703,7 +1751,8 @@ public final class Shell implements AutoCloseable {
     out.println("  info [id]          Show session information");
     out.println();
     out.println("Query:");
-    out.println("  show <query>       Execute a query on current session");
+    out.println("  show <query> [--limit N] [--format table|json|csv]  Run a query on the session");
+    out.println("  show metadata/<type> --tree [--depth N]  A type's tree (JFR)");
     out.println();
     out.println("JFR recordings (need a JFR session):");
     out.println("  metadata [--summary] [--search <glob>] [--events-only] ...  List types");

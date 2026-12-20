@@ -304,8 +304,9 @@ class JfrPathSelectOpTest {
     assertEquals(2, out.get(0).size());
     assertTrue(out.get(0).containsKey("kilobytes"));
     assertTrue(out.get(0).containsKey("doubleDuration"));
-    assertEquals(2.0, (Double) out.get(0).get("kilobytes"), 0.001);
-    assertEquals(2000.0, (Double) out.get(0).get("doubleDuration"), 0.001);
+    // Whole numbers stay whole: an exact division and a product of longs are longs.
+    assertEquals(2L, out.get(0).get("kilobytes"));
+    assertEquals(2000L, out.get(0).get("doubleDuration"));
   }
 
   @Test
@@ -399,6 +400,32 @@ class JfrPathSelectOpTest {
   }
 
   @Test
+  void lengthCountsTheElementsOfAnArray() throws Exception {
+    // It was String.valueOf(value).length(): "[Ljava.lang.Object;@<identity hash>", 26 to 28 by
+    // the hash, which the exploratory suite saw as jfr-shell and jafar-shell disagreeing; and 4
+    // ("null") for a missing field
+    JFRSession session = Mockito.mock(JFRSession.class);
+    when(session.getRecordingPath()).thenReturn(Path.of("/tmp/x.jfr"));
+    var src =
+        (JfrPathEvaluator.EventSource)
+            (rec, consumer) -> {
+              consumer.accept(
+                  new JfrPathEvaluator.Event(
+                      "jdk.ExecutionSample",
+                      Map.of("frames", new Object[5], "threads", List.of("a", "b"))));
+            };
+    var q =
+        JfrPathParser.parse(
+            "events/jdk.ExecutionSample | select(length(frames) as d, length(threads) as t,"
+                + " length(nosuch) as m)");
+    Map<String, Object> row = new JfrPathEvaluator(src).evaluate(session, q).get(0);
+
+    assertEquals(5, row.get("d"));
+    assertEquals(2, row.get("t"));
+    assertNull(row.get("m"));
+  }
+
+  @Test
   void selectWithConditional() throws Exception {
     JFRSession session = Mockito.mock(JFRSession.class);
     when(session.getRecordingPath()).thenReturn(Path.of("/tmp/x.jfr"));
@@ -446,7 +473,7 @@ class JfrPathSelectOpTest {
     assertTrue(out.get(0).containsKey("kb"));
     assertTrue(out.get(0).containsKey("duration"));
     assertEquals("/tmp/file.txt", out.get(0).get("path"));
-    assertEquals(2.0, (Double) out.get(0).get("kb"), 0.001);
+    assertEquals(2L, out.get(0).get("kb"));
     assertEquals(100L, out.get(0).get("duration"));
   }
 
@@ -593,7 +620,7 @@ class JfrPathSelectOpTest {
     List<Map<String, Object>> out = eval.evaluate(session, q);
 
     assertEquals(1, out.size());
-    assertEquals("/tmp/test.log: 4.0 KB", out.get(0).get("summary"));
+    assertEquals("/tmp/test.log: 4 KB", out.get(0).get("summary"));
   }
 
   @Test

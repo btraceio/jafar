@@ -55,6 +55,7 @@ executed (R4); the wall-time column records what those runs measured.
 | Known-escapes allowlist | An input listed in `parser-core/src/test/resources/io/jafar/parser/fuzz/known-escapes.txt` may escape the oracle only with exactly its pinned delivered throwable; an entry whose input no longer escapes FAILS "stale known-escape <sha>: remove the entry" — the list is shrink-only | `./gradlew :parser-core:test --tests 'io.jafar.parser.fuzz.*' --rerun` (the oracle enforces it; `EscapeOracleTest` proves each rule permanently) | none — no test or tool ever writes the list; growth is a visible hand edit in the diff, always with a `# reason:` line | the list itself — there is deliberately no third PR-body statement (I1, D3) | `tests` (JDK 21 cell, inside `:parser-core:test`) | included in the corpus row's ~6 s |
 | Processor-count matrix (concurrency) | The three shell determinism nets, the pool-mirror abort tests, the JFR golden dumps, the shared-`ParsingContext` stress test, the typed type-filter race test and the recording index tests (both untyped readers) all hold at both pool extremes — `-XX:ActiveProcessorCount=1` and `=16`, i.e. `StreamingChunkParser` pool sizes 1 and 14 — and every covered class's JUnit XML carries the `availableProcessors=<n> …` audit line proving the flag reached that JVM (R9) | `./gradlew -Pjafar.activeProcessorCount=1 :shell-core:test --tests '*JFRSessionDeterminismTest' --rerun :jfr-shell:test --tests '*MultiChunkDeterminismTest' --tests '*ConstantPoolChunkLocalityTest' --rerun :parser-core:test --tests '*EventDecodeFailureTest' --tests '*JfrGoldenDumpTest' --tests '*RecordingIndexTest' --tests '*IndexSkippingTest' --rerun :parser-codegen:test --tests '*GeneratedEventDecodeFailureTest' --tests '*SharedParsingContextStressTest' --tests '*TypedTypeFilterChunkRaceTest' --tests '*GeneratedRecordingIndexTest' --tests '*GeneratedIndexSkippingTest' --tests '*GeneratedIndexDifferentialTest' --rerun` — then the same command with `=16` | none — the nets are the oracle | none — a race must be fixed | `concurrency-matrix` (both cells) | measured as separate invocations in the step-5 reports: nets 10 s at =1 / 6 s at =16; abort + goldens ~4 s / ~3 s; stress ~8 s / ~7.3 s warm; the single combined invocation lands with the first CI run (see the subsection's R8 note) |
 | Java/Go differential oracle | The Java and the Go untyped parser dump every corpus fixture plus the shared `go-parser/jfr/testdata` node-pool recordings under the one canonical line format (`JfrCanonicalDump` on the Java side, `go-parser/internal/differential` on the Go side), and the dumps must be identical modulo the root-caused allowlist: headers validated first (fixture sha256, event count vs line count, one-sided errors), then event totals and per-type histograms exact, then a line merge whose first mismatch names the event type, the field path and both lines | `./gradlew :parser-core:differentialTest --rerun` (needs `go` on PATH — a missing `go` fails the test naming PATH and the exact attempted command, never skips) | none — the allowlist `parser-core/src/test/resources/differential/allowlist.txt` is hand-edited and shrink-only; fixing a divergence is forced to shrink it | none — each allowlist entry documents a root-caused divergence with its proof in its `# reason:` line; a new divergence is fixed or root-caused, never waved through | `differential` (runs when `parser-core/`, `parser-codegen/` or `go-parser/` changes, and on every non-PR trigger) | ~9 s warm locally over the 6 fixtures (measured); the task deliberately sits outside `check` because it needs the Go toolchain |
+| Exploratory query checks (shells) | The queries `doc/cli/JFRPath.md` shows, typed into both shell jars (`java -jar ... script -`) on a committed recording, keep four rules: every example runs in both shells; jfr-shell and jafar-shell give the same `--format json` answer; a pipeline answers the same when its first operator runs on rows (`\| head(1000000000)` before it, or the base query held in a variable and piped); and misspelling a function, a named argument, a `--option` or a closed argument value (`agg`, `sortBy`, `asc`, `direction`) is an error | `./gradlew :jfr-shell:exploratoryTest`; `-PexploratoryJfrShellJar=… -PexploratoryJafarShellJar=… -PexploratoryBackendJar=…` runs it against other builds | none — the doc is the input, the recording is committed (`RecordingGenerator` rewrites it only when the doc names an event type it lacks) | none — `jfr-shell/src/exploratoryTest/resources/known-findings.txt` lists the known failures under one reason per defect; a listed check that passes fails "remove from known-findings.txt", so the list only shrinks | `tests` (JDK 21 cell, inside `./gradlew build`: `check` depends on it) | 28–41 s local at 1983 checks; 31 s at 2481 checks (the route checks in both shells) in twelve shell JVMs, four at a time (measured) |
 
 ## API evolution
 
@@ -682,6 +683,48 @@ so a docs-only PR does not pay for it, and on failure it uploads
 `parser-core/build/differential/` (both sides' dumps) for review. It cannot
 live in `go-parser.yml`: that workflow is filtered to `go-parser/**` and
 would never see a Java-side change (AC-6.5).
+
+## Exploratory query checks
+
+**What runs.** `:jfr-shell:exploratoryTest` (its own source set, `src/exploratoryTest`) reads every
+query in the fenced code blocks of `doc/cli/JFRPath.md`, joins multi-line ones, and runs them in
+batches through the shell jars users run, one JVM per batch:
+`java -jar <shell> script - --continue-on-error`. Each query is preceded by `echo @@EXP <n>`, so
+standard output splits into one answer per query; errors are read from the summary both shells end
+a failed script with (`Line <n>: <message>`), which names the script line. Nothing states what a
+query should answer: each check is a rule every answer must keep, so it finds defects no test was
+written for.
+
+**The four checks**, each one named dynamic test per query (so R6 compares them by name):
+
+- *Examples run* — every example, as written, runs in both shells without an error. A query on an
+  event type the recording lacks (`Event type '…' not found`) is not counted.
+- *The shells agree* — `show <query> --format json` gives the same answer in both shells, on the
+  committed recording and on the two-chunk `tck-test.jfr`. Answers are compared canonically: keys
+  in the order printed (a column order is part of the answer; sorting them hid groupBy printing
+  `count, key` streamed and `key, count` on rows), decimals to 10 significant digits, whole numbers exactly (2 is not 2.0), rows sorted
+  unless the query orders them, a file the shell wrote (a flame graph) by its SHA-256.
+- *Routes agree* — the first pipeline operator runs streamed over events, the rest on rows
+  (`JfrPathEvaluator`). `| head(1000000000)` in front of it, or the base query in a variable and
+  `show ${v} | …`, moves it onto rows and must not change the answer, in each shell. `decorateByTime`/
+  `decorateByKey` must come first by design and are skipped.
+- *Unknown names are rejected* — every function or operator name, named argument, `--option` and
+  value of `agg`/`sortBy`/`asc`/`direction` in an example is misspelt in turn; the misspelt query
+  must fail. Field names are not: a missing field reads as missing by design.
+
+**Known findings.** `known-findings.txt` holds the checks that fail today, grouped under one
+`#` reason per defect. A listed check must still fail; once a fix makes it pass, the suite fails
+until its line is deleted, and `knownFindingsNameChecks` fails on a line that names no check — the
+list only shrinks. A new failure is fixed, or root-caused and listed with its reason.
+
+**Running it against another build.** `-PexploratoryJfrShellJar=<jar>`,
+`-PexploratoryJafarShellJar=<jar>` and `-PexploratoryBackendJar=<jar>` point the checks at other
+jars, such as a release or a base commit's build, to see which findings that build has; that is
+how the suite proves itself (R5): on the jars of 48753a6, before the H1–H8 fixes, 42 checks fail,
+the H2 template, H4 `agg=` and H8 root-word defects among them.
+
+**What it does not cover.** Only JFRPath.md's examples, so a defect no example reaches is not
+found: of H1–H8, the examples reach H2, H4 and H8 only. It reads no other guide, and no TUI.
 
 ## Concurrency: the processor-count matrix
 

@@ -28,6 +28,8 @@ bin/
 !parser-core/src/test/resources/dd-trace-java-stripped/*.jfr
 # Shared Java/Go parser fixtures, built by parser-core's NodePoolFixture (see SharedFixturesTest)
 !go-parser/jfr/testdata/*.jfr
+# The exploratory query checks' recording, written by RecordingGenerator (see doc/agents/Gates.md)
+!jfr-shell/src/exploratoryTest/resources/exploratory.jfr
 **/.DS_Store
 
 harness*

@@ -601,8 +601,9 @@ class ShellArtifactTest {
     assertFalse(data.contains("{string="), output);
     assertFalse(data.contains("\"cause\": {"), output);
     String table = output.substring(output.indexOf("TABLE"), output.indexOf("CSV"));
-    assertTrue(table.contains("| System.gc()"), output);
-    assertTrue(table.contains("| java/lang/Object"), output);
+    // a cell of its own, the first: the key column comes first ("| " opens a jfr-shell row)
+    assertTrue(table.matches("(?s).*\\n(\\| )?System\\.gc\\(\\) +\\|.*"), output);
+    assertTrue(table.matches("(?s).*\\n(\\| )?java/lang/Object +\\|.*"), output);
     String csv = output.substring(output.indexOf("CSV"), output.indexOf("JSON"));
     assertTrue(csv.contains(",System.gc(),"), output);
     String json = output.substring(output.indexOf("JSON"), output.indexOf("META"));
