@@ -71,6 +71,12 @@ type Field struct {
 	// ConstantPool reports whether the field value is encoded as a constant
 	// pool index rather than inline.
 	ConstantPool bool
+	// hasConstantPoolAttr is whether the "constantPool" attribute was present,
+	// and constantPoolTrue whether it read "true"; see resolveConstantPool.
+	// Two bools, not the attribute string: they pack next to ConstantPool and
+	// keep Field at its size before VIREL support.
+	hasConstantPoolAttr bool
+	constantPoolTrue    bool
 	// Annotations are the annotations declared on the field.
 	Annotations []*Annotation
 
@@ -174,6 +180,8 @@ type Metadata struct {
 	byDenseID    []*ClassType
 	byName       map[string]*ClassType
 	stringTypeID int64
+	// native reports metadata of a VIREL native chunk.
+	native bool
 }
 
 // Class returns the type with the given ID, or nil.
@@ -247,7 +255,7 @@ type metadataEvent struct {
 
 // readMetadata decodes the metadata event located at the reader's current
 // position and builds the chunk type universe from it.
-func readMetadata(r *reader) (*metadataEvent, error) {
+func readMetadata(r *reader, native bool) (*metadataEvent, error) {
 	ev := &metadataEvent{}
 	ev.Size = r.readVarint()
 	if r.err != nil {
@@ -262,11 +270,18 @@ func readMetadata(r *reader) (*metadataEvent, error) {
 	ev.StartTime = r.readVarint()
 	ev.Duration = r.readVarint()
 	ev.MetadataID = r.readVarint()
+	if native {
+		// A native metadata event names its encoding (VIREL spec §4.3).
+		if enc := r.readVarint(); r.err == nil && enc != metadataEncodingXMLV2 {
+			return nil, fmt.Errorf("metadata event: VIREL metadata encoding %d is not supported; only encoding 0 (xml-v2) is read", enc)
+		}
+	}
 
 	md := &Metadata{
 		byID:         make(map[int64]*ClassType),
 		byName:       make(map[string]*ClassType),
 		stringTypeID: -1,
+		native:       native,
 	}
 	ev.Metadata = md
 
@@ -360,7 +375,7 @@ func (e *parsedElement) setAttribute(key, value string) {
 		case "class":
 			e.field.typeID, e.field.typeName = classRef(value)
 		case "constantPool":
-			e.field.ConstantPool = value == "true"
+			e.field.constantPoolTrue, e.field.hasConstantPoolAttr = value == "true", true
 		case "dimension":
 			if v, err := strconv.Atoi(value); err == nil {
 				e.field.Dimension = v
@@ -414,6 +429,28 @@ func (e *parsedElement) addChild(child parsedElement) {
 // maxElementDepth guards against malformed metadata driving unbounded
 // recursion.
 const maxElementDepth = 64
+
+// metadataEncodingXMLV2 is the only VIREL metadata encoding this parser reads.
+const metadataEncodingXMLV2 = 0
+
+// virelString is the string type of a VIREL native chunk's metadata.
+const virelString = "virel.String"
+
+// resolveConstantPool decides whether a field is pooled. A JFR chunk pools it
+// when the attribute reads "true". A VIREL native writer writes
+// constantPool="0", and the reference reader treats the attribute's presence as
+// pooled, except for string fields: pooled strings stay tag-encoded (spec
+// §4.1), so they are read as strings. Same rule as the Java parser's
+// MetadataField.hasConstantPool.
+func resolveConstantPool(md *Metadata, f *Field) bool {
+	if !md.native {
+		return f.constantPoolTrue
+	}
+	if !f.hasConstantPoolAttr {
+		return false
+	}
+	return f.Type == nil || f.Type.Name != "java.lang.String"
+}
 
 // readElement decodes one metadata element and everything below it. Classes
 // register themselves as they are completed, so a class nested under an element
@@ -488,6 +525,10 @@ func readElement(r *reader, md *Metadata, depth int) (parsedElement, error) {
 			return el, fmt.Errorf("metadata class %q: %w", el.class.Name, err)
 		}
 		el.class.ID = id
+		if md.native && el.class.Name == virelString {
+			// virel.String is java.lang.String's role in a native chunk.
+			el.class.Name = "java.lang.String"
+		}
 		el.class.primitive = primitiveTypeNames[el.class.Name]
 		md.addClass(el.class)
 	}
@@ -501,6 +542,7 @@ func resolveReferences(md *Metadata) {
 	for _, c := range md.Classes {
 		for _, f := range c.Fields {
 			f.Type = resolveClass(md, f.typeID, f.typeName)
+			f.ConstantPool = resolveConstantPool(md, f)
 			resolveAnnotations(md, f.Annotations)
 		}
 		resolveAnnotations(md, c.Annotations)

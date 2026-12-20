@@ -118,10 +118,20 @@ public final class MetadataClass extends AbstractMetadataElement {
    * @param eventr the metadata event containing subelements
    * @throws IOException if an I/O error occurs during construction
    */
+  /** The string type's name in VIREL native chunks. */
+  static final String VIREL_STRING = "virel.String";
+
   MetadataClass(RecordingStream stream, MetadataEvent eventr) throws IOException {
     super(stream, MetadataElementKind.CLASS);
     this.associatedChunk = stream.getContext().getChunkIndex();
     readSubelements(eventr);
+    if (VIREL_STRING.equals(getName())
+        && io.jafar.parser.internal_api.MutableMetadataLookup.isNativeChunk(stream.getContext())) {
+      // VIREL native writers name their string type virel.String (the reference reader and every
+      // VIREL gate treat it as the string kind). Everything here that decodes or skips a string
+      // field dispatches on java.lang.String, so the native type takes that name.
+      rename("java.lang.String");
+    }
     if (getName() == null) {
       // Types are dispatched on by name (primitives, java.lang.String) and registered by name; a
       // class without one cannot be decoded or skipped, only tripped over later.

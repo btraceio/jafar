@@ -90,7 +90,9 @@ public interface ChunkParserListener {
   /**
    * Called, before {@link #onRecordingEnd}, when the recording's last chunk is still being written
    * ({@link ChunkHeader#isUnfinishedTail}): the parse reads every chunk before it and stops there.
-   * No other callback is made for the unfinished chunk.
+   * No other callback is made for the unfinished chunk. A JFR chunk only: a VIREL native chunk the
+   * data ends inside is read up to its last whole event instead, with the usual callbacks and
+   * {@link ChunkHeader#truncated} set (VIREL spec section 3.9.4).
    *
    * @param context the recording's parser context
    * @param header the unfinished chunk's header

@@ -11,7 +11,7 @@ func (c *chunkParser) skipConstant(r *reader, ct *ClassType) error {
 	}
 	// java.lang.String entries hold the encoded string directly.
 	if ct.Name == "java.lang.String" {
-		return skipString(r)
+		return skipString(r, c.md.native)
 	}
 	// Simple types are stored unwrapped in constant pools.
 	if f := simpleTypeField(ct); f != nil {
@@ -86,7 +86,7 @@ func (c *chunkParser) skipTypeBodyInterpreted(r *reader, ct *ClassType, depth in
 	case "double":
 		r.skip(8)
 	case "java.lang.String":
-		return skipString(r)
+		return skipString(r, c.md.native)
 	default:
 		for _, f := range ct.Fields {
 			if err := c.skipField(r, f, depth); err != nil {

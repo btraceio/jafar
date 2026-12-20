@@ -209,7 +209,7 @@ final class IndexCollector {
         context.remove(Chunk.class);
         if (chunk != null && chunk.collector == IndexCollector.this) {
           // A chunk with nothing after its header is reported as skipped, and holds no event
-          boolean empty = chunk.header.size <= ChunkHeader.SIZE;
+          boolean empty = chunk.header.size <= chunk.header.headerSize();
           if (wasSkipped && !empty) {
             skipped.put(chunkIndex, Boolean.TRUE);
           } else {

@@ -55,6 +55,26 @@ public final class MetadataEvent extends AbstractEvent {
    * @throws IOException if an I/O error occurs during construction
    */
   public MetadataEvent(RecordingStream stream, boolean forceConstantPools) throws IOException {
+    this(stream, forceConstantPools, false);
+  }
+
+  /** The metadata encoding id of the binarized-XML v2 payload (VIREL spec §5.2). */
+  public static final int ENCODING_XML_V2 = 0;
+
+  /**
+   * Constructs a new MetadataEvent from the recording stream of a JFR or VIREL native chunk.
+   *
+   * <p>A VIREL native metadata event carries an envelope tag after the JFR preamble: a varint
+   * encoding id, then the payload in that encoding (VIREL spec §5.2). Only encoding 0, the
+   * binarized-XML v2 payload JFR uses, is read; any other is rejected by name.
+   *
+   * @param stream the recording stream to read from
+   * @param forceConstantPools whether to force constant pool processing
+   * @param nativeChunk whether the event belongs to a VIREL native chunk
+   * @throws IOException if an I/O error occurs during construction
+   */
+  public MetadataEvent(RecordingStream stream, boolean forceConstantPools, boolean nativeChunk)
+      throws IOException {
     super(stream);
     size = (int) stream.readVarint();
     if (size == 0) {
@@ -68,6 +88,17 @@ public final class MetadataEvent extends AbstractEvent {
     duration = stream.readVarint();
     metadataId = stream.readVarint();
     this.forceConstantPools = forceConstantPools;
+    if (nativeChunk) {
+      long encoding = stream.readVarint();
+      if (encoding != ENCODING_XML_V2) {
+        throw new IOException(
+            "VIREL metadata encoding "
+                + encoding
+                + " is not supported; only encoding "
+                + ENCODING_XML_V2
+                + " (xml-v2) is read");
+      }
+    }
 
     readStringTable(stream);
     AbstractMetadataElement top = readElement(stream);

@@ -51,7 +51,7 @@ public final class ParsingUtils {
    *
    * <p>This method handles various string encoding formats used in JFR recordings: - ID 0: null
    * string - ID 1: empty string - ID 2: string constant reference - ID 3: UTF-8 encoded string - ID
-   * 4: UTF-16 encoded string - ID 5: LATIN1 encoded string
+   * 4: UTF-16 encoded string - ID 5: LATIN1 encoded string - ID 6: VIREL BYTES (native chunks)
    *
    * @param stream the recording stream to read from
    * @return the decoded string, or null if the string is null
@@ -71,6 +71,13 @@ public final class ParsingUtils {
       // JMC Writer stores string field values in java.lang.String constant pools
       // instead of adding them to the metadata string table
       ConstantPools constantPools = stream.getContext().getConstantPools();
+      if (ptr == 0
+          && stringTypeId != -1
+          && io.jafar.parser.internal_api.MutableMetadataLookup.isNativeChunk(
+              stream.getContext())) {
+        // VIREL native chunks: pool key 0 is null (VIREL spec §2, §5.4)
+        return null;
+      }
       if (stringTypeId == -1) {
         // lookup from metadata string constants
         return metadataString(stream.getContext().getMetadataLookup(), ptr);
@@ -128,6 +135,18 @@ public final class ParsingUtils {
               : new byte[size];
       stream.read(content, 0, size);
       return stream.getContext().utf8Parser.parse(content, size, StandardCharsets.ISO_8859_1);
+    } else if (id == 6
+        && io.jafar.parser.internal_api.MutableMetadataLookup.isNativeChunk(stream.getContext())) {
+      // VIREL BYTES (native chunks only, VIREL spec §4.1): a length and raw bytes. A string is
+      // what a string field yields, so each byte becomes the char of the same value (ISO-8859-1):
+      // nothing is lost, and getBytes(ISO_8859_1) gives the bytes back.
+      int size = byteLength(stream);
+      if (size == 0) {
+        return "";
+      }
+      byte[] content = new byte[size];
+      stream.read(content, 0, size);
+      return new String(content, StandardCharsets.ISO_8859_1);
     } else {
       throw new IOException("Unexpected string constant id: " + id);
     }
@@ -221,6 +240,12 @@ public final class ParsingUtils {
   public static void skipUTF8(RecordingStream stream) throws IOException {
     byte id = stream.read();
     switch (id) {
+      case 6: // VIREL BYTES: a length and raw bytes, native chunks only (VIREL spec §4.1)
+        if (!io.jafar.parser.internal_api.MutableMetadataLookup.isNativeChunk(
+            stream.getContext())) {
+          throw new IOException("Unexpected string constant id: " + id);
+        }
+      // fall through
       case 3:
       case 5:
         {

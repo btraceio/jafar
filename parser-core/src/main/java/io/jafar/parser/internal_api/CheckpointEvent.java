@@ -62,7 +62,53 @@ public final class CheckpointEvent extends AbstractEvent {
     this.startTime = stream.readVarint();
     this.duration = stream.readVarint();
     this.nextOffsetDelta = (int) stream.readVarint();
-    this.isFlush = stream.read() != 0;
+    int flags = stream.read() & 0xFF;
+    if (io.jafar.parser.internal_api.MutableMetadataLookup.isNativeChunk(stream.getContext())) {
+      // In a VIREL native chunk this byte is a flag byte: bit 0 FLUSH, bit 7
+      // TYPE_SUMMARY_PRESENT, every other bit zero (VIREL spec §4.4).
+      if ((flags & ~(SNAPSHOT_FLUSH | SNAPSHOT_TYPE_SUMMARY)) != 0) {
+        throw new IOException(
+            "State snapshot at "
+                + start
+                + ": reserved flag bits set (0x"
+                + Integer.toHexString(flags)
+                + ")");
+      }
+      this.isFlush = (flags & SNAPSHOT_FLUSH) != 0;
+      if ((flags & SNAPSHOT_TYPE_SUMMARY) != 0) {
+        skipTypeSummary();
+      }
+    } else {
+      this.isFlush = flags != 0;
+    }
+  }
+
+  /** State-snapshot flag: the snapshot is a flush (VIREL spec §4.4). */
+  private static final int SNAPSHOT_FLUSH = 0x01;
+
+  /** State-snapshot flag: a cumulative type summary precedes the pools (VIREL spec §4.4). */
+  private static final int SNAPSHOT_TYPE_SUMMARY = 0x80;
+
+  /**
+   * Skips a native state snapshot's type summary: {@code summaryVersion} (1), a count, then that
+   * many {@code typeId, emittedCount} varint pairs. The summary is an index; the pools that follow
+   * are what this parser reads.
+   */
+  private void skipTypeSummary() throws IOException {
+    long version = stream.readVarint();
+    if (version != 1) {
+      throw new IOException(
+          "State snapshot at " + start + ": unsupported type summary version " + version);
+    }
+    long count = stream.readVarint();
+    long end = start + size;
+    // Each pair takes at least two bytes. Divided, not doubled: 2 * count overflows for a count of
+    // 2^62 or more and would pass as negative.
+    if (count < 0 || count > (end - stream.position()) / 2) {
+      throw new IOException(
+          "State snapshot at " + start + ": implausible type summary count " + count);
+    }
+    stream.skipVarints(2 * count);
   }
 
   /**

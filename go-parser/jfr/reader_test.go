@@ -122,7 +122,7 @@ func TestSkipStringRejectsUnknownEncoding(t *testing.T) {
 	for _, id := range []byte{6, 9, 0x7f, 0x80, 0xff} {
 		data := []byte{id, 5, 'a', 'l', 'p', 'h', 'a'}
 		_, _, readErr := readString(newReader(data), md, nil)
-		skipErr := skipString(newReader(data))
+		skipErr := skipString(newReader(data), false)
 		if skipErr == nil {
 			t.Errorf("id %d: skipString returned nil, want an error", id)
 			continue
@@ -142,7 +142,7 @@ func TestSkipStringMatchesReadString(t *testing.T) {
 		append([]byte{strLatin1, 2}, 0xE9, 0x41),
 	} {
 		r := newReader(append(append([]byte{}, data...), 0x7f))
-		if err := skipString(r); err != nil {
+		if err := skipString(r, false); err != nil {
 			t.Fatalf("skipString: %v", err)
 		}
 		if got := r.readVarint(); got != 0x7f {

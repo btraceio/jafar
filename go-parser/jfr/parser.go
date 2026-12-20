@@ -193,6 +193,19 @@ type Parser struct {
 	name string
 	// unfinished is the unfinished last chunk the latest walk stopped at.
 	unfinished *ChunkHeader
+	// container is the VIREL container data was read from, once opened; data
+	// then holds its chunk streams. See container.go.
+	container *Container
+	// streamEnds are the end offsets in data of the container streams it was
+	// joined from, ascending; nil for a chunk sequence.
+	streamEnds []int
+	// streamRecovered says, for each entry of streamEnds, whether it is a run
+	// recovered from an incomplete container stream: there the walk skips
+	// what is not a readable chunk instead of failing (§3.7, §3.9.4).
+	streamRecovered []bool
+	// Diagnostics receives the problems a walk reads past rather than fails
+	// on: a foreign chunk bridged over, a chunk cut short. Nil discards them.
+	Diagnostics func(msg string)
 }
 
 // UnfinishedChunk returns the header of the recording's last chunk if the
@@ -256,23 +269,49 @@ func (p *Parser) ChunkHeaders() ([]*ChunkHeader, error) {
 // forEachChunk walks the chunk sequence, handing each chunk's header and its
 // bytes (the header included, so that chunk-relative offsets apply) to fn.
 func (p *Parser) forEachChunk(fn func(*ChunkHeader, []byte) error) error {
+	if err := p.openContainer(); err != nil {
+		return err
+	}
 	offset := 0
 	index := 1
+	streamIndex := 0
 	p.unfinished = nil
 	for offset < len(p.data) {
-		if err := checkMagic(p.data[offset:], p.name, offset); err != nil {
-			return err
+		for streamIndex < len(p.streamEnds)-1 && p.streamEnds[streamIndex] <= offset {
+			streamIndex++
 		}
-		if remaining := len(p.data) - offset; remaining < chunkHeaderSize {
-			return fmt.Errorf("%s: truncated chunk %d: %d byte(s) left, %d needed for a chunk header",
-				p.name, index, remaining, chunkHeaderSize)
+		limit := len(p.data)
+		if p.streamEnds != nil {
+			limit = p.streamEnds[streamIndex]
 		}
-		r := newReader(p.data[offset:])
-		header, err := readChunkHeader(r, index, int64(offset))
+		if next := foreignChunkEnd(p.data[offset:limit]); next >= 0 {
+			p.diagnose("bytes %d..%d before chunk %d are a foreign chunk (another JFR or VIREL native major, or a VIRL header without the native signature) and are not read",
+				offset, offset+next, index)
+			offset += next
+			continue
+		}
+		recovered := p.streamRecovered != nil && p.streamRecovered[streamIndex]
+		header, err := p.chunkHeaderAt(offset, limit, index)
+		if err == nil && recovered && (header.Size > int64(limit-offset) || header.isUnfinishedTail(int64(limit-offset))) {
+			// In a run recovered from an incomplete container stream, a chunk
+			// that runs past the run ends at a gap: a JFR chunk cannot be read
+			// without its end (§3.9.4).
+			err = errors.New("the chunk runs past the run, into a gap")
+		}
 		if err != nil {
-			return fmt.Errorf("%s: %w", p.name, err)
+			if !recovered {
+				return err
+			}
+			next := limit
+			if q := nextImplementedChunk(p.data[offset+1 : limit]); q >= 0 {
+				next = offset + 1 + q
+			}
+			p.diagnose("bytes %d..%d of a run recovered from an incomplete VIREL container stream are not read: no readable chunk at %d (%v)",
+				offset, next, offset, err)
+			offset = next
+			continue
 		}
-		if header.isUnfinishedTail(int64(len(p.data) - offset)) {
+		if header.isUnfinishedTail(int64(limit - offset)) {
 			// The producer is still writing this chunk; every chunk before it is complete.
 			p.unfinished = header
 			return nil
@@ -281,18 +320,65 @@ func (p *Parser) forEachChunk(fn func(*ChunkHeader, []byte) error) error {
 			return fmt.Errorf("%s: chunk %d does not use the compressed integer encoding (features 0x%x); only varint encoded chunks are supported",
 				p.name, index, uint32(header.Features))
 		}
-		if header.Size <= 0 || header.Size > int64(len(p.data)-offset) {
+		if header.Size <= 0 || header.Size > int64(limit-offset) {
 			return fmt.Errorf("%s: chunk %d declares size %d but only %d byte(s) are left",
-				p.name, index, header.Size, len(p.data)-offset)
+				p.name, index, header.Size, limit-offset)
 		}
 		end := offset + int(header.Size)
+		if header.Truncated {
+			// The data ends inside this native chunk: its whole events are read
+			// (spec §3.9.4), and the torn rest of its stream is not another
+			// chunk.
+			lost := header.MetadataOffset == 0
+			msg := ""
+			if lost {
+				msg = "; its metadata is lost, so none is"
+			}
+			p.diagnose("chunk %d at offset %d is cut short (%d byte(s) left); reading its events up to its last whole event at %d%s",
+				index, offset, limit-offset, end, msg)
+			if lost {
+				offset = limit
+				continue
+			}
+		}
 		if err := fn(header, p.data[offset:end]); err != nil {
 			return err
 		}
 		offset = end
+		if header.Truncated {
+			offset = limit
+		}
 		index++
 	}
 	return nil
+}
+
+// chunkHeaderAt reads the header of the chunk at offset, whose stream ends at
+// limit.
+func (p *Parser) chunkHeaderAt(offset, limit, index int) (*ChunkHeader, error) {
+	if err := checkMagic(p.data[offset:limit], p.name, offset); err != nil {
+		return nil, err
+	}
+	needed := chunkHeaderSize
+	if isNativeMagic(p.data[offset:limit]) {
+		needed = nativeHeaderSize
+	}
+	if remaining := limit - offset; remaining < needed {
+		return nil, fmt.Errorf("%s: truncated chunk %d: %d byte(s) left, %d needed for a chunk header",
+			p.name, index, remaining, needed)
+	}
+	header, err := readChunkHeader(newReader(p.data[offset:limit]), index, int64(offset))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", p.name, err)
+	}
+	return header, nil
+}
+
+// diagnose reports a problem the walk reads past to Diagnostics, if set.
+func (p *Parser) diagnose(format string, args ...any) {
+	if p.Diagnostics != nil {
+		p.Diagnostics(fmt.Sprintf("%s: ", p.name) + fmt.Sprintf(format, args...))
+	}
 }
 
 func (p *Parser) parse(opts Options, fn EventFunc) error {
@@ -303,6 +389,7 @@ func (p *Parser) parse(opts Options, fn EventFunc) error {
 			data:     data,
 			cpReader: newReader(data),
 			opts:     &opts,
+			diagnose: p.diagnose,
 		}
 		c.pools = newConstantPools(c)
 		if err := c.readChunkMetadata(); err != nil {
@@ -373,6 +460,8 @@ type chunkParser struct {
 	event Event
 	// strings deduplicates the strings decoded from this chunk.
 	strings stringCache
+	// diagnose reports a problem the parse reads past; see Parser.Diagnostics.
+	diagnose func(format string, args ...any)
 }
 
 func (c *chunkParser) readChunkMetadata() error {
@@ -384,7 +473,7 @@ func (c *chunkParser) readChunkMetadata() error {
 	if r.err != nil {
 		return r.err
 	}
-	ev, err := readMetadata(r)
+	ev, err := readMetadata(r, c.header.Native)
 	if err != nil {
 		return fmt.Errorf("metadata: %w", err)
 	}
@@ -408,6 +497,10 @@ func (c *chunkParser) checkpointFailure(err error) error {
 // is reported through Options.OnError and leaves the pools read so far in
 // place, rather than failing the chunk.
 func (c *chunkParser) readCheckpoints() error {
+	if c.header.Native && c.header.ConstantPoolOffset == 0 {
+		// A VIREL native chunk need not hold a state snapshot (spec §3.9.2).
+		return nil
+	}
 	if c.header.ConstantPoolOffset <= 0 || c.header.ConstantPoolOffset >= int64(len(c.data)) {
 		return c.checkpointFailure(fmt.Errorf("constant pool offset %d is outside the chunk", c.header.ConstantPoolOffset))
 	}
@@ -469,7 +562,19 @@ func (c *chunkParser) readCheckpoint(r *reader) (int, error) {
 	r.readVarint() // start time
 	r.readVarint() // duration
 	nextOffsetDelta := r.readVarint()
-	r.readByte() // flush flag
+	flags := uint8(r.readByte()) // the flush flag; a flag byte in a VIREL native chunk
+	if c.header.Native && r.err == nil {
+		// Bit 0 FLUSH, bit 7 TYPE_SUMMARY_PRESENT, every other bit zero
+		// (VIREL spec §4.4).
+		if flags&^(snapshotFlush|snapshotTypeSummary) != 0 {
+			return fail(fmt.Errorf("state snapshot at %d: reserved flag bits set (0x%x)", start, flags))
+		}
+		if flags&snapshotTypeSummary != 0 {
+			if err := skipTypeSummary(r, start, end); err != nil {
+				return fail(err)
+			}
+		}
+	}
 	poolCount := r.readVarint()
 	if r.err != nil {
 		return fail(r.err)
@@ -507,6 +612,37 @@ func (c *chunkParser) readCheckpoint(r *reader) (int, error) {
 		}
 	}
 	return int(nextOffsetDelta), nil
+}
+
+// VIREL native state-snapshot flags (spec §4.4).
+const (
+	snapshotFlush       = 0x01
+	snapshotTypeSummary = 0x80
+)
+
+// skipTypeSummary skips a native state snapshot's type summary:
+// summaryVersion (1), a count, then that many typeId, emittedCount varint
+// pairs. The summary is an index; the pools that follow are what this parser
+// reads.
+func skipTypeSummary(r *reader, start, end int) error {
+	version := r.readVarint()
+	if r.err != nil {
+		return r.err
+	}
+	if version != 1 {
+		return fmt.Errorf("state snapshot at %d: unsupported type summary version %d", start, version)
+	}
+	count := r.readVarint()
+	if r.err != nil {
+		return r.err
+	}
+	// Each pair takes at least two bytes. Divided, not doubled: 2*count
+	// overflows for a count of 2^62 or more and would pass as negative.
+	if count < 0 || count > int64(end-r.position())/2 {
+		return fmt.Errorf("state snapshot at %d: implausible type summary count %d", start, count)
+	}
+	r.skipVarints(int(2 * count))
+	return r.err
 }
 
 // maxZeroTypeIDs bounds the workaround for a JMC writer bug that emits zero
@@ -565,12 +701,7 @@ func (c *chunkParser) readConstantPool(r *reader, end int, indexed *[]indexedEnt
 
 func (c *chunkParser) readEvents(fn EventFunc) error {
 	r := newReader(c.data)
-	// Recompute the header size from the header encoding rather than assuming
-	// it, so that a future header layout keeps the event loop aligned.
-	if _, err := readChunkHeader(r, c.header.Order, c.header.Offset); err != nil {
-		return err
-	}
-	c.headerSize = r.position()
+	c.headerSize = c.header.HeaderSize()
 
 	size := int64(c.header.Size)
 	pos := int64(c.headerSize)
@@ -692,6 +823,9 @@ func checkMagic(data []byte, name string, offset int) error {
 	if len(data) >= 4 && data[0] == 'F' && data[1] == 'L' && data[2] == 'R' && data[3] == 0 {
 		return nil
 	}
+	if isNativeMagic(data) {
+		return nil
+	}
 	if offset == 0 {
 		for _, cm := range compressionMagics {
 			if len(data) >= len(cm.magic) && string(data[:len(cm.magic)]) == string(cm.magic) {
@@ -704,4 +838,10 @@ func checkMagic(data []byte, name string, offset int) error {
 		n = 4
 	}
 	return fmt.Errorf("%s: invalid JFR magic number %q at offset %d", name, data[:n], offset)
+}
+
+// isNativeMagic reports whether data starts with the magic of a VIREL native
+// chunk, "VIRL".
+func isNativeMagic(data []byte) bool {
+	return len(data) >= 4 && data[0] == 'V' && data[1] == 'I' && data[2] == 'R' && data[3] == 'L'
 }

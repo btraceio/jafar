@@ -13,6 +13,9 @@ const (
 	strUTF8     = 3
 	strCharArr  = 4
 	strLatin1   = 5
+	// strBytes is VIREL BYTES: a length and raw bytes, in native chunks only
+	// (VIREL spec §4.1).
+	strBytes = 6
 )
 
 // readString decodes a JFR encoded string.
@@ -34,6 +37,10 @@ func readString(r *reader, md *Metadata, cp *chunkParser) (string, bool, error) 
 		ptr := r.readVarint()
 		if r.err != nil {
 			return "", false, r.err
+		}
+		if ptr == 0 && md.native && md.stringTypeID >= 0 {
+			// VIREL native chunks: pool key 0 is null (VIREL spec §2, §5.4).
+			return "", true, nil
 		}
 		if md.stringTypeID < 0 {
 			// Within the metadata event a constant reference points into the
@@ -83,6 +90,22 @@ func readString(r *reader, md *Metadata, cp *chunkParser) (string, bool, error) 
 			return cp.strings.lookup(buf), false, nil
 		}
 		return string(buf), false, nil
+	case strBytes:
+		if !md.native {
+			return "", false, fmt.Errorf("unexpected string constant id: %d", id)
+		}
+		// A string is what a string field yields, so each byte becomes the
+		// code point of the same value (ISO-8859-1), as in the Java parser.
+		size := r.readVarint()
+		if r.err != nil {
+			return "", false, r.err
+		}
+		if size < 0 || size > int64(r.remaining()) {
+			return "", false, fmt.Errorf("byte string of %d byte(s) exceeds the remaining %d byte(s)", size, r.remaining())
+		}
+		buf := r.data[r.pos : r.pos+int(size)]
+		r.pos += int(size)
+		return latin1ToString(buf), false, nil
 	case strCharArr:
 		size := r.readVarint()
 		if r.err != nil {
@@ -107,14 +130,18 @@ func readString(r *reader, md *Metadata, cp *chunkParser) (string, bool, error) 
 	}
 }
 
-// skipString advances over a JFR encoded string without decoding it.
-func skipString(r *reader) error {
+// skipString advances over a JFR encoded string without decoding it. native
+// admits the VIREL BYTES encoding.
+func skipString(r *reader, native bool) error {
 	id := r.readByte()
 	if r.err != nil {
 		return r.err
 	}
+	if id == strBytes && !native {
+		return fmt.Errorf("unexpected string constant id: %d", id)
+	}
 	switch id {
-	case strUTF8, strLatin1:
+	case strUTF8, strLatin1, strBytes:
 		size := r.readVarint()
 		if r.err != nil {
 			return r.err

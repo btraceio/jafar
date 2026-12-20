@@ -352,6 +352,25 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   An unfinished chunk with a chunk after it is an error on both sides. Pinned by
   `unfinished_test.go` here and `UnfinishedChunkTest` in Java, which also covers Java's
   `InputStream` path (Go has none).
+* **Skipped VIREL container streams are silent here; incomplete ones are reported on both sides.**
+  Both read an incomplete chunk stream by its runs of surviving records and resync to the next chunk
+  header where a run has no readable chunk; the incomplete stream, each run that does not decode and
+  each unread span go to `Parser.Diagnostics` here and to the log in Java. A stream in an
+  unsupported or undecodable content encoding, or with no run that decodes, is skipped on both
+  sides: Java logs a warning for it (and a debug line for a non-chunk stream), here it is only named
+  in the error when no chunk stream is readable. A complete stream with no chunk counts as readable
+  on both sides: a container with only such streams is an empty recording.
+* **A cut VIREL chunk with no whole event is left out here, delivered empty in Java.** A native
+  chunk cut before its first whole event has no metadata to decode: Go skips it, Java calls
+  `onChunkStart` and `onChunkEnd` for it as for any header-only chunk. Both read every whole event
+  of a cut chunk that has one.
+* **A chunk that is only a header is an error here, skipped in Java.** A JFR or VIREL native chunk
+  whose size is its header size and whose metadata offset is 0 stops the parse here ("metadata
+  offset 0 is outside the chunk"); Java delivers it through `onChunkStart` and `onChunkEnd` with no
+  events. This predates VIREL support: it was already so for JFR chunks.
+* **Unresolved VIREL pool references are reported to `Parser.Diagnostics` here, logged in Java.**
+  Both read such a reference in a native chunk as nil (Java: null), report it once per pool, and
+  go on parsing.
 * **Untyped only.** No typed API, no code generation, no annotation processor.
 * **The type filter is per parse here, per handler in Java.** `Options.TypeFilter` governs the one
   `EventFunc` of a `ParseWith` call. Java's `UntypedJafarParser.handle(TypeFilter, EventHandler)`
@@ -471,6 +490,20 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   and recycles the map instead. Jafar's reusable `MultiTypeStack` has no Go
   counterpart either: recursion over the goroutine stack allocates nothing.
 
+## VIREL recordings
+
+`Open` and `NewParser` also read [VIREL](https://github.com/btraceio/virel) native chunk streams
+(`VIRL` magic) and VIREL containers (`VIRC`), with the same rules as the Java parser
+(`../doc/parser/Virel.md`; spec:
+[`doc/TraceContainerFormat.md`](https://github.com/btraceio/virel/blob/main/doc/TraceContainerFormat.md)). A container is replaced by its complete `virel` and `jfr` streams,
+concatenated in stream id order, on the first walk; `Parser.Container()` then returns it.
+`ReadContainer` lists, checks and extracts a container's streams. `ChunkHeader.Native`,
+`WriterID`, `Streaming`, `StreamingComplete` and `Truncated` describe a native chunk. A cut native
+chunk is read up to its last whole event, and a foreign chunk is bridged over; set
+`Parser.Diagnostics` to receive a line for each (Java logs them as warnings). Tests:
+`virel_test.go` and `virel_robust_test.go`, on the fixtures shared with the Java tests in
+`parser-core/src/test/resources/virel`.
+
 ## Not supported
 
 * Chunks that do not use the compressed (varint) integer encoding. Every
@@ -478,6 +511,8 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   one does not.
 * Compressed recording files (gzip, LZ4, zstd). The parser detects them and says
   how to decompress.
+* VIREL: metadata encodings other than 0, `zstd` container streams (skipped), and
+  the container manifest; same as Java.
 
 ## Development
 
