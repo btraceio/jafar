@@ -188,6 +188,33 @@ public final class StreamingChunkParser implements AutoCloseable {
   }
 
   /**
+   * The streams left out of a container, for the message when it holds nothing readable: the first
+   * few in words, the rest as a count. A small container can declare 100,000 streams, and a line
+   * for each exhausted the heap before anything was parsed.
+   */
+  private static final class Skipped {
+    private static final int LISTED = 10;
+    private final List<String> listed = new ArrayList<>();
+    private int count;
+
+    void add(VirelContainer.Stream s, String why) {
+      if (count++ < LISTED) {
+        listed.add(s + why);
+      }
+    }
+
+    @Override
+    public String toString() {
+      if (count == 0) {
+        return "";
+      }
+      return ": "
+          + String.join("; ", listed)
+          + (count > LISTED ? "; and " + (count - LISTED) + " more" : "");
+    }
+  }
+
+  /**
    * The chunk streams of a VIREL container ({@code virel} and {@code jfr} payloads, VIREL spec
    * §3.4.1), concatenated in stream id order into one chunk stream: chunks are self-contained, so
    * the concatenation is a valid recording (spec §3.9). Where each stream ends is kept: a chunk is
@@ -206,7 +233,7 @@ public final class StreamingChunkParser implements AutoCloseable {
   static ChunkStreams containerChunkStreams(VirelContainer container, String name)
       throws IOException {
     java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-    List<String> skipped = new ArrayList<>();
+    Skipped skipped = new Skipped();
     List<Long> ends = new ArrayList<>();
     List<Boolean> recovered = new ArrayList<>();
     java.util.Set<Long> chunkStreams = new java.util.HashSet<>();
@@ -219,7 +246,7 @@ public final class StreamingChunkParser implements AutoCloseable {
     for (VirelContainer.Stream s : container.streams()) {
       if (!chunkStreams.contains(s.id())) {
         log.debug("VIREL container {}: {} is not a chunk stream; not parsed", name, s);
-        skipped.add(s.toString());
+        skipped.add(s, "");
         continue;
       }
       if (!s.encodingSupported()) {
@@ -228,7 +255,7 @@ public final class StreamingChunkParser implements AutoCloseable {
             name,
             s,
             s.contentEncoding());
-        skipped.add(s + " (content-encoding " + s.contentEncoding() + ")");
+        skipped.add(s, " (content-encoding " + s.contentEncoding() + ")");
         continue;
       }
       if (s.complete()) {
@@ -238,7 +265,7 @@ public final class StreamingChunkParser implements AutoCloseable {
         } catch (IOException e) {
           log.warn(
               "VIREL container {}: {} does not decode; not parsed: {}", name, s, e.getMessage());
-          skipped.add(s + " (" + e.getMessage() + ")");
+          skipped.add(s, " (" + e.getMessage() + ")");
           continue;
         }
         append(out, ends, recovered, bytes, false, name);
@@ -268,15 +295,12 @@ public final class StreamingChunkParser implements AutoCloseable {
         any |= append(out, ends, recovered, bytes, true, name);
       }
       if (!any) {
-        skipped.add(s + " (no run decodes)");
+        skipped.add(s, " (no run decodes)");
       }
     }
     if (out.size() == 0 && !complete) {
       throw new IOException(
-          "VIREL container "
-              + name
-              + " holds no readable virel or jfr stream"
-              + (skipped.isEmpty() ? "" : ": " + String.join("; ", skipped)));
+          "VIREL container " + name + " holds no readable virel or jfr stream" + skipped);
     }
     long[] e = new long[ends.size()];
     boolean[] r = new boolean[ends.size()];
@@ -389,11 +413,12 @@ public final class StreamingChunkParser implements AutoCloseable {
     ParserContext recordingContext = contextFactory.newContext();
     try {
       listener.onRecordingStart(recordingContext);
+      ReadAhead in = new ReadAhead(inputStream);
       // The format is told by the first 8 bytes, read inside the recording callbacks so that a
       // failed read still ends the recording. Exactly those bytes are read ahead, and handed back
       // in front of the rest of the stream: nothing past what the parse consumes is taken.
       byte[] head = new byte[8];
-      int headLength = readFully(inputStream, head, 0, head.length);
+      int headLength = readFully(in, head, 0, head.length);
       if (VirelContainer.isContainer(head, headLength)) {
         // A container is read whole: its streams' records may interleave, and only complete
         // streams are parsed (VIREL spec §3.7).
@@ -401,7 +426,7 @@ public final class StreamingChunkParser implements AutoCloseable {
         all.write(head, 0, headLength);
         byte[] buf = new byte[1 << 16];
         int got;
-        while ((got = inputStream.read(buf)) > 0) {
+        while ((got = in.read(buf)) > 0) {
           all.write(buf, 0, got);
         }
         byte[] bytes = all.toByteArray();
@@ -415,9 +440,7 @@ public final class StreamingChunkParser implements AutoCloseable {
         return;
       }
       if (headLength > 0) {
-        inputStream =
-            new java.io.SequenceInputStream(
-                new java.io.ByteArrayInputStream(head, 0, headLength), inputStream);
+        in.unread(head, 0, headLength);
       }
       int chunkCounter = 1;
       long chunkOffset = 0;
@@ -426,12 +449,12 @@ public final class StreamingChunkParser implements AutoCloseable {
         // The end of the stream before a chunk's first byte ends the recording; anywhere else in
         // the chunk it is an error. (available() cannot tell: a pipe or socket returns 0 while it
         // waits for data.)
-        int first = inputStream.read();
+        int first = in.read();
         if (first == -1) {
           return;
         }
         headerBytes[0] = (byte) first;
-        if (readFully(inputStream, headerBytes, 1, 3) < 3) {
+        if (readFully(in, headerBytes, 1, 3) < 3) {
           throw new IOException("Unexpected EOF while reading JFR magic of chunk " + chunkCounter);
         }
         // Validate the magic: JFR (FLR\0, LE-assembled = 0x00524C46) or VIREL native (VIRL,
@@ -451,13 +474,13 @@ public final class StreamingChunkParser implements AutoCloseable {
         }
         int headerLength = nativeChunk ? ChunkHeader.NATIVE_SIZE : ChunkHeader.SIZE;
         // The rest of ChunkHeader's extent
-        if (readFully(inputStream, headerBytes, 4, headerLength - 4) < headerLength - 4) {
+        if (readFully(in, headerBytes, 4, headerLength - 4) < headerLength - 4) {
           throw new IOException("Unexpected EOF while reading the header of chunk " + chunkCounter);
         }
         if (ChunkHeader.chunkClass(headerBytes, 0, headerLength, false) == ChunkHeader.FOREIGN) {
           // Not read by these rules (VIREL spec §3.9.5): scan on for the next implemented chunk.
           long[] skipped = new long[1];
-          inputStream = bridgeForeign(inputStream, headerBytes, headerLength, skipped);
+          bridgeForeign(in, headerBytes, headerLength, skipped);
           reportForeign(chunkCounter, chunkOffset, chunkOffset + skipped[0]);
           chunkOffset += skipped[0];
           continue;
@@ -469,7 +492,7 @@ public final class StreamingChunkParser implements AutoCloseable {
           // stream if that comes first.
           byte[] chunkData;
           if (isStreamingHeader(headerBytes)) {
-            chunkData = readStreamingChunk(inputStream, headerBytes, headerLength);
+            chunkData = readStreamingChunk(in, headerBytes, headerLength);
           } else {
             long declared = 0;
             for (int i = 8; i < 16; i++) {
@@ -478,7 +501,7 @@ public final class StreamingChunkParser implements AutoCloseable {
             chunkData =
                 declared >= headerLength
                     ? readChunkOrRest(
-                        inputStream,
+                        in,
                         headerBytes,
                         headerLength,
                         (int) Math.min(declared, Integer.MAX_VALUE - 8),
@@ -510,7 +533,7 @@ public final class StreamingChunkParser implements AutoCloseable {
             }
           }
           if (parsedHeader.truncated) {
-            drain(inputStream);
+            drain(in);
             return;
           }
           chunkOffset += parsedHeader.size;
@@ -543,11 +566,10 @@ public final class StreamingChunkParser implements AutoCloseable {
         if (parsedHeader.markedUnfinished()) {
           // A stream cannot say how many bytes are left before reading them: read what there is,
           // then decide as the file path does with the length known.
-          chunkData =
-              readChunkOrRest(inputStream, headerBytes, headerSize, totalSize, chunkCounter);
+          chunkData = readChunkOrRest(in, headerBytes, headerSize, totalSize, chunkCounter);
           long left = chunkData.length;
           if (left == totalSize && (parsedHeader.metaOffset == 0 || parsedHeader.cpOffset == 0)) {
-            int next = inputStream.read();
+            int next = in.read();
             if (next != -1) {
               left = Long.MAX_VALUE; // another chunk follows: not the tail
             }
@@ -561,7 +583,7 @@ public final class StreamingChunkParser implements AutoCloseable {
             throw endOfStream(chunkCounter, chunkData.length, totalSize);
           }
         } else {
-          chunkData = readChunk(inputStream, headerBytes, headerSize, totalSize, chunkCounter);
+          chunkData = readChunk(in, headerBytes, headerSize, totalSize, chunkCounter);
         }
 
         RecordingStream chunkStream =
@@ -598,8 +620,8 @@ public final class StreamingChunkParser implements AutoCloseable {
    * @param skipped receives the length of the foreign span, from the foreign chunk's first byte
    * @return the stream to read on from: the next chunk's first byte, then the rest of {@code in}
    */
-  private static InputStream bridgeForeign(
-      InputStream in, byte[] header, int headerLength, long[] skipped) throws IOException {
+  private static void bridgeForeign(ReadAhead in, byte[] header, int headerLength, long[] skipped)
+      throws IOException {
     byte[] win = Arrays.copyOf(header, 1 << 16);
     int n = headerLength;
     long base = 0; // the span offset of win[0]
@@ -623,13 +645,53 @@ public final class StreamingChunkParser implements AutoCloseable {
       }
       if (q + 4 > n) {
         skipped[0] = base + n;
-        return in; // at its end
+        return; // at its end
       }
       if (ChunkHeader.chunkClass(win, q, n, true) == ChunkHeader.IMPLEMENTED) {
         skipped[0] = base + q;
-        return new java.io.SequenceInputStream(new java.io.ByteArrayInputStream(win, q, n - q), in);
+        in.unread(win, q, n - q);
+        return;
       }
       q++;
+    }
+  }
+
+  /**
+   * An input whose last bytes read can be handed back. A read never waits for more input while it
+   * holds such bytes. (A {@link java.io.SequenceInputStream} per foreign chunk nested as deep as
+   * their number and overflowed the stack.)
+   */
+  private static final class ReadAhead extends InputStream {
+    private final InputStream in;
+    private byte[] held = new byte[0];
+    private int at;
+
+    ReadAhead(InputStream in) {
+      this.in = in;
+    }
+
+    /** Puts the bytes in front of what is left to read. */
+    void unread(byte[] b, int off, int len) {
+      byte[] both = Arrays.copyOfRange(b, off, off + len + held.length - at);
+      System.arraycopy(held, at, both, len, held.length - at);
+      held = both;
+      at = 0;
+    }
+
+    @Override
+    public int read() throws IOException {
+      return at < held.length ? held[at++] & 0xFF : in.read();
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) throws IOException {
+      int n = Math.min(len, held.length - at);
+      if (n <= 0) {
+        return in.read(b, off, len);
+      }
+      System.arraycopy(held, at, b, off, n);
+      at += n;
+      return n;
     }
   }
 
@@ -1049,7 +1111,11 @@ public final class StreamingChunkParser implements AutoCloseable {
           // The producer is still writing this chunk; every chunk before it is complete.
           reportUnfinished(header, left);
           listener.onUnfinishedChunk(stream.getContext(), header);
-          break;
+          if (ends == null || streamIndex == ends.length - 1) {
+            break;
+          }
+          stream.position(limit); // it ends its container stream, not the ones after it
+          continue;
         }
         if (header.size > left) {
           // Without this the slice below fails on the buffer's own bounds, and a recording cut off

@@ -96,7 +96,11 @@ public final class JfrPathParser {
       if (peek() != '[') {
         // For multi-type queries, we already consumed the type list
         if (!isMultiType || segments.size() > 0) {
-          String seg = readUntil('/', '[', ' ', '|');
+          // `_dd.trace.operation`: a quoted field name, as in filters and function arguments
+          String seg =
+              peek() == '`' && !segments.isEmpty()
+                  ? readBacktickName()
+                  : readUntil('/', '[', ' ', '|');
           if (!seg.isEmpty()) segments.add(seg);
           afterSegment = true;
         }

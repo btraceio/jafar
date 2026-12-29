@@ -19,7 +19,12 @@ import java.nio.file.StandardOpenOption;
  */
 public interface VirelSink extends Closeable {
 
-  /** Appends {@code len} bytes of {@code b} from {@code off}. */
+  /**
+   * Appends {@code len} bytes of {@code b} from {@code off}, all of them or none: after an {@link
+   * IOException} the writer may hand them over again, so a sink that took some must take them back
+   * first or refuse every later write. A {@linkplain #file file} does the first, an {@linkplain
+   * #stream output stream} the second.
+   */
   void write(byte[] b, int off, int len) throws IOException;
 
   /** Whether {@link #patch} works: finalized chunks need it. */

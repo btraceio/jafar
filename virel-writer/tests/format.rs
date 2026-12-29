@@ -923,3 +923,184 @@ fn finishing_a_container_after_a_failed_manifest_write_completes_it() {
     let recs = records(&sink.into_inner().data);
     assert_eq!(recs.iter().map(|r| r.kind).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
 }
+
+/// A sink that takes part of a write before it fails, as a file on a full disk does: `fail_write`
+/// set to n fails the n-th write from now after half its bytes. Seekable or not.
+struct Short {
+    data: std::io::Cursor<Vec<u8>>,
+    fail_write: std::rc::Rc<std::cell::Cell<u32>>,
+}
+
+impl std::io::Write for Short {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        match self.fail_write.get() {
+            2 => {
+                self.fail_write.set(1);
+                self.data.write(&b[..b.len() / 2])
+            }
+            1 => {
+                self.fail_write.set(0);
+                Err(std::io::ErrorKind::StorageFull.into())
+            }
+            _ => self.data.write(b),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl std::io::Seek for Short {
+    fn seek(&mut self, p: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.data.seek(p)
+    }
+}
+
+/// Writes 20 events; the write in `end_chunk` fails after half its bytes, then works again.
+fn short_write<S: Sink>(sink: S, fail: &std::cell::Cell<u32>, streaming: bool) -> (Vec<Error>, S)
+where
+    S: Sink,
+{
+    let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+    let mut errors = Vec::new();
+    let mut w = Writer::new(sink, &mut out, &mut meta).unwrap();
+    define(&mut w);
+    w.begin_chunk(&opts(streaming)).unwrap();
+    body(&mut w, 20);
+    fail.set(2);
+    for _ in 0..2 {
+        errors.extend(w.end_chunk(5, true, true).err());
+    }
+    errors.extend(w.close().err());
+    (errors, w.into_sink())
+}
+
+#[test]
+fn a_short_write_to_a_seekable_sink_is_overwritten_by_the_retry() {
+    let fail = std::rc::Rc::new(std::cell::Cell::new(0));
+    let short = Short { data: Default::default(), fail_write: fail.clone() };
+    let (errors, sink) = short_write(IoSink::new(short).unwrap(), &fail, false);
+    assert_eq!(errors, [Error::Io], "the retry and close succeed");
+    let data = sink.into_inner().data.into_inner();
+    let c = chunks(&data);
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].size() as usize, data.len());
+    assert_eq!(c[0].events.iter().filter(|e| e.type_id == EVENT).count(), 20);
+}
+
+#[test]
+fn a_short_write_to_a_stream_ends_the_writing() {
+    let fail = std::rc::Rc::new(std::cell::Cell::new(0));
+    let short = Short { data: Default::default(), fail_write: fail.clone() };
+    let (errors, sink) = short_write(StreamSink(short), &fail, true);
+    // writing on would put the same events after the half that was taken
+    assert_eq!(errors, [Error::Torn, Error::Torn, Error::Torn]);
+    let whole = record(true, false, 20);
+    let data = sink.0.data.into_inner();
+    assert!(!data.is_empty() && data.len() < whole.len());
+    assert_eq!(data[..], whole[..data.len()], "a prefix of the recording, nothing repeated");
+}
+
+/// A sink with one call per part, as a C write callback: `fail_write` counts the parts.
+struct Parts(Flaky);
+
+impl Sink for Parts {
+    fn write(&mut self, b: &[u8]) -> virel_writer::Result<()> {
+        self.0.write(b)
+    }
+    fn can_patch(&self) -> bool {
+        false
+    }
+    fn patch(&mut self, _: u64, _: &[u8]) -> virel_writer::Result<()> {
+        Err(Error::NotSeekable)
+    }
+}
+
+#[test]
+fn a_container_record_cut_between_its_parts_ends_the_writing() {
+    for (part, expected) in [(1, vec![Error::Io]), (2, vec![Error::Torn, Error::Torn])] {
+        let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
+        let sink = Flaky::new();
+        let fail = sink.fail_write.clone();
+        let o = ContainerOptions { container_id: 1, stream_id: 1, format: "virel", label: None };
+        let sink = ContainerSink::new(Parts(sink), &o).unwrap();
+        let mut w = Writer::new(sink, &mut out, &mut meta).unwrap();
+        define(&mut w);
+        w.begin_chunk(&opts(true)).unwrap();
+        body(&mut w, 3);
+        fail.set(part);
+        let mut errors = Vec::new();
+        for _ in 0..2 {
+            errors.extend(w.end_chunk(5, false, true).err());
+        }
+        assert_eq!(errors, expected, "part {part}");
+        let finished = w.sink_mut().finish();
+        assert_eq!(finished.is_ok(), part == 1, "part {part}");
+        if part == 1 {
+            // STREAM, DATA, DATA (STREAM_END), MANIFEST, END: the record written once
+            assert_eq!(records(&w.sink().inner().0.data).len(), 5);
+        }
+    }
+}
+
+#[test]
+fn a_failed_begin_chunk_leaves_no_chunk_open() {
+    // the metadata is larger than the output buffer: it goes straight to the sink
+    let (mut out, mut meta) = ([0u8; 256], [0u8; 4096]);
+    let sink = Flaky::new();
+    let fail = sink.fail_write.clone();
+    let mut w = Writer::new(sink, &mut out, &mut meta).unwrap();
+    define(&mut w);
+    fail.set(1);
+    assert_eq!(w.begin_chunk(&opts(false)), Err(Error::Io));
+    assert!(!w.in_chunk());
+    w.begin_chunk(&opts(false)).unwrap();
+    body(&mut w, 3);
+    w.end_chunk(5, true, true).unwrap();
+    let c = chunks(&w.sink().data);
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].events.iter().filter(|e| e.type_id == EVENT).count(), 3);
+}
+
+#[test]
+fn one_failed_write_loses_one_event_when_only_end_event_is_checked() {
+    let (mut out, mut meta) = ([0u8; 512], [0u8; 4096]);
+    let sink = Flaky::new();
+    let fail = sink.fail_write.clone();
+    let mut w = Writer::new(sink, &mut out, &mut meta).unwrap();
+    define(&mut w);
+    w.begin_chunk(&opts(true)).unwrap();
+    fail.set(1);
+    let mut lost = 0;
+    for i in 0..1000 {
+        let _ = w.begin_event(EVENT);
+        w.put_long(i);
+        w.put_string_ref(0);
+        w.put_string("hi");
+        lost += w.end_event().is_err() as u32;
+    }
+    assert_eq!(fail.get(), 0, "the write did fail");
+    assert_eq!(lost, 1);
+}
+
+#[test]
+fn a_chunk_ends_when_its_last_record_fills_the_buffer() {
+    for len in 380..512 {
+        let (mut out, mut meta) = ([0u8; 512], [0u8; 4096]);
+        let mut w = Writer::new(Flaky::new(), &mut out, &mut meta).unwrap();
+        define(&mut w);
+        w.begin_chunk(&opts(false)).unwrap();
+        w.flush().unwrap();
+        w.begin_event(EVENT).unwrap();
+        w.put_long(1);
+        w.put_string_ref(0);
+        w.put_string(&"x".repeat(len));
+        if w.end_event().is_err() {
+            assert!(len > 490, "fits until the buffer is full: {len}");
+            return;
+        }
+        w.end_chunk(5, true, true).unwrap_or_else(|e| panic!("{len}: {e:?}"));
+        assert_eq!(chunks(&w.sink().data).len(), 1);
+    }
+    panic!("the buffer never filled");
+}

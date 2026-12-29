@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"math"
 	"sort"
 	"strings"
 )
@@ -356,7 +357,7 @@ func (s *Stream) DecodedBytes() ([]byte, error) {
 
 // DecodedBytesLimit returns the stream's bytes with its content encoding
 // removed. identity and gzip are supported. Decompression stops with an error
-// once the output exceeds limit bytes.
+// once the output exceeds limit bytes; math.MaxInt64 means no limit.
 func (s *Stream) DecodedBytesLimit(limit int64) ([]byte, error) {
 	return s.decode(s.Extract(), limit, false)
 }
@@ -374,6 +375,9 @@ func (s *Stream) decode(raw []byte, limit int64, cut bool) ([]byte, error) {
 			return nil, fmt.Errorf("stream %d: %w", s.ID, err)
 		}
 		defer zr.Close()
+		// limit+1 below must not overflow: math.MaxInt64 ("no limit") read nothing, without an
+		// error. A negative limit allows no byte.
+		limit = min(max(limit, 0), math.MaxInt64-1)
 		out, err := io.ReadAll(io.LimitReader(zr, limit+1))
 		if err != nil && !(cut && errors.Is(err, io.ErrUnexpectedEOF)) {
 			return nil, fmt.Errorf("stream %d: %w", s.ID, err)
@@ -473,8 +477,13 @@ func (s *Stream) String() string {
 	}
 	fmt.Fprintf(&b, " records=%d bytes=%d complete=%t", s.Records(), s.Bytes(), s.Complete())
 	if m := s.Missing(); m > 0 {
-		fmt.Fprintf(&b, " gaps=%v", s.Gaps())
-		if m > MaxListedGaps {
+		gaps := s.Gaps()
+		cut := len(gaps) > 10
+		if cut {
+			gaps = gaps[:10]
+		}
+		fmt.Fprintf(&b, " gaps=%v", gaps)
+		if cut || m > MaxListedGaps {
 			fmt.Fprintf(&b, " (%d missing)", m)
 		}
 	}
@@ -715,6 +724,37 @@ func decodeDescriptor(d []byte) ([]string, map[string][]string, error) {
 	return keys, out, nil
 }
 
+// maxDecodedTotal is the most bytes the gzip streams of one container decode
+// to together: MaxDecodedBytes bounds each, and a small file can hold many. The
+// Java parser's limit for a container's streams, 2 GiB less 8 bytes. A variable
+// for the tests.
+var maxDecodedTotal int64 = math.MaxInt32 - 8
+
+// skippedStreams describes the streams left out of a container, for the error
+// when it holds nothing readable: the first few in words, the rest as a count.
+// A small container can declare 100,000 streams.
+type skippedStreams struct {
+	listed []string
+	count  int
+}
+
+func (k *skippedStreams) add(s *Stream, why string) {
+	if k.count++; k.count <= 10 {
+		k.listed = append(k.listed, s.String()+why)
+	}
+}
+
+func (k *skippedStreams) String() string {
+	if k.count == 0 {
+		return ""
+	}
+	msg := ": " + strings.Join(k.listed, "; ")
+	if more := k.count - len(k.listed); more > 0 {
+		msg += fmt.Sprintf("; and %d more", more)
+	}
+	return msg
+}
+
 // containerChunkStreams returns the decoded bytes of the container's complete
 // chunk streams, concatenated in stream id order, and the end offset of each
 // stream in them: a chunk is read within its own stream, so an unterminated
@@ -727,7 +767,18 @@ func containerChunkStreams(c *Container, name string, diagnose func(string, ...a
 	var out []byte
 	var ends []int
 	var recovered []bool
-	var skipped []string
+	var skipped skippedStreams
+	decoded := int64(0)
+	// charge counts the bytes s decoded to against maxDecodedTotal.
+	charge := func(s *Stream, n int) error {
+		if s.ContentEncoding() == "identity" {
+			return nil // no larger than the file
+		}
+		if decoded += int64(n); decoded > maxDecodedTotal {
+			return fmt.Errorf("VIREL container %s: its gzip streams decode to more than %d bytes together", name, maxDecodedTotal)
+		}
+		return nil
+	}
 	add := func(b []byte, rec bool) bool {
 		if len(b) == 0 {
 			return false
@@ -742,18 +793,21 @@ func containerChunkStreams(c *Container, name string, diagnose func(string, ...a
 	complete := false
 	for _, s := range c.Streams {
 		if !s.isChunkStream() {
-			skipped = append(skipped, s.String())
+			skipped.add(s, "")
 			continue
 		}
 		if !s.EncodingSupported() {
-			skipped = append(skipped, fmt.Sprintf("%s (content-encoding %s)", s, s.ContentEncoding()))
+			skipped.add(s, fmt.Sprintf(" (content-encoding %s)", s.ContentEncoding()))
 			continue
 		}
 		if s.Complete() {
 			b, err := s.DecodedBytes()
 			if err != nil {
-				skipped = append(skipped, fmt.Sprintf("%s (%v)", s, err))
+				skipped.add(s, fmt.Sprintf(" (%v)", err))
 				continue
+			}
+			if err := charge(s, len(b)); err != nil {
+				return nil, nil, nil, err
 			}
 			add(b, false)
 			complete = true
@@ -768,18 +822,17 @@ func containerChunkStreams(c *Container, name string, diagnose func(string, ...a
 				diagnose("VIREL container %s: stream %d, %s: not parsed: %v", name, s.ID, run, err)
 				continue
 			}
+			if err := charge(s, len(b)); err != nil {
+				return nil, nil, nil, err
+			}
 			any = add(b, true) || any
 		}
 		if !any {
-			skipped = append(skipped, fmt.Sprintf("%s (no run decodes)", s))
+			skipped.add(s, " (no run decodes)")
 		}
 	}
 	if len(out) == 0 && !complete {
-		msg := fmt.Sprintf("VIREL container %s holds no readable virel or jfr stream", name)
-		if len(skipped) > 0 {
-			msg += ": " + strings.Join(skipped, "; ")
-		}
-		return nil, nil, nil, fmt.Errorf("%s", msg)
+		return nil, nil, nil, fmt.Errorf("VIREL container %s holds no readable virel or jfr stream%s", name, skipped.String())
 	}
 	return out, ends, recovered, nil
 }

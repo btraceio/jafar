@@ -83,8 +83,7 @@ attribute names each embedded module and version.
   `min, max, avg, stddev, count` and `sum, count`, as documented. Events
   decorated by `decorateByTime`/`decorateByKey` printed their fields in an order that changed from
   run to run (a `HashSet` ordered them by their values' hashes); they now print the event's fields
-  in order, then the `$decorator.` fields. The exploratory suite now compares column order, which
-  it had sorted away.
+  in order, then the `$decorator.` fields.
 - **`groupBy`, `sortBy`, `top` and `select` see the values of a projected path.** As the first
   stage after `events/<type>/<field>`, they read the whole events instead of the projected values:
   `events/jdk.ExecutionSample/sampledThread/javaName | groupBy(value)` failed with
@@ -100,7 +99,8 @@ attribute names each embedded module and version.
   pattern and matched every event, and `[contains(path, "x --limit 5")]` failed to parse. Options
   are now read only outside literals, brackets and parentheses. An unknown option
   (`--limitt 2`) and a bad value (`--limit abc`, `--limit -1`) are errors that name the option,
-  and an option value may be a variable: `--limit ${n}`, as Scripting.md showed, failed with
+  spaces inside a literal stay as typed (every run became one), options after a JVM array class
+  name (`show objects/[I --limit 5`) are read, and an option value may be a variable: `--limit ${n}`, as Scripting.md showed, failed with
   `For input string: "${n}"`.
 - **JfrPath string templates work in the shells.** `select("File: ${path}" as d)` and
   `groupBy("${a}-${b}")` failed with `Undefined variable: path` in both shells, because the
@@ -127,8 +127,9 @@ attribute names each embedded module and version.
   `--format json` for all of it.
 - **`chunks | count()` is a query in jfr-shell.** `chunks`, `metadata`, `constants` and `cp` with a
   pipeline ran the command of that name and dropped the pipeline: `chunks | count()` listed the
-  chunks and `metadata | count()` answered "Available Types (0)". They now run as queries, as in
-  jafar-shell, and so do `chunks/1` and `chunks[size>1000]`. `chunks|count()` without spaces
+  chunks and `constants/jdk.types.Symbol | count()` listed the entries. They now run as queries, as
+  in jafar-shell, and so do `chunks/1` and `chunks[size>1000]` (`metadata` as a query needs a type:
+  `metadata/jdk.types.Method | count()`). `chunks|count()` without spaces
   parses too.
 - **A variable holding a projected path pipes its values.** After `set v = events/jdk.FileRead/bytesRead`,
   `show ${v} | sum()` summed the first numeric field of whole events (`duration`), and
@@ -140,7 +141,17 @@ attribute names each embedded module and version.
   `abs()` turned whole numbers into decimals (`7441` became `7441.0`). As the first operator,
   `len()`, `asDateTime()` and the other value transforms answered the value alone, where on rows
   they keep the event's fields beside the new column, as JFRPath.md says ("After `len(path)` → all
-  original fields + `len`"); they now keep the fields in both places.
+  original fields + `len`"); they now keep the fields in both places. An operator after a transform
+  that names no column reads the transformed one, also on rows, where it read the event's first
+  number: `len(path) | sum()` sums the lengths. `value`, the transformed value's name when it stood
+  alone, still names it in `groupBy`, `top`, `sortBy` and `distinct`. `len()` of a missing field on
+  rows is `null`, not 0.
+- **`contains()`, `startsWith()`, `endsWith()`, `matches()`, `len()` and `length()` read a string
+  constant as its string**, as `=` and `~` do: `matches(state, "R.*")` tested the text
+  `{name=RUNNABLE}` and matched nothing.
+- **`distinct(path)` reads through an array index**: `distinct(stackTrace/frames[0]/lineNumber)`
+  kept one row.
+- **Backticks name a projected field**: `` events/<type>/`_dd.trace.operation` `` found nothing.
 - **Streamed `groupBy()` leaves out events whose key is missing**, as it does on rows and as
   JFRPath.md says. A key that pointed at an absent constant-pool entry made a `null` group
   (3432 events of `tck-test.jfr`).
@@ -201,21 +212,30 @@ release; build it from the source.
 - **VIREL writer for Java (`io.btrace:jafar-virel-writer`, `virel-writer-java/`).** Writes VIREL
   native chunks, finalized or streaming, to a file, an output stream (socket, pipe) or memory,
   optionally in a VIRC container. Java 8, no dependencies, no allocation per event (non-ASCII
-  strings included); byte-identical to the Rust writer for the same calls, containers included.
+  strings included); byte-identical to the Rust writer for the same calls (a container's chunk
+  larger than half the buffer may be split into records elsewhere).
   Bootstrap and reserved type ids are refused; a failed `endChunk` or `ContainerSink.finish()`
-  can be retried; closing marks the last finalized chunk FINAL-CHUNK. Released on the core
+  can be retried, except on an output stream, which takes nothing more after a failed write;
+  closing marks the last finalized chunk FINAL-CHUNK. Released on the core
   plane. See `virel-writer-java/README.md`.
 - **VIREL writer (`virel-writer/`).** A Rust `no_std` library with a C ABI that writes VIREL
   native chunks, finalized or streaming, to a file descriptor, a memory region or callbacks,
-  optionally in a VIRC container (one DATA record per chunk that fits the buffer, RESYNC on each
-  chunk start, a MANIFEST before END). No allocation; 30 KB of `.text` in a shared library
+  optionally in a VIRC container (one DATA record per chunk that fits half the buffer, RESYNC on each
+  chunk start, a MANIFEST before END). No allocation; 32 KB of `.text` in a shared library
   (measured); for JVMTI agents and other native producers. The C ABI checks its contract:
   overlapping buffers, calls on a failed or copied writer, re-entry from a sink callback,
   undeclared or duplicate type ids, bootstrap or reserved type ids (spec §5.3), values outside
-  an event. A failed `virel_end_chunk` or `virel_writer_close` can be retried: no record follows
+  an event. A failed `virel_end_chunk` or `virel_writer_close` can be retried, unless the sink kept part of
+  the write and cannot take it back (a pipe, a socket: `VIREL_ETORN`, and nothing more is
+  written): no record follows
   END_OF_PARTITION, it is written once, and a container's MANIFEST and END are still written.
   Closing marks the last finalized chunk FINAL-CHUNK. Standalone crate, outside the
   Gradle build; CI reads its output back with the Go parser. See `virel-writer/README.md`.
+
+### Changed
+- **`Scrubber.scrubFile` refuses an input it cannot scrub whole**, and writes nothing: a VIREL
+  container, and a recording with bytes the parser does not read (a chunk cut short, still being
+  written, or of another format version). Such bytes were copied with their values in clear.
 
 ## [mcp/v0.32.1] - 2026-12-13
 

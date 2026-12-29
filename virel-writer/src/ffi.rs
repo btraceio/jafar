@@ -102,14 +102,25 @@ pub enum BaseSink {
 }
 
 impl BaseSink {
-    fn write_fd(fd: c_int, mut b: &[u8]) -> Result<()> {
+    /// The error for a write that failed after the descriptor took `taken` bytes: a seekable one
+    /// goes back to where the write began, so that a retry overwrites them; any other keeps them.
+    fn failed_fd(fd: c_int, seekable: bool, taken: usize) -> Error {
+        if taken == 0 || (seekable && unsafe { lseek(fd, -(taken as i64), SEEK_CUR) } >= 0) {
+            Error::Io
+        } else {
+            Error::Torn
+        }
+    }
+
+    fn write_fd(fd: c_int, seekable: bool, bytes: &[u8]) -> Result<()> {
+        let mut b = bytes;
         while !b.is_empty() {
             let n = unsafe { write(fd, b.as_ptr().cast(), b.len()) };
             if n < 0 && interrupted() {
                 continue;
             }
             if n <= 0 {
-                return Err(Error::Io);
+                return Err(Self::failed_fd(fd, seekable, bytes.len() - b.len()));
             }
             b = &b[n as usize..];
         }
@@ -117,7 +128,7 @@ impl BaseSink {
     }
 
     /// One `writev` for up to 8 parts, retried for partial writes.
-    fn writev_fd(fd: c_int, parts: &[&[u8]]) -> Result<()> {
+    fn writev_fd(fd: c_int, seekable: bool, parts: &[&[u8]]) -> Result<()> {
         let mut iov = [IoVec { base: ptr::null(), len: 0 }; 8];
         let mut n = 0;
         for p in parts.iter().filter(|p| !p.is_empty()) {
@@ -125,15 +136,17 @@ impl BaseSink {
             n += 1;
         }
         let mut first = 0;
+        let mut taken = 0;
         while first < n {
             let r = unsafe { writev(fd, iov[first..].as_ptr(), (n - first) as c_int) };
             if r < 0 && interrupted() {
                 continue;
             }
             if r <= 0 {
-                return Err(Error::Io);
+                return Err(Self::failed_fd(fd, seekable, taken));
             }
             let mut r = r as usize;
+            taken += r;
             while first < n && r >= iov[first].len {
                 r -= iov[first].len;
                 first += 1;
@@ -150,7 +163,7 @@ impl BaseSink {
 impl Sink for BaseSink {
     fn write(&mut self, b: &[u8]) -> Result<()> {
         match self {
-            BaseSink::Fd { fd, .. } => Self::write_fd(*fd, b),
+            BaseSink::Fd { fd, base } => Self::write_fd(*fd, *base >= 0, b),
             BaseSink::Memory(m) => m.write(b),
             BaseSink::Callback { write, ctx, state, .. } => {
                 // callbacks do not unwind (the header's contract), so the flag is always reset
@@ -170,13 +183,18 @@ impl Sink for BaseSink {
         }
     }
     fn write_parts(&mut self, parts: &[&[u8]]) -> Result<()> {
-        if let BaseSink::Fd { fd, .. } = self {
-            if parts.len() <= 8 {
-                return Self::writev_fd(*fd, parts);
+        match self {
+            BaseSink::Fd { fd, base } if parts.len() <= 8 => {
+                return Self::writev_fd(*fd, *base >= 0, parts);
             }
+            BaseSink::Memory(m) => return m.write_parts(parts),
+            _ => {}
         }
+        // one call per part: a failure after the first leaves the parts already taken
+        let mut any = false;
         for p in parts.iter().filter(|p| !p.is_empty()) {
-            self.write(p)?;
+            self.write(p).map_err(|e| if any { Error::Torn } else { e })?;
+            any = true;
         }
         Ok(())
     }

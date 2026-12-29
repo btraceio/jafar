@@ -5,12 +5,12 @@ VIREL native chunk streams (`.virl`, magic `VIRL`) and VIREL containers (`.virc`
 be linked into native producers such as JVMTI agents. Jafar reads what it writes
 (`../doc/parser/Virel.md`).
 
-- **Small.** The whole C ABI is 30 KB of `.text` and 13 KB of read-only data (8 KB of it the
+- **Small.** The whole C ABI is 32 KB of `.text` and 13 KB of read-only data (8 KB of it the
   CRC-32C tables) in a shared library (x86-64 Linux, measured; CI fails past a 36 KiB `.text`
   budget). From libc it needs only `write`, `writev`, `pwrite`, `lseek`, `fcntl` (to detect
   `O_APPEND`), `memcpy`, `bcmp`, `strlen`, `abort` and `errno` (to retry a write interrupted by a
   signal, `EINTR`): no Rust standard library, no allocator, no thread-local storage.
-- **No allocation.** The writer's state (488 bytes on 64-bit targets; `virel_writer_size()`)
+- **No allocation.** The writer's state (496 bytes on 64-bit targets; `virel_writer_size()`)
   lives in caller memory. Output is buffered in a caller buffer, which also bounds an event's
   size; class definitions are kept in another.
 - **Disk or memory.** Sinks: a file descriptor, a caller-provided memory region (an in-memory
@@ -30,7 +30,7 @@ its reference writer (`benchmarks/generation_writer.cpp`).
 |-------|-----|------|
 | Finalized chunk | Header first written in the streaming state (size 0, STREAMING), so a chunk cut short is still readable; on `virel_end_chunk` the size, last snapshot offset, duration and FINAL-CHUNK (`final_chunk`) are patched in, then STREAMING is cleared (spec §3.9.6, in that order) | patchable: fd on a file (not `O_APPEND`), memory, callback with `patch` |
 | Streaming chunk (`streaming = 1`) | Header written once with size 0 and STREAMING; readers find the extent by walking to END_OF_PARTITION (spec §3.9.6). With `finalize` on a patchable sink it is finalized the same way when it ends (finalize-on-close) | any |
-| VIRC container | Container header, a STREAM record (`format=virel`, optional `label`), DATA records, then on `virel_writer_close` an empty DATA record with STREAM_END, a MANIFEST (one stream, no record index) and the END record naming it. A chunk that fits the output buffer is one DATA record; a larger one is split at event boundaries. The record that starts a chunk is marked RESYNC; records carry the chunk's start time and, on its last record, its end time. Every record carries a payload CRC-32C | any; streaming chunks only |
+| VIRC container | Container header, a STREAM record (`format=virel`, optional `label`), DATA records, then on `virel_writer_close` an empty DATA record with STREAM_END, a MANIFEST (one stream, no record index) and the END record naming it. A chunk that fits half of the output buffer is one DATA record; a larger one is split at event boundaries. The record that starts a chunk is marked RESYNC; records carry the chunk's start time and, on its last record, its end time. Every record carries a payload CRC-32C | any; streaming chunks only |
 
 Each chunk starts with the metadata event (encoding 0, xml-v2) right after its 76-byte header and
 ends with END_OF_PARTITION (type 8). Event and snapshot sizes are 4-byte padded varints, so one
@@ -99,7 +99,14 @@ The contract the library checks (`examples/abi_test.c`, run by `scripts/check.sh
   and ids from 2^62 (reserved) are refused (spec §5.3); type 8 is END_OF_PARTITION, declared as
   `virel.eos` without fields and written only by `virel_end_chunk`. Names are UTF-8.
 - If the sink fails in `virel_end_chunk`, the chunk takes no more records; calling it again
-  retries without writing END_OF_PARTITION twice.
+  retries without writing END_OF_PARTITION twice. A seekable file descriptor is moved back over
+  the part a failed write left (a full disk), so the retry overwrites it. A sink that cannot take
+  that part back (a pipe, a socket, an `O_APPEND` file, a container over a write callback, whose
+  records take several calls) fails with `VIREL_ETORN`: the writer writes no more, and what was
+  written before the failed write stays readable. A write callback that fails must have taken
+  none of the bytes.
+- An event always fits when it is at most half of `out`: up to half may still hold earlier
+  records. A class has at most 256 fields.
 - `final_chunk` goes on the last chunk only; no chunk may follow it (`VIREL_ESTATE`).
 - `virel_writer_close` drops an unfinished event or snapshot, ends an open chunk (finalized when
   the sink can patch, as the final chunk), flushes, and ends a container. With no chunk open it

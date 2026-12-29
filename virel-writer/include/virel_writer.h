@@ -10,9 +10,18 @@
  *
  * Every int-returning call returns 0 or a negative virel_error; a call on a writer whose
  * virel_writer_init failed returns VIREL_EINVAL. The put functions return nothing: an event
- * that overflows `out`, or is larger than 2^28 - 1 bytes, fails at virel_end_event and is
- * dropped. A put outside an event or pool entry is ignored, and the next call that returns an
- * int fails with VIREL_ESTATE.
+ * that overflows `out` (up to half of it may still hold earlier records: an event of up to half
+ * of `out` always fits), or is larger than 2^28 - 1 bytes, fails at virel_end_event and is
+ * dropped. A put outside an event or pool entry is ignored, and reported once with VIREL_ESTATE
+ * by the next call that is itself out of sequence, or else by the next begin_event,
+ * begin_snapshot, begin_chunk, end_chunk, define_class or flush.
+ *
+ * Failed writes: after VIREL_EIO the call can be retried, and nothing is written twice. A file
+ * descriptor that can seek is moved back over the part a failed write left behind. A sink that
+ * cannot take that part back (a pipe, a socket, an O_APPEND file, a container over a write
+ * callback, whose records take several calls) fails with VIREL_ETORN instead: the writer writes
+ * no more, every later write and virel_writer_close fail with VIREL_ETORN, and what was written
+ * before the failed write stays readable.
  *
  * Callbacks (virel_sink write/patch) must not call into the writer that calls them (such a call
  * fails with VIREL_ESTATE), must not keep `buf` after returning, and must not unwind through the
@@ -34,7 +43,8 @@ enum virel_error {
   VIREL_EMETAFULL = -3,    /* the class definitions do not fit `meta` */
   VIREL_ESTATE = -4,       /* a call out of sequence */
   VIREL_ENOTSEEKABLE = -5, /* a finalized chunk needs a sink that can patch its header */
-  VIREL_EINVAL = -6        /* a bad argument */
+  VIREL_EINVAL = -6,       /* a bad argument */
+  VIREL_ETORN = -7         /* the sink kept part of a failed write; see "Failed writes" */
 };
 
 enum { VIREL_FIELD_POOLED = 1, VIREL_FIELD_ARRAY = 2 };
@@ -51,7 +61,8 @@ typedef int (*virel_patch_fn)(void* ctx, uint64_t offset, const uint8_t* buf, si
  * VIREL_SINK_MEMORY: the region `buf[0..cap]`, an in-memory recording; see
  *   virel_writer_memory_len. Writing past `cap` fails with VIREL_EIO.
  * VIREL_SINK_CALLBACK: `write(ctx, ...)`, and `patch(ctx, offset, ...)` if not NULL; offsets
- *   count from the first byte handed to `write`. Callbacks return 0 on success. */
+ *   count from the first byte handed to `write`. Callbacks return 0 on success; a `write` that
+ *   fails must have taken none of the bytes, as a retry hands them over again. */
 typedef struct {
   int kind;
   int fd;
@@ -63,7 +74,7 @@ typedef struct {
 } virel_sink;
 
 /* Wraps the output in a VIREL container with one "virel" stream. A container stream cannot be
- * patched: streaming chunks only. A chunk that fits `out` is one DATA record; the record that
+ * patched: streaming chunks only. A chunk that fits half of `out` is one DATA record; the record that
  * starts a chunk is marked RESYNC. virel_writer_close ends the stream and writes the MANIFEST
  * and END records. */
 typedef struct {
@@ -103,7 +114,8 @@ int virel_flush(void* w);
 /* Types, before the first chunk. Primitives are classes without fields ("long", "int", ...);
  * strings are "virel.String"; events have super type "jdk.jfr.Event". A type id is declared
  * once (VIREL_EINVAL otherwise). A field may name a type declared later, but every field's type
- * must be declared when a chunk starts (VIREL_EINVAL). Ids 0 and 1 (bootstrap) and ids from 2^62
+ * must be declared when a chunk starts (VIREL_EINVAL). A class has at most 256 fields
+ * (VIREL_EINVAL). Ids 0 and 1 (bootstrap) and ids from 2^62
  * (reserved) are refused (VIREL_EINVAL, spec 5.3). END_OF_PARTITION (type 8) is declared as
  * "virel.eos" when the first chunk starts, unless declared before, and only under that name
  * without fields. Names are UTF-8. */
@@ -117,7 +129,7 @@ int virel_begin_chunk(void* w, const virel_chunk_options* o);
  * snapshot, duration and FINAL-CHUNK patched in first and STREAMING cleared last (spec 3.9.6).
  * Set `final_chunk` on the last chunk only: no chunk may follow it (VIREL_ESTATE). If the sink
  * fails, the chunk takes no more records (VIREL_ESTATE); calling virel_end_chunk again retries
- * without writing END_OF_PARTITION twice. */
+ * without writing END_OF_PARTITION twice, unless it failed with VIREL_ETORN. */
 int virel_end_chunk(void* w, int64_t duration_nanos, int finalize, int final_chunk);
 
 /* Events: begin (a declared type other than END_OF_PARTITION, VIREL_EINVAL otherwise), the

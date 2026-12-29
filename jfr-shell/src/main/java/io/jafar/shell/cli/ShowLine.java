@@ -78,16 +78,26 @@ public final class ShowLine {
         throw new IllegalArgumentException(
             "Unknown option: " + text + " (options: " + String.join(", ", known) + ")");
       }
-      expr.append(rest, copied, word[0]);
+      append(expr, rest.substring(copied, word[0]));
       copied = end;
     }
-    expr.append(rest.substring(copied));
-    return new ShowLine(expr.toString().trim().replaceAll("\\s{2,}", " "), options);
+    append(expr, rest.substring(copied));
+    return new ShowLine(expr.toString(), options);
+  }
+
+  /** Joins the parts around an option with one space; inside a part, spaces stay as typed. */
+  private static void append(StringBuilder expr, String part) {
+    String p = part.trim();
+    if (!p.isEmpty()) {
+      expr.append(expr.length() == 0 ? "" : " ").append(p);
+    }
   }
 
   /**
    * The start and end of each top-level word of {@code s}: runs of non-space characters, where a
-   * space inside a literal, a backtick name, brackets or parentheses does not end a word.
+   * space inside a literal, a backtick name, brackets or parentheses does not end a word. A {@code
+   * [} that starts a path segment opens nothing: it is a JVM array class name ({@code objects/[I},
+   * {@code objects/[[Ljava.lang.String;}).
    */
   static List<int[]> topLevelWords(String s) {
     List<int[]> words = new ArrayList<>();
@@ -116,7 +126,12 @@ public final class ShowLine {
       }
       switch (c) {
         case '"', '\'', '`' -> quote = c;
-        case '[', '(' -> depth++;
+        case '[' -> {
+          if (depth > 0 || !startsArrayName(s, i)) {
+            depth++;
+          }
+        }
+        case '(' -> depth++;
         case ']', ')' -> depth = Math.max(0, depth - 1);
         default -> {}
       }
@@ -125,6 +140,15 @@ public final class ShowLine {
       words.add(new int[] {start, s.length()});
     }
     return words;
+  }
+
+  /** Whether the {@code [} at {@code i} follows a {@code /}, directly or after other such ones. */
+  private static boolean startsArrayName(String s, int i) {
+    int j = i - 1;
+    while (j >= 0 && s.charAt(j) == '[') {
+      j--;
+    }
+    return j >= 0 && s.charAt(j) == '/';
   }
 
   /**

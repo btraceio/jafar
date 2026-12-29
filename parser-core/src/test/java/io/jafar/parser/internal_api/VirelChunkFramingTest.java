@@ -311,4 +311,40 @@ class VirelChunkFramingTest {
     assertTrue(h.truncated, r.summary());
     assertEquals(ChunkHeader.NATIVE_SIZE, h.size, r.summary());
   }
+
+  /** Each foreign chunk wrapped the input stream once more: thousands overflowed the stack. */
+  @Test
+  void manyForeignChunksAreBridged() throws Exception {
+    byte[] fin = Files.readAllBytes(fixture("fin.virl"));
+    byte[] foreign = Arrays.copyOf(fin, ChunkHeader.NATIVE_SIZE);
+    foreign[5] = 1; // native major 1, a header without events
+    java.nio.ByteBuffer.wrap(foreign).putLong(8, foreign.length);
+    int count = 4000;
+    byte[] pair = concat(foreign, fin); // neighbouring foreign chunks are bridged in one step
+    byte[] data = new byte[count * pair.length];
+    for (int i = 0; i < count; i++) {
+      System.arraycopy(pair, 0, data, i * pair.length, pair.length);
+    }
+    // a small stack: the nested reads overflow it long before the data gets large
+    Recorder[] result = new Recorder[1];
+    Throwable[] failure = new Throwable[1];
+    Thread t =
+        new Thread(
+            null,
+            () -> {
+              try {
+                result[0] = parseStream(data);
+              } catch (Throwable e) {
+                failure[0] = e;
+              }
+            },
+            "small-stack",
+            256 * 1024);
+    t.start();
+    t.join();
+    assertEquals(null, failure[0]);
+    Recorder r = result[0];
+    assertEquals(count, r.headers.size());
+    assertEquals(parseBuffer(fin).events.get(1), r.events.get(count));
+  }
 }

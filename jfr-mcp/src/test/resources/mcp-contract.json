@@ -312,7 +312,7 @@
     }
   }, {
     "name" : "jfr_open",
-    "description" : "Opens a JFR (Java Flight Recording) file (.jfr) for analysis. Returns a session ID that can be used with other jfr_* tools. If no session ID is provided to other tools, they use the most recently opened session.",
+    "description" : "Opens a JFR (Java Flight Recording) file (.jfr) or a VIREL recording (.virl, .virc) for analysis. Returns a session ID that can be used with other jfr_* tools. If no session ID is provided to other tools, they use the most recently opened session.",
     "inputSchema" : {
       "type" : "object",
       "properties" : {

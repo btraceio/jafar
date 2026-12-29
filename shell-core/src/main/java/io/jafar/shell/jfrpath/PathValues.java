@@ -365,7 +365,25 @@ final class PathValues {
 
   private record Slice(int start, int end) {}
 
+  /**
+   * The value of a row at {@code path}: a column of that name first (a transform of {@code a/b}
+   * writes the column {@code a/b}), else {@link #resolveSingle}, without its one-entry map
+   * wrappers: the untyped parser gives string constants as {@code {string=...}}.
+   */
+  static Object rowValue(Map<String, Object> row, List<String> path) {
+    Object value =
+        path.size() == 1 && row.containsKey(path.get(0))
+            ? row.get(path.get(0))
+            : resolveSingle(row, path);
+    return unwrapSimpleType(value instanceof ComplexType ct ? ct.getValue() : value);
+  }
+
+  /**
+   * The characters of a string, the elements of a list or array, {@code null} for any other value.
+   * A string constant's one-entry map counts as its string.
+   */
   static Integer valueLength(Object val) {
+    val = unwrapSimpleType(val);
     if (val == null) return null;
     if (val instanceof CharSequence s) return s.length();
     if (val instanceof java.util.Collection<?> c) return c.size();

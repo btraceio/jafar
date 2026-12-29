@@ -15,14 +15,16 @@ pub enum Mark {
 
 /// A destination for the writer's bytes.
 pub trait Sink {
-    /// Appends `bytes`.
+    /// Appends `bytes`, all of them or none: after [`Error::Io`] the writer may send them again,
+    /// so a sink that took some must take them back first, or fail with [`Error::Torn`], after
+    /// which it is sent nothing more.
     fn write(&mut self, bytes: &[u8]) -> Result<()>;
     /// Appends the parts in order, as one write: a container makes one record of them.
     fn write_parts(&mut self, parts: &[&[u8]]) -> Result<()> {
-        for p in parts {
-            if !p.is_empty() {
-                self.write(p)?;
-            }
+        let mut any = false;
+        for p in parts.iter().filter(|p| !p.is_empty()) {
+            self.write(p).map_err(|e| if any { Error::Torn } else { e })?;
+            any = true;
         }
         Ok(())
     }
@@ -66,6 +68,16 @@ impl Sink for MemorySink<'_> {
         self.len = end;
         Ok(())
     }
+    fn write_parts(&mut self, parts: &[&[u8]]) -> Result<()> {
+        let start = self.len;
+        for p in parts {
+            if let Err(e) = self.write(p) {
+                self.len = start;
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
     fn can_patch(&self) -> bool {
         true
     }
@@ -102,7 +114,20 @@ impl<W: std::io::Write + std::io::Seek> IoSink<W> {
 #[cfg(any(test, feature = "std"))]
 impl<W: std::io::Write + std::io::Seek> Sink for IoSink<W> {
     fn write(&mut self, bytes: &[u8]) -> Result<()> {
-        self.inner.write_all(bytes).map_err(|_| Error::Io)
+        self.write_parts(&[bytes])
+    }
+    fn write_parts(&mut self, parts: &[&[u8]]) -> Result<()> {
+        let start = self.inner.stream_position().map_err(|_| Error::Io)?;
+        for p in parts {
+            if self.inner.write_all(p).is_err() {
+                // back to where the write began, so that a retry overwrites what was taken
+                return Err(match self.inner.seek(std::io::SeekFrom::Start(start)) {
+                    Ok(_) => Error::Io,
+                    Err(_) => Error::Torn,
+                });
+            }
+        }
+        Ok(())
     }
     fn can_patch(&self) -> bool {
         true
@@ -125,7 +150,15 @@ pub struct StreamSink<W>(pub W);
 #[cfg(any(test, feature = "std"))]
 impl<W: std::io::Write> Sink for StreamSink<W> {
     fn write(&mut self, bytes: &[u8]) -> Result<()> {
-        self.0.write_all(bytes).map_err(|_| Error::Io)
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            match self.0.write(rest) {
+                Ok(n) if n > 0 => rest = &rest[n..],
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                _ => return Err(if rest.len() < bytes.len() { Error::Torn } else { Error::Io }),
+            }
+        }
+        Ok(())
     }
     fn can_patch(&self) -> bool {
         false

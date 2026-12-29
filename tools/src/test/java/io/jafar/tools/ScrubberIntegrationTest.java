@@ -1,6 +1,7 @@
 package io.jafar.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.jafar.parser.JfrTestHelper;
 import io.jafar.parser.api.ParsingContext;
@@ -186,5 +187,70 @@ class ScrubberIntegrationTest {
   private static Path testResource(String name) throws Exception {
     URI uri = ScrubberIntegrationTest.class.getClassLoader().getResource(name).toURI();
     return Paths.get(new File(uri).getAbsolutePath());
+  }
+
+  /** Its chunks lie inside checksummed records: the copy kept every value, without an error. */
+  @Test
+  void aVirelContainerIsRefusedAndNothingWritten(@TempDir Path tempDir) throws Exception {
+    Path output = tempDir.resolve("scrubbed.virc");
+    assertThatThrownBy(
+            () -> Scrubber.scrubFile(testResource("virel/mixed.virc"), output, t -> null))
+        .isInstanceOf(java.io.IOException.class)
+        .hasMessageContaining("VIREL container");
+    assertThat(output).doesNotExist();
+  }
+
+  /** The parser reads past such bytes, and the copy held them in clear. */
+  @Test
+  void bytesTheParserDoesNotReadAreRefused(@TempDir Path tempDir) throws Exception {
+    byte[] chunk = Files.readAllBytes(testResource("test-ap.jfr"));
+    byte[] foreign = chunk.clone();
+    foreign[5] = 9; // another major version
+    java.nio.ByteBuffer placeholder = java.nio.ByteBuffer.allocate(100);
+    placeholder.put(new byte[] {'F', 'L', 'R', 0}).putShort((short) 2);
+    placeholder.putLong(8, 1L << 30).putLong(56, 1_000_000_000L).putInt(64, 1);
+    byte[] unfinished = placeholder.array();
+    for (byte[] extra : new byte[][] {foreign, unfinished}) {
+      Path input = tempDir.resolve("input.jfr");
+      Path output = tempDir.resolve("scrubbed.jfr");
+      Files.write(input, chunk);
+      Files.write(input, extra, java.nio.file.StandardOpenOption.APPEND);
+      assertThatThrownBy(() -> Scrubber.scrubFile(input, output, t -> null))
+          .isInstanceOf(java.io.IOException.class)
+          .hasMessageContaining("would be copied unscrubbed");
+      assertThat(output).doesNotExist();
+    }
+  }
+
+  /** A streaming chunk's header has no size: it ends after its END_OF_PARTITION event. */
+  @Test
+  void virelChunksAreScrubbedUnlessCutShort(@TempDir Path tempDir) throws Exception {
+    byte[] stream = Files.readAllBytes(testResource("virel/stream.virl"));
+    byte[] fin = Files.readAllBytes(testResource("virel/fin.virl"));
+    java.nio.ByteBuffer both = java.nio.ByteBuffer.allocate(stream.length + fin.length);
+    both.put(stream).put(fin);
+    Path input = tempDir.resolve("in.virl");
+    Path output = tempDir.resolve("out.virl");
+    Files.write(input, both.array());
+    Scrubber.scrubFile(input, output, t -> null);
+    assertThat(Files.readAllBytes(output)).isEqualTo(both.array());
+    for (byte[] whole : new byte[][] {stream, fin}) {
+      Files.write(input, java.util.Arrays.copyOf(whole, whole.length - 10));
+      Path refused = tempDir.resolve("refused.virl");
+      assertThatThrownBy(() -> Scrubber.scrubFile(input, refused, t -> null))
+          .hasMessageContaining("would be copied unscrubbed");
+      assertThat(refused).doesNotExist();
+    }
+  }
+
+  @Test
+  void everyChunkOfARecordingIsScrubbed(@TempDir Path tempDir) throws Exception {
+    byte[] chunk = Files.readAllBytes(testResource("test-ap.jfr"));
+    Path input = tempDir.resolve("two.jfr");
+    Path output = tempDir.resolve("scrubbed.jfr");
+    Files.write(input, chunk);
+    Files.write(input, chunk, java.nio.file.StandardOpenOption.APPEND);
+    Scrubber.scrubFile(input, output, t -> null);
+    assertThat(Files.readAllBytes(output)).isEqualTo(Files.readAllBytes(input));
   }
 }

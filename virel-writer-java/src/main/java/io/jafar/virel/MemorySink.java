@@ -57,6 +57,11 @@ public final class MemorySink implements VirelSink {
     System.arraycopy(b, off, buf, (int) at, len);
   }
 
+  /** Whether the byte at {@code offset} is still held (not forgotten by {@link #reset()}). */
+  boolean holds(long offset) {
+    return offset >= base && offset < base + size;
+  }
+
   /** The number of bytes held (written since the last {@link #reset()}). */
   public int size() {
     return size;

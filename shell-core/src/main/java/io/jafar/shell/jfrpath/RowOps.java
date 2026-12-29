@@ -6,7 +6,6 @@ import io.jafar.parser.api.Values;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -293,17 +292,8 @@ final class RowOps {
     List<Map<String, Object>> result = new ArrayList<>();
     for (Map<String, Object> row : rows) {
       Map<String, Object> out = new LinkedHashMap<>(row);
-      Object val =
-          path.isEmpty() ? row.values().iterator().next() : Values.get(row, path.toArray());
-      int len = 0;
-      if (val instanceof String s) {
-        len = s.length();
-      } else if (val instanceof Collection<?> c) {
-        len = c.size();
-      } else if (val != null && val.getClass().isArray()) {
-        len = java.lang.reflect.Array.getLength(val);
-      }
-      out.put("len", len);
+      Object val = path.isEmpty() ? row.values().iterator().next() : PathValues.rowValue(row, path);
+      out.put("len", PathValues.valueLength(val));
       result.add(out);
     }
     return result;
@@ -317,8 +307,7 @@ final class RowOps {
     String key = path.isEmpty() ? null : String.join("/", path);
     for (Map<String, Object> row : rows) {
       Map<String, Object> out = new LinkedHashMap<>(row);
-      Object val =
-          path.isEmpty() ? row.values().iterator().next() : Values.get(row, path.toArray());
+      Object val = path.isEmpty() ? row.values().iterator().next() : PathValues.rowValue(row, path);
       if (val instanceof String s) {
         String transformed = transform.apply(s);
         if (key != null) {
@@ -344,8 +333,7 @@ final class RowOps {
         continue;
       }
       Map<String, Object> out = new LinkedHashMap<>(row);
-      Object val =
-          path.isEmpty() ? row.values().iterator().next() : Values.get(row, path.toArray());
+      Object val = path.isEmpty() ? row.values().iterator().next() : PathValues.rowValue(row, path);
       if (val instanceof Number n) {
         Instant instant = Instant.ofEpochSecond(0, n.longValue());
         String formatted = formatter.format(instant.atZone(TimeFormats.SYSTEM_ZONE));
@@ -367,8 +355,7 @@ final class RowOps {
     String key = path.isEmpty() ? null : String.join("/", path);
     for (Map<String, Object> row : rows) {
       Map<String, Object> out = new LinkedHashMap<>(row);
-      Object val =
-          path.isEmpty() ? row.values().iterator().next() : Values.get(row, path.toArray());
+      Object val = path.isEmpty() ? row.values().iterator().next() : PathValues.rowValue(row, path);
       if (val instanceof Number num) {
         Number transformed = Aggregations.numberTransform(opName, num);
         if (key != null) {
@@ -387,8 +374,7 @@ final class RowOps {
       List<Map<String, Object>> rows, List<String> path, String substr) {
     List<Map<String, Object>> result = new ArrayList<>();
     for (Map<String, Object> row : rows) {
-      Object val =
-          path.isEmpty() ? row.values().iterator().next() : Values.get(row, path.toArray());
+      Object val = path.isEmpty() ? row.values().iterator().next() : PathValues.rowValue(row, path);
       if (val instanceof String s && s.contains(substr)) {
         result.add(row);
       }
@@ -402,8 +388,7 @@ final class RowOps {
     String key = path.isEmpty() ? null : String.join("/", path);
     for (Map<String, Object> row : rows) {
       Map<String, Object> out = new LinkedHashMap<>(row);
-      Object val =
-          path.isEmpty() ? row.values().iterator().next() : Values.get(row, path.toArray());
+      Object val = path.isEmpty() ? row.values().iterator().next() : PathValues.rowValue(row, path);
       if (val instanceof String s) {
         String replaced = s.replace(target, replacement);
         if (key != null) {
@@ -438,7 +423,7 @@ final class RowOps {
     Set<Object> seen = new LinkedHashSet<>();
     List<Map<String, Object>> result = new ArrayList<>();
     for (Map<String, Object> row : rows) {
-      Object val = path.isEmpty() ? row : Values.get(row, path.toArray());
+      Object val = path.isEmpty() ? row : PathValues.rowValue(row, path);
       if (seen.add(val)) {
         result.add(row);
       }
@@ -511,11 +496,110 @@ final class RowOps {
       List<JfrPath.PipelineOp> pipeline, Map<String, Object> event) {
     Map<String, Object> current = event;
     if (pipeline == null) return current;
+    String column = null;
     for (JfrPath.PipelineOp op : pipeline) {
-      current = applyEventOp(current, op);
+      JfrPath.PipelineOp reading = readingTransformed(op, column, current);
+      current = applyEventOp(current, reading);
       if (current == null) return null;
+      column = transformedColumn(reading, column);
     }
     return current;
+  }
+
+  /**
+   * The column the last value transform wrote, after {@code op}: {@code len} for {@code len(path)},
+   * the path itself for the others; {@code before} after an operator that keeps the rows as they
+   * are, and null after one that makes other rows.
+   */
+  static String transformedColumn(JfrPath.PipelineOp op, String before) {
+    return switch (op) {
+      case JfrPath.LenOp o -> o.valuePath.isEmpty() ? before : "len";
+      case JfrPath.UppercaseOp o -> columnOf(o.valuePath, before);
+      case JfrPath.LowercaseOp o -> columnOf(o.valuePath, before);
+      case JfrPath.TrimOp o -> columnOf(o.valuePath, before);
+      case JfrPath.AbsOp o -> columnOf(o.valuePath, before);
+      case JfrPath.RoundOp o -> columnOf(o.valuePath, before);
+      case JfrPath.FloorOp o -> columnOf(o.valuePath, before);
+      case JfrPath.CeilOp o -> columnOf(o.valuePath, before);
+      case JfrPath.FormatDurationOp o -> columnOf(o.valuePath, before);
+      case JfrPath.ReplaceOp o -> columnOf(o.valuePath, before);
+      case JfrPath.AsDateTimeOp o -> columnOf(o.valuePath, before);
+      case JfrPath.FilterOp _,
+          JfrPath.ContainsOp _,
+          JfrPath.HeadOp _,
+          JfrPath.TailOp _,
+          JfrPath.DistinctOp _,
+          JfrPath.SortByOp _,
+          JfrPath.TopOp _ ->
+          before;
+      default -> null;
+    };
+  }
+
+  private static String columnOf(List<String> path, String before) {
+    return path.isEmpty() ? before : String.join("/", path);
+  }
+
+  /**
+   * {@code op}, reading {@code column}, the one the last value transform wrote (null: none), where
+   * it names none. A transform keeps the whole event beside its value, so {@code len(path) | sum()}
+   * read the event's first column and summed {@code duration}. {@code value}, the name a
+   * transformed value had when it stood alone, reads that column too, unless {@code row} has a
+   * {@code value} of its own.
+   */
+  static JfrPath.PipelineOp readingTransformed(
+      JfrPath.PipelineOp op, String column, Map<String, Object> row) {
+    if (column == null) {
+      return op;
+    }
+    List<String> path = List.of(column);
+    boolean alias = row != null && !row.containsKey("value");
+    return switch (op) {
+      case JfrPath.SumOp o when o.valuePath.isEmpty() -> new JfrPath.SumOp(path);
+      case JfrPath.StatsOp o when o.valuePath.isEmpty() -> new JfrPath.StatsOp(path);
+      case JfrPath.QuantilesOp o when o.valuePath.isEmpty() -> new JfrPath.QuantilesOp(o.qs, path);
+      case JfrPath.SketchOp o when o.valuePath.isEmpty() -> new JfrPath.SketchOp(path);
+      case JfrPath.LenOp o when o.valuePath.isEmpty() -> new JfrPath.LenOp(path);
+      case JfrPath.UppercaseOp o when o.valuePath.isEmpty() -> new JfrPath.UppercaseOp(path);
+      case JfrPath.LowercaseOp o when o.valuePath.isEmpty() -> new JfrPath.LowercaseOp(path);
+      case JfrPath.TrimOp o when o.valuePath.isEmpty() -> new JfrPath.TrimOp(path);
+      case JfrPath.AbsOp o when o.valuePath.isEmpty() -> new JfrPath.AbsOp(path);
+      case JfrPath.RoundOp o when o.valuePath.isEmpty() -> new JfrPath.RoundOp(path);
+      case JfrPath.FloorOp o when o.valuePath.isEmpty() -> new JfrPath.FloorOp(path);
+      case JfrPath.CeilOp o when o.valuePath.isEmpty() -> new JfrPath.CeilOp(path);
+      case JfrPath.FormatDurationOp o when o.valuePath.isEmpty() ->
+          new JfrPath.FormatDurationOp(path);
+      case JfrPath.ContainsOp o when o.valuePath.isEmpty() ->
+          new JfrPath.ContainsOp(path, o.substr);
+      case JfrPath.ReplaceOp o when o.valuePath.isEmpty() ->
+          new JfrPath.ReplaceOp(path, o.target, o.replacement);
+      case JfrPath.TopOp o when alias && isValue(o.byPath) ->
+          new JfrPath.TopOp(o.n, path, o.ascending);
+      case JfrPath.DistinctOp o when alias && isValue(o.path) -> new JfrPath.DistinctOp(path);
+      case JfrPath.SortByOp o when alias && o.fields.stream().anyMatch(f -> isValue(f.field())) ->
+          new JfrPath.SortByOp(
+              o.fields.stream()
+                  .map(f -> isValue(f.field()) ? new JfrPath.SortField(column, f.descending()) : f)
+                  .toList());
+      case JfrPath.GroupByOp o when alias && (isValue(o.keyPath) || isValue(o.valuePath)) ->
+          new JfrPath.GroupByOp(
+              isValue(o.keyPath) ? path : o.keyPath,
+              isValue(o.keyPath) ? null : o.keyExpr,
+              o.aggFunc,
+              isValue(o.valuePath) ? path : o.valuePath,
+              isValue(o.valuePath) ? null : o.valueExpr,
+              o.sortBy,
+              o.ascending);
+      default -> op;
+    };
+  }
+
+  private static boolean isValue(List<String> path) {
+    return path.size() == 1 && isValue(path.get(0));
+  }
+
+  private static boolean isValue(String field) {
+    return "value".equals(field);
   }
 
   private static Map<String, Object> applyEventOp(Map<String, Object> row, JfrPath.PipelineOp op) {
@@ -531,15 +615,7 @@ final class RowOps {
       case JfrPath.SelectOp sel -> applySelectEvent(row, sel);
       case JfrPath.LenOp len -> {
         Object val = eventValue(row, len.valuePath);
-        int l = 0;
-        if (val instanceof String s) {
-          l = s.length();
-        } else if (val instanceof Collection<?> c) {
-          l = c.size();
-        } else if (val != null && val.getClass().isArray()) {
-          l = java.lang.reflect.Array.getLength(val);
-        }
-        row.put("len", l);
+        row.put("len", PathValues.valueLength(val));
         yield row;
       }
       case JfrPath.UppercaseOp up ->
@@ -582,7 +658,7 @@ final class RowOps {
   }
 
   private static Object eventValue(Map<String, Object> row, List<String> path) {
-    return path.isEmpty() ? row.values().iterator().next() : Values.get(row, path.toArray());
+    return path.isEmpty() ? row.values().iterator().next() : PathValues.rowValue(row, path);
   }
 
   private static void putTransformed(

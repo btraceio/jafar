@@ -5,9 +5,11 @@
 #include "virel_writer.h"
 
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -49,6 +51,31 @@ static int discard(void* ctx, const uint8_t* b, size_t n) {
   (void)b;
   (void)n;
   return 0;
+}
+
+/* Fails its `fail_call`-th call, taking nothing. */
+static int calls, fail_call;
+static int failing(void* ctx, const uint8_t* b, size_t n) {
+  (void)ctx;
+  (void)b;
+  (void)n;
+  return ++calls == fail_call;
+}
+
+/* Twenty events of 100 string bytes. */
+static void events(void) {
+  static const uint8_t text[100];
+  for (int i = 0; i < 20; i++) {
+    EXPECT(virel_begin_event(wmem, 200), 0);
+    virel_put_string(wmem, text, sizeof text);
+    EXPECT(virel_end_event(wmem), 0);
+  }
+}
+
+static void declare(void) {
+  virel_field f = {"s", 101, 0};
+  EXPECT(virel_define_class(wmem, "virel.String", 101, NULL, NULL, 0), 0);
+  EXPECT(virel_define_class(wmem, "my.event", 200, "jdk.jfr.Event", &f, 1), 0);
 }
 
 int main(int argc, char** argv) {
@@ -138,6 +165,77 @@ int main(int argc, char** argv) {
   for (int i = 8; i < 16; i++) size = size << 8 | h[i];
   EXPECT((int)size, 0);           /* still streaming: never patched */
   EXPECT(h[67] & 0x04, 0x04);     /* STREAMING set */
+
+  /* 8. a write the file takes in part (a full disk) is overwritten by the retry */
+  signal(SIGXFSZ, SIG_IGN);
+  long sizes[2];
+  for (int limited = 0; limited < 2; limited++) {
+    p = path(dir, "short.virl");
+    fd = open(p, O_CREAT | O_TRUNC | O_RDWR, 0644);
+    fds.fd = fd;
+    EXPECT(virel_writer_init(wmem, sizeof wmem, &fds, NULL, out, sizeof out, meta, sizeof meta), 0);
+    declare();
+    EXPECT(virel_begin_chunk(wmem, &finalized), 0);
+    events();
+    if (limited) {
+      struct rlimit old, low;
+      getrlimit(RLIMIT_FSIZE, &old);
+      low = old;
+      low.rlim_cur = file_size(p) + 100;
+      setrlimit(RLIMIT_FSIZE, &low);
+      EXPECT(virel_end_chunk(wmem, 1, 1, 1), VIREL_EIO);
+      setrlimit(RLIMIT_FSIZE, &old);
+    }
+    EXPECT(virel_end_chunk(wmem, 1, 1, 1), 0);
+    EXPECT(virel_writer_close(wmem), 0);
+    close(fd);
+    sizes[limited] = file_size(p);
+  }
+  EXPECT(sizes[0] == sizes[1], 1);
+
+  /* 9. a pipe keeps what it took: the writer stops instead of repeating it */
+  int pipe_fds[2];
+  EXPECT(pipe(pipe_fds), 0);
+  fcntl(pipe_fds[1], F_SETFL, fcntl(pipe_fds[1], F_GETFL) | O_NONBLOCK);
+  fds.fd = pipe_fds[1];
+  EXPECT(virel_writer_init(wmem, sizeof wmem, &fds, NULL, out, sizeof out, meta, sizeof meta), 0);
+  declare();
+  EXPECT(virel_begin_chunk(wmem, &streaming), 0);
+  static const uint8_t block[1000];
+  int rc = 0;
+  for (int i = 0; i < 100000 && rc == 0; i++) {
+    rc = virel_begin_event(wmem, 200);
+    if (rc == 0) {
+      virel_put_string(wmem, block, sizeof block);
+      EXPECT(virel_end_event(wmem), 0);
+    }
+  }
+  if (rc == VIREL_ETORN) { /* EIO when the pipe took none of the write: a retry is safe */
+    static uint8_t drained[1 << 16];
+    EXPECT(read(pipe_fds[0], drained, sizeof drained) > 0, 1);
+    EXPECT(virel_flush(wmem), VIREL_ETORN);
+    EXPECT(virel_writer_close(wmem), VIREL_ETORN);
+  } else {
+    EXPECT(rc, VIREL_EIO);
+  }
+  close(pipe_fds[0]);
+  close(pipe_fds[1]);
+
+  /* 10. a container record cut between its header and its payload ends the writing */
+  virel_sink part = {VIREL_SINK_CALLBACK, -1, NULL, 0, failing, NULL, NULL};
+  virel_container_options co = {1, 1, NULL};
+  for (int at = 1; at <= 2; at++) {
+    fail_call = 0;
+    EXPECT(virel_writer_init(wmem, sizeof wmem, &part, &co, out, sizeof out, meta, sizeof meta), 0);
+    declare();
+    EXPECT(virel_begin_chunk(wmem, &streaming), 0);
+    calls = 0;
+    fail_call = at;
+    int want = at == 1 ? 0 : VIREL_ETORN;
+    EXPECT(virel_end_chunk(wmem, 1, 0, 1), at == 1 ? VIREL_EIO : VIREL_ETORN);
+    EXPECT(virel_end_chunk(wmem, 1, 0, 1), want);
+    EXPECT(virel_writer_close(wmem), want);
+  }
 
   if (failures) {
     fprintf(stderr, "%d C ABI checks failed\n", failures);

@@ -1016,4 +1016,186 @@ class VirelWriterTest {
     assertEquals(all.length - 6, b.getLong(8), "size patched relative to the start position");
     assertEquals(0x01 | 0x02, b.get(67));
   }
+
+  /** A full disk: takes part of the write in the file, then fails. */
+  @Test
+  void aShortFileWriteIsOverwrittenByTheRetry() throws Exception {
+    byte[][] files = new byte[2][];
+    for (int i = 0; i < 2; i++) {
+      Path file = dir.resolve("short-" + i + ".virl");
+      try (java.nio.channels.FileChannel ch =
+          java.nio.channels.FileChannel.open(
+              file,
+              java.nio.file.StandardOpenOption.CREATE,
+              java.nio.file.StandardOpenOption.WRITE)) {
+        ShortChannel channel = new ShortChannel(ch);
+        VirelWriter w = textWriter(VirelSink.channel(channel), 1024);
+        w.beginChunk(ChunkOptions.builder().build());
+        w.beginEvent(100).putLong(1).putLong(2).putString("text").endEvent();
+        if (i == 1) {
+          channel.fail = 2;
+          assertThrows(java.io.IOException.class, () -> w.endChunk(5, true, true));
+          assertTrue(ch.size() > 0, "part of the write is in the file");
+        }
+        w.endChunk(5, true, true);
+        w.close();
+      }
+      files[i] = Files.readAllBytes(file);
+    }
+    assertArrayEquals(files[0], files[1]);
+  }
+
+  /** Bytes a stream may have taken are not sent again. */
+  @Test
+  void nothingFollowsAFailedStreamWrite() throws Exception {
+    ByteArrayOutputStream got = new ByteArrayOutputStream();
+    boolean[] fail = {false};
+    java.io.OutputStream out =
+        new java.io.OutputStream() {
+          @Override
+          public void write(int b) {
+            got.write(b);
+          }
+
+          @Override
+          public void write(byte[] b, int off, int len) throws java.io.IOException {
+            if (fail[0]) {
+              fail[0] = false;
+              got.write(b, off, len / 2);
+              throw new java.io.IOException("half sent");
+            }
+            got.write(b, off, len);
+          }
+        };
+    VirelWriter w = textWriter(VirelSink.stream(out), 1024);
+    w.beginChunk(ChunkOptions.builder().streaming(true).build());
+    w.beginEvent(100).putLong(1).putLong(2).putString("text").endEvent();
+    fail[0] = true;
+    assertThrows(java.io.IOException.class, () -> w.endChunk(5));
+    int sent = got.size();
+    assertThrows(java.io.IOException.class, () -> w.endChunk(5));
+    assertThrows(java.io.IOException.class, w::close);
+    assertEquals(sent, got.size());
+  }
+
+  /** close() went back to mark a chunk the sink had forgotten, and threw. */
+  @Test
+  void closeAfterAMemorySinkResetLeavesTheForgottenChunkAlone() throws Exception {
+    MemorySink mem = VirelSink.memory(256);
+    VirelWriter w = textWriter(mem, 1024);
+    w.beginChunk(ChunkOptions.builder().build());
+    w.endChunk(1);
+    mem.reset();
+    w.close();
+    assertEquals(0, mem.size());
+  }
+
+  /** Delegates; {@code fail = 2} takes half of the next write and fails the one after. */
+  private static final class ShortChannel extends java.nio.channels.FileChannel {
+    private final java.nio.channels.FileChannel ch;
+    int fail;
+
+    ShortChannel(java.nio.channels.FileChannel ch) {
+      this.ch = ch;
+    }
+
+    @Override
+    public int write(ByteBuffer src) throws java.io.IOException {
+      if (fail == 2) {
+        fail = 1;
+        ByteBuffer half = src.duplicate();
+        half.limit(src.position() + src.remaining() / 2);
+        int n = ch.write(half);
+        src.position(src.position() + n);
+        return n;
+      }
+      if (fail == 1) {
+        fail = 0;
+        throw new java.io.IOException("No space left on device");
+      }
+      return ch.write(src);
+    }
+
+    @Override
+    public int write(ByteBuffer src, long position) throws java.io.IOException {
+      return ch.write(src, position);
+    }
+
+    @Override
+    public long position() throws java.io.IOException {
+      return ch.position();
+    }
+
+    @Override
+    public java.nio.channels.FileChannel position(long p) throws java.io.IOException {
+      ch.position(p);
+      return this;
+    }
+
+    @Override
+    public void force(boolean metaData) throws java.io.IOException {
+      ch.force(metaData);
+    }
+
+    @Override
+    protected void implCloseChannel() throws java.io.IOException {
+      ch.close();
+    }
+
+    @Override
+    public int read(ByteBuffer dst) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public long read(ByteBuffer[] dsts, int offset, int length) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public int read(ByteBuffer dst, long position) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public long write(ByteBuffer[] srcs, int offset, int length) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public long size() {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public java.nio.channels.FileChannel truncate(long size) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public long transferTo(
+        long position, long count, java.nio.channels.WritableByteChannel target) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public long transferFrom(java.nio.channels.ReadableByteChannel src, long position, long count) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public java.nio.MappedByteBuffer map(MapMode mode, long position, long size) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public java.nio.channels.FileLock lock(long position, long size, boolean shared) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public java.nio.channels.FileLock tryLock(long position, long size, boolean shared) {
+      throw new UnsupportedOperationException();
+    }
+  }
 }

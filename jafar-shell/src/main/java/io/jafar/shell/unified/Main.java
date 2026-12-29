@@ -49,7 +49,7 @@ public final class Main implements Callable<Integer> {
   @CommandLine.Parameters(
       index = "0",
       arity = "0..1",
-      description = "File to open (JFR recording or HPROF heap dump)")
+      description = "File to open (JFR or VIREL recording, HPROF heap dump, pprof or OTLP profile)")
   private String positionalFile;
 
   @CommandLine.Option(

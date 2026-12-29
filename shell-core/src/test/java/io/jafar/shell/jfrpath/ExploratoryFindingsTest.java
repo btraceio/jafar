@@ -195,4 +195,99 @@ class ExploratoryFindingsTest {
       assertTrue(e.getMessage().contains("direction="), query + ": " + e.getMessage());
     }
   }
+
+  // --- release review of 0.32.0: string constants, and aggregates behind a value transform ---
+
+  /** Three events: state = {name: ...} (a string constant), text, duration, and a dotted field. */
+  private static List<Map<String, Object>> constants(String pipeline) throws Exception {
+    List<List<Map<String, Object>>> routes = new java.util.ArrayList<>();
+    for (String head : List.of("", " | head(1000000000)")) {
+      JFRSession session = Mockito.mock(JFRSession.class);
+      when(session.getRecordingPath()).thenReturn(Path.of("/tmp/x.jfr"));
+      JfrPathEvaluator.EventSource src =
+          (rec, consumer) -> {
+            String[] states = {"RUNNABLE", "SLEEPING", "RUNNABLE"};
+            for (int i = 0; i < states.length; i++) {
+              Map<String, Object> event = new LinkedHashMap<>();
+              event.put("duration", 1000L * (i + 1));
+              event.put("state", Map.of("name", states[i]));
+              event.put("text", "ab".repeat(i + 1));
+              event.put("n", -1L - i);
+              event.put("dd.op", "op" + i);
+              consumer.accept(new JfrPathEvaluator.Event("test.Event", event));
+            }
+          };
+      String query =
+          pipeline.startsWith("[") || pipeline.startsWith("/")
+              ? "events/test.Event" + pipeline + head
+              : "events/test.Event" + head + pipeline;
+      routes.add(new JfrPathEvaluator(src).evaluate(session, JfrPathParser.parse(query)));
+    }
+    assertEquals(routes.get(0), routes.get(1), pipeline + ": streamed vs. on rows");
+    return routes.get(0);
+  }
+
+  @Test
+  void textFunctionsReadAStringConstantAsItsString() throws Exception {
+    // they read the map's text, {name=RUNNABLE}: matches() matched nothing, startsWith() neither
+    assertEquals(2, constants("[matches(state, \"R.*\")]").size());
+    assertEquals(2, constants("[startsWith(state, \"RUN\")]").size());
+    assertEquals(1, constants("[endsWith(state, \"PING\")]").size());
+    assertEquals(0, constants("[contains(state, \"name\")]").size());
+    assertEquals(3, constants("[len(state) = 8]").size());
+    assertEquals(
+        8, constants(" | select(length(state) as l) | head(1)").get(0).get("l"), "length()");
+    assertEquals(8, constants(" | len(state) | head(1)").get(0).get("len"), "| len()");
+  }
+
+  @Test
+  void anAggregateBehindAValueTransformReadsItsColumn() throws Exception {
+    // the transform keeps the event's fields, and sum() took the first number: 6000, of duration
+    assertEquals(List.of(Map.of("sum", 12.0, "count", 3L)), constants(" | len(text) | sum()"));
+    assertEquals(List.of(Map.of("sum", 6.0, "count", 3L)), constants(" | abs(n) | sum()"));
+    assertEquals(6.0, constants(" | len(text) | stats()").get(0).get("max"));
+    assertEquals(6.0, constants(" | len(text) | quantiles(1.0)").get(0).get("p100"));
+    assertEquals(
+        List.of(Map.of("sum", 6.0, "count", 1L)),
+        constants(" | len(text) | filter(len > 4) | sum()"));
+    // named, any column stays reachable
+    assertEquals(
+        List.of(Map.of("sum", 6000.0, "count", 3L)), constants(" | len(text) | sum(duration)"));
+  }
+
+  @Test
+  void valueNamesTheTransformedColumn() throws Exception {
+    // it named no column: distinct(value) kept one row of all
+    assertEquals(2, constants(" | lowercase(state) | distinct(value)").size());
+    assertEquals(2, constants(" | lowercase(state) | groupBy(value)").size());
+    assertEquals(
+        6, constants(" | len(text) | top(1, by=value)").get(0).get("len"), "the longest text");
+  }
+
+  @Test
+  void aTransformOfAMissingFieldGivesNoLength() throws Exception {
+    // on rows it was 0
+    assertEquals(null, constants(" | len(nosuch) | select(len) | head(1)").get(0).get("len"));
+  }
+
+  @Test
+  void backticksNameAProjectedField() throws Exception {
+    // the backticks were part of the name, and nothing was found
+    assertEquals(
+        List.of("op0", "op1", "op2"),
+        constants("/`dd.op` | select(value)").stream().map(r -> r.get("value")).toList());
+  }
+
+  @Test
+  void distinctOfANestedPathReadsThroughAnArray() throws Exception {
+    // events/x | distinct(stackTrace/frames[0]/lineNumber) kept one row; groupBy found every value
+    List<Map<String, Object>> rows = new java.util.ArrayList<>();
+    for (int line : new int[] {7, 9, 7}) {
+      Map<String, Object> row = new LinkedHashMap<>();
+      row.put("st", Map.of("frames", new Object[] {Map.of("line", line, "x", 1)}));
+      rows.add(row);
+    }
+    var ops = JfrPathParser.parse("events/x | distinct(st/frames[0]/line)").pipeline;
+    assertEquals(2, new JfrPathEvaluator().applyToRows(rows, ops).size());
+  }
 }

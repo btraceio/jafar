@@ -666,87 +666,84 @@ public final class JfrPathEvaluator {
       JFRSession session, Query query, ProgressListener progress) throws Exception {
     // Execute the first operator
     JfrPath.PipelineOp op = query.pipeline.get(0);
+    if (transformsInPlace(op, query)) {
+      return applyToRows(collectAllRows(session, query), query.pipeline);
+    }
     List<Map<String, Object>> result =
-        transformsInPlace(op, query)
-            ? applyToRows(collectAllRows(session, query), List.of(op))
-            : switch (op) {
-              case JfrPath.CountOp _ -> aggregations.aggregateCount(session, query);
-              case JfrPath.StatsOp s -> aggregations.aggregateStats(session, query, s.valuePath);
-              case JfrPath.QuantilesOp q ->
-                  aggregations.aggregateQuantiles(session, query, q.valuePath, q.qs);
-              case JfrPath.SketchOp sk ->
-                  aggregations.aggregateSketch(session, query, sk.valuePath);
-              case JfrPath.SumOp sm -> aggregations.aggregateSum(session, query, sm.valuePath);
-              case JfrPath.GroupByOp gb ->
-                  aggregations.aggregateGroupBy(
-                      session,
-                      query,
-                      gb.keyPath,
-                      gb.keyExpr,
-                      gb.aggFunc,
-                      gb.valuePath,
-                      gb.valueExpr,
-                      gb.sortBy,
-                      gb.ascending);
-              case JfrPath.SortByOp sort ->
-                  aggregations.aggregateSortBy(session, query, sort.fields);
-              case JfrPath.TopOp tp ->
-                  aggregations.aggregateTop(session, query, tp.n, tp.byPath, tp.ascending);
-              case JfrPath.LenOp ln -> aggregations.aggregateLen(session, query, ln.valuePath);
-              case JfrPath.UppercaseOp up ->
-                  aggregations.aggregateStringTransform(session, query, up.valuePath, "uppercase");
-              case JfrPath.LowercaseOp lo ->
-                  aggregations.aggregateStringTransform(session, query, lo.valuePath, "lowercase");
-              case JfrPath.TrimOp tr ->
-                  aggregations.aggregateStringTransform(session, query, tr.valuePath, "trim");
-              case JfrPath.AbsOp ab ->
-                  aggregations.aggregateNumberTransform(session, query, ab.valuePath, "abs");
-              case JfrPath.RoundOp ro ->
-                  aggregations.aggregateNumberTransform(session, query, ro.valuePath, "round");
-              case JfrPath.FloorOp flo ->
-                  aggregations.aggregateNumberTransform(session, query, flo.valuePath, "floor");
-              case JfrPath.CeilOp cei ->
-                  aggregations.aggregateNumberTransform(session, query, cei.valuePath, "ceil");
-              case JfrPath.FormatDurationOp fd ->
-                  aggregations.aggregateFormatDurationTransform(session, query, fd.valuePath);
-              case JfrPath.ContainsOp co ->
-                  aggregations.aggregateStringPredicate(
-                      session, query, co.valuePath, "contains", co.substr);
-              case JfrPath.ReplaceOp rp ->
-                  aggregations.aggregateStringReplace(
-                      session, query, rp.valuePath, rp.target, rp.replacement);
-              case JfrPath.DecorateByTimeOp dt ->
-                  decorators.evaluateDecorateByTime(session, query, dt);
-              case JfrPath.DecorateByKeyOp dk ->
-                  decorators.evaluateDecorateByKey(session, query, dk);
-              case JfrPath.SelectOp so -> aggregations.evaluateSelect(session, query, so);
-              case JfrPath.ToMapOp tm -> aggregations.evaluateToMap(session, query, tm);
-              case JfrPath.TimeRangeOp tr -> aggregations.aggregateTimeRange(session, query, tr);
-              case JfrPath.HeadOp head -> {
-                List<Map<String, Object>> rows = collectAllRows(session, query);
-                yield rows.subList(0, Math.min(head.n, rows.size()));
-              }
-              case JfrPath.TailOp tail -> {
-                List<Map<String, Object>> rows = collectAllRows(session, query);
-                yield rows.subList(Math.max(0, rows.size() - tail.n), rows.size());
-              }
-              case JfrPath.FilterOp filter -> {
-                List<Map<String, Object>> rows = collectAllRows(session, query);
-                yield RowOps.applyFilter(rows, filter.predicate);
-              }
-              case JfrPath.DistinctOp dist -> {
-                List<Map<String, Object>> rows = collectAllRows(session, query);
-                yield RowOps.applyDistinct(rows, dist.path);
-              }
-              case JfrPath.StackProfileOp sp ->
-                  profiles.aggregateStackProfile(
-                      session, query, sp.direction, sp.buckets, sp.minPct, progress);
-              case JfrPath.FlameGraphOp fg ->
-                  profiles.aggregateFlameGraph(session, query, fg.direction);
-              case JfrPath.AsDateTimeOp ft ->
-                  aggregations.aggregateAsDateTime(session, query, ft.valuePath, ft.format);
-              case JfrPath.CrossrefOp _ -> aggregations.aggregateCrossref(session, query);
-            };
+        switch (op) {
+          case JfrPath.CountOp _ -> aggregations.aggregateCount(session, query);
+          case JfrPath.StatsOp s -> aggregations.aggregateStats(session, query, s.valuePath);
+          case JfrPath.QuantilesOp q ->
+              aggregations.aggregateQuantiles(session, query, q.valuePath, q.qs);
+          case JfrPath.SketchOp sk -> aggregations.aggregateSketch(session, query, sk.valuePath);
+          case JfrPath.SumOp sm -> aggregations.aggregateSum(session, query, sm.valuePath);
+          case JfrPath.GroupByOp gb ->
+              aggregations.aggregateGroupBy(
+                  session,
+                  query,
+                  gb.keyPath,
+                  gb.keyExpr,
+                  gb.aggFunc,
+                  gb.valuePath,
+                  gb.valueExpr,
+                  gb.sortBy,
+                  gb.ascending);
+          case JfrPath.SortByOp sort -> aggregations.aggregateSortBy(session, query, sort.fields);
+          case JfrPath.TopOp tp ->
+              aggregations.aggregateTop(session, query, tp.n, tp.byPath, tp.ascending);
+          case JfrPath.LenOp ln -> aggregations.aggregateLen(session, query, ln.valuePath);
+          case JfrPath.UppercaseOp up ->
+              aggregations.aggregateStringTransform(session, query, up.valuePath, "uppercase");
+          case JfrPath.LowercaseOp lo ->
+              aggregations.aggregateStringTransform(session, query, lo.valuePath, "lowercase");
+          case JfrPath.TrimOp tr ->
+              aggregations.aggregateStringTransform(session, query, tr.valuePath, "trim");
+          case JfrPath.AbsOp ab ->
+              aggregations.aggregateNumberTransform(session, query, ab.valuePath, "abs");
+          case JfrPath.RoundOp ro ->
+              aggregations.aggregateNumberTransform(session, query, ro.valuePath, "round");
+          case JfrPath.FloorOp flo ->
+              aggregations.aggregateNumberTransform(session, query, flo.valuePath, "floor");
+          case JfrPath.CeilOp cei ->
+              aggregations.aggregateNumberTransform(session, query, cei.valuePath, "ceil");
+          case JfrPath.FormatDurationOp fd ->
+              aggregations.aggregateFormatDurationTransform(session, query, fd.valuePath);
+          case JfrPath.ContainsOp co ->
+              aggregations.aggregateStringPredicate(
+                  session, query, co.valuePath, "contains", co.substr);
+          case JfrPath.ReplaceOp rp ->
+              aggregations.aggregateStringReplace(
+                  session, query, rp.valuePath, rp.target, rp.replacement);
+          case JfrPath.DecorateByTimeOp dt -> decorators.evaluateDecorateByTime(session, query, dt);
+          case JfrPath.DecorateByKeyOp dk -> decorators.evaluateDecorateByKey(session, query, dk);
+          case JfrPath.SelectOp so -> aggregations.evaluateSelect(session, query, so);
+          case JfrPath.ToMapOp tm -> aggregations.evaluateToMap(session, query, tm);
+          case JfrPath.TimeRangeOp tr -> aggregations.aggregateTimeRange(session, query, tr);
+          case JfrPath.HeadOp head -> {
+            List<Map<String, Object>> rows = collectAllRows(session, query);
+            yield rows.subList(0, Math.min(head.n, rows.size()));
+          }
+          case JfrPath.TailOp tail -> {
+            List<Map<String, Object>> rows = collectAllRows(session, query);
+            yield rows.subList(Math.max(0, rows.size() - tail.n), rows.size());
+          }
+          case JfrPath.FilterOp filter -> {
+            List<Map<String, Object>> rows = collectAllRows(session, query);
+            yield RowOps.applyFilter(rows, filter.predicate);
+          }
+          case JfrPath.DistinctOp dist -> {
+            List<Map<String, Object>> rows = collectAllRows(session, query);
+            yield RowOps.applyDistinct(rows, dist.path);
+          }
+          case JfrPath.StackProfileOp sp ->
+              profiles.aggregateStackProfile(
+                  session, query, sp.direction, sp.buckets, sp.minPct, progress);
+          case JfrPath.FlameGraphOp fg ->
+              profiles.aggregateFlameGraph(session, query, fg.direction);
+          case JfrPath.AsDateTimeOp ft ->
+              aggregations.aggregateAsDateTime(session, query, ft.valuePath, ft.format);
+          case JfrPath.CrossrefOp _ -> aggregations.aggregateCrossref(session, query);
+        };
 
     // Apply remaining operators in sequence
     if (query.pipeline.size() > 1) {
@@ -1087,14 +1084,33 @@ public final class JfrPathEvaluator {
   @SuppressWarnings("unchecked")
   public List<Map<String, Object>> applyToRows(
       List<Map<String, Object>> rows, List<JfrPath.PipelineOp> pipeline) {
+    return applyToRows(rows, pipeline, List.of());
+  }
+
+  /**
+   * {@link #applyToRows(List, List)} for rows that {@code before} already made, a variable's own
+   * pipeline or the per-event part of a live one: an operator that names no column reads the one
+   * the last value transform wrote, there or here.
+   */
+  public List<Map<String, Object>> applyToRows(
+      List<Map<String, Object>> rows,
+      List<JfrPath.PipelineOp> pipeline,
+      List<JfrPath.PipelineOp> before) {
     if (pipeline == null || pipeline.isEmpty()) {
       return rows;
+    }
+    String column = null;
+    for (JfrPath.PipelineOp op : before) {
+      column = RowOps.transformedColumn(op, column);
     }
 
     List<Map<String, Object>> result = new ArrayList<>(rows);
 
     for (JfrPath.PipelineOp op : pipeline) {
-      result = applySingleOp(result, op);
+      JfrPath.PipelineOp reading =
+          RowOps.readingTransformed(op, column, result.isEmpty() ? null : result.get(0));
+      result = applySingleOp(result, reading);
+      column = RowOps.transformedColumn(reading, column);
     }
 
     return result;

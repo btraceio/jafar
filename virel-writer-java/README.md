@@ -6,7 +6,8 @@ A writer for [VIREL](https://github.com/btraceio/virel) recordings in Java: nati
 Jafar's parsers read what it writes.
 
 The native counterpart is [`virel-writer/`](../virel-writer/README.md) (Rust, C ABI). For the same
-calls both write the same bytes. `Demo` in the tests writes the four recordings that
+calls both write the same bytes, except that they may split a container's chunk that is larger
+than half the buffer into DATA records at different events. `Demo` in the tests writes the four recordings that
 `virel-writer/examples/demo.c` writes, and all four, the container included, are byte-identical
 (`RustParityTest`; CI checks that its fixtures are what the Rust demo writes).
 
@@ -74,7 +75,10 @@ try (VirelWriter w = new VirelWriter(VirelSink.file(Paths.get("app.virl")))) {
     was.
   - After a sink failure in `endChunk` the chunk takes no more events or snapshots; calling
     `endChunk` again retries, header patches included, without writing END_OF_PARTITION twice.
-    `ContainerSink.finish()` retried after a failure writes the records still missing.
+    `ContainerSink.finish()` retried after a failure writes the records still missing. A file is
+    moved back over the part a failed write left, so the retry overwrites it. An output stream
+    cannot be retried: a failed write may have sent part of its bytes, so every later write to it
+    throws. A `VirelSink` of your own must take all the bytes of a write or none.
 - `FINAL-CHUNK` (`endChunk(d, finalize, true)`) goes on the last chunk only.
 - `close()` drops an unfinished event or snapshot, ends an open chunk as the final chunk with
   duration 0, and closes the sink, also when ending the chunk fails (a `ContainerSink` writes its
@@ -83,7 +87,8 @@ try (VirelWriter w = new VirelWriter(VirelSink.file(Paths.get("app.virl")))) {
   finalized on a sink that can patch, so the stream reads as ended cleanly. The writer owns its
   sink: a constructor that throws closes it.
 - `MemorySink.reset()` forgets the bytes held but keeps counting offsets, so the writer goes on;
-  reset between chunks.
+  reset between chunks. `close()` leaves the FINAL-CHUNK mark out when the last chunk was
+  forgotten.
 - Not thread-safe: one writer per thread, or synchronize around each event.
 
 ## Cost

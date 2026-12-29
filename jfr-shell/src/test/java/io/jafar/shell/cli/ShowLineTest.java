@@ -51,6 +51,30 @@ class ShowLineTest {
   }
 
   @Test
+  void spacesInsideLiteralsStayAsTyped() {
+    // every run of spaces in the line became one, so ~ "a  b" tested another pattern
+    ShowLine l = parse("events/x[path ~ \"a  b\"]  --limit 2   | select('c   d' as e)");
+    assertEquals("events/x[path ~ \"a  b\"] | select('c   d' as e)", l.expression());
+    assertEquals("2", l.option("--limit"));
+  }
+
+  @Test
+  void optionsAfterAnArrayClassName() {
+    // the [ of the JVM name counted as an open bracket: --limit stayed in the expression
+    for (String expr :
+        new String[] {
+          "objects/[I",
+          "objects/[[Ljava.lang.String;",
+          "objects/[Ljava.lang.Object;[retained > 1]",
+          "objects/[I | top(3, by=retained)"
+        }) {
+      ShowLine l = parse(expr + " --limit 3");
+      assertEquals(expr, l.expression());
+      assertEquals("3", l.option("--limit"), expr);
+    }
+  }
+
+  @Test
   void unknownOptionAndMissingValueAreErrors() {
     var e = assertThrows(IllegalArgumentException.class, () -> parse("events/x --limitt 2"));
     assertTrue(e.getMessage().contains("--limitt"), e.getMessage());
