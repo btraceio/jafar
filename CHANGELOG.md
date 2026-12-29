@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [mcp/v0.33.0] - 2026-12-29
+
+The MCP server `jafar-mcp`. It embeds the updated shell-core and the core plane's parser 0.32.0,
+whose changes are listed under v0.32.0 and core/v0.32.0; the jar's `Embedded-Modules` manifest
+attribute names each embedded module and version. What the tools see:
+
+### Changed
+- **`~` matches anywhere in the value in JfrPath and HdumpPath queries**, as it already did in pprof
+  and OTLP queries. Patterns that relied on the implicit whole-value match now also match longer
+  values; anchor them with `^...$` (see v0.32.0)
+
+### Added
+- **Backtick-quoted field names in JfrPath**, for names that hold dots:
+  `` groupBy(`_dd.trace.operation`) `` (see v0.32.0)
+
+### Fixed
+- **The JfrPath, HdumpPath, PprofPath and OtlpPath evaluation fixes of v0.32.0**, among them: stages
+  that follow a projected path read its values, `matches()` matches the whole value, whole-number
+  arithmetic is exact, a filter across an array uses the list mode, an unknown `groupBy(agg=...)`
+  and misspelt `asc=`/`direction=` values are errors, and an empty `stats()` has all its columns.
+  The fixes there to shell commands, `show` options and shell variables do not concern the server
+- **The tools' query help** describes `~`, backticks and the columns `stats()` answers
+
+## [v0.32.0] - 2026-12-29
+
+The shell plane: `jafar-shell` (the app), `jfr-shell-jdk` and `jfr-shell-jafar`. The app embeds
+the updated shell-core and the core plane's parser 0.32.0 (`parser-core`, `parser-codegen`,
+`tools`, whose changes are listed under core/v0.32.0); the jar's `Embedded-Modules` manifest
+attribute names each embedded module and version.
+
 ### Changed
 - **`~` matches anywhere in the value in JFR and heap dump queries.** It had to match the whole
   value there, so `[name ~ "pekko"]` matched nothing and needed `".*pekko.*"`, while pprof and OTLP
@@ -14,6 +44,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `^...$` for a whole-value match. Patterns that relied on the implicit anchoring
   (`[class ~ "java.util.HashMap"]`) now also match longer values (`java.util.HashMap$Node`).
   `matches(field, "re")` still matches the whole value.
+
+### Added
+- **Backtick-quoted field names in JfrPath.** A field whose name holds dots, such as Datadog's
+  `_dd.trace.operation`, was split into the path `_dd/trace/operation` and matched nothing, so
+  `groupBy(_dd.trace.operation)` failed. `` groupBy(`_dd.trace.operation`) `` names it as one field,
+  in filters, `filter()`, `select()` and every other place a field path is read. The `groupBy` error
+  for an unmatched dotted key now suggests the backtick form. Tab completion offers such names
+  already in backticks (`groupBy(_dd` completes to `` groupBy(`_dd.trace.operation` ``), in paths,
+  filters and function arguments, and completes after a backtick you type.
+- **`jfr-shell` opens VIREL recordings** (`.virl`, `.virc`), with core/v0.32.0's parser. The unified
+  `jafar-shell` does not yet: it picks the JFR module by the JFR magic only and answers
+  "No module can handle file".
 
 ### Fixed
 - **An empty `stats()` has all its columns, in one order (pprof and OTLP shells).** With no value
@@ -129,25 +171,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `chunks --summary`, and its `formatDuration` example sorts with `top(10, by=duration)` before the
   `select()` that drops `duration`; it failed with "field 'duration' not found".
 
+## [core/v0.32.0] - 2026-12-29
+
+The core plane: `jafar-parser` (`parser-core`, `parser-codegen`), `jafar-tools`,
+`jafar-gradle-plugin` and, for the first time, `jafar-virel-writer`, with the Go module tagged
+`go-parser/v0.32.0` at the same commit. The Rust `virel-writer/` crate is not published by the
+release; build it from the source.
+
 ### Added
-- **VIREL writer (`virel-writer/`).** A Rust `no_std` library with a C ABI that writes VIREL
-  native chunks, finalized or streaming, to a file descriptor, a memory region or callbacks,
-  optionally in a VIRC container (one DATA record per chunk that fits the buffer, RESYNC on each
-  chunk start, a MANIFEST before END). No allocation; 30 KB of `.text` in a shared library
-  (measured); for JVMTI agents and other native producers. The C ABI checks its contract:
-  overlapping buffers, calls on a failed or copied writer, re-entry from a sink callback,
-  undeclared or duplicate type ids, bootstrap or reserved type ids (spec §5.3), values outside
-  an event. A failed `virel_end_chunk` or `virel_writer_close` can be retried: no record follows
-  END_OF_PARTITION, it is written once, and a container's MANIFEST and END are still written.
-  Closing marks the last finalized chunk FINAL-CHUNK. Standalone crate, outside the
-  Gradle build; CI reads its output back with the Go parser. See `virel-writer/README.md`.
-- **VIREL writer for Java (`io.btrace:jafar-virel-writer`, `virel-writer-java/`).** Writes VIREL
-  native chunks, finalized or streaming, to a file, an output stream (socket, pipe) or memory,
-  optionally in a VIRC container. Java 8, no dependencies, no allocation per event (non-ASCII
-  strings included); byte-identical to the Rust writer for the same calls, containers included.
-  Bootstrap and reserved type ids are refused; a failed `endChunk` or `ContainerSink.finish()`
-  can be retried; closing marks the last finalized chunk FINAL-CHUNK. Released on the core
-  plane. See `virel-writer-java/README.md`.
 - **VIREL recordings.** The parsers read [VIREL](https://github.com/btraceio/virel) native chunk
   streams (`.virl`, magic `VIRL`: 76-byte header, streaming chunks ended by `END_OF_PARTITION`,
   chunk-relative ticks, `BYTES` strings, state-snapshot flags) and VIREL containers (`.virc`), whose
@@ -167,13 +198,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whole END record (stream id 0, 8-byte payload). In a native chunk, a pool reference no state
   snapshot defines reads as null and is reported once per pool, and a chunk caught mid-finalization
   keeps its pools. See `doc/parser/Virel.md`.
-- **Backtick-quoted field names in JfrPath.** A field whose name holds dots, such as Datadog's
-  `_dd.trace.operation`, was split into the path `_dd/trace/operation` and matched nothing, so
-  `groupBy(_dd.trace.operation)` failed. `` groupBy(`_dd.trace.operation`) `` names it as one field,
-  in filters, `filter()`, `select()` and every other place a field path is read. The `groupBy` error
-  for an unmatched dotted key now suggests the backtick form. Tab completion offers such names
-  already in backticks (`groupBy(_dd` completes to `` groupBy(`_dd.trace.operation` ``), in paths,
-  filters and function arguments, and completes after a backtick you type.
+- **VIREL writer for Java (`io.btrace:jafar-virel-writer`, `virel-writer-java/`).** Writes VIREL
+  native chunks, finalized or streaming, to a file, an output stream (socket, pipe) or memory,
+  optionally in a VIRC container. Java 8, no dependencies, no allocation per event (non-ASCII
+  strings included); byte-identical to the Rust writer for the same calls, containers included.
+  Bootstrap and reserved type ids are refused; a failed `endChunk` or `ContainerSink.finish()`
+  can be retried; closing marks the last finalized chunk FINAL-CHUNK. Released on the core
+  plane. See `virel-writer-java/README.md`.
+- **VIREL writer (`virel-writer/`).** A Rust `no_std` library with a C ABI that writes VIREL
+  native chunks, finalized or streaming, to a file descriptor, a memory region or callbacks,
+  optionally in a VIRC container (one DATA record per chunk that fits the buffer, RESYNC on each
+  chunk start, a MANIFEST before END). No allocation; 30 KB of `.text` in a shared library
+  (measured); for JVMTI agents and other native producers. The C ABI checks its contract:
+  overlapping buffers, calls on a failed or copied writer, re-entry from a sink callback,
+  undeclared or duplicate type ids, bootstrap or reserved type ids (spec §5.3), values outside
+  an event. A failed `virel_end_chunk` or `virel_writer_close` can be retried: no record follows
+  END_OF_PARTITION, it is written once, and a container's MANIFEST and END are still written.
+  Closing marks the last finalized chunk FINAL-CHUNK. Standalone crate, outside the
+  Gradle build; CI reads its output back with the Go parser. See `virel-writer/README.md`.
 
 ## [mcp/v0.32.1] - 2026-12-13
 
