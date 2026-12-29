@@ -21,6 +21,7 @@ attribute names each embedded module and version. What the tools see:
 ### Added
 - **Backtick-quoted field names in JfrPath**, for names that hold dots:
   `` groupBy(`_dd.trace.operation`) `` (see v0.32.0)
+- **`jfr_open` opens VIREL recordings** (`.virl`, `.virc`), with core/v0.32.0's parser
 
 ### Fixed
 - **The JfrPath, HdumpPath, PprofPath and OtlpPath evaluation fixes of v0.32.0**, among them: stages
