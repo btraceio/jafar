@@ -208,7 +208,8 @@ echo "--- GitHub release: created by the release workflow from CHANGELOG.md ---"
 
 # No post-release version bump: main and release branches derive their
 # development version (<latest tag's next minor>-SNAPSHOT) from git automatically via
-# gradle/version-from-tag.gradle, and the release workflow commits the
-# jfr-shell-plugins.json catalog update to main (see RELEASING.md).
+# gradle/version-from-tag.gradle, and the release workflow opens a PR with the
+# jfr-shell-plugins.json catalog update (see RELEASING.md).
 
 echo "--- Release $RELEASE_TAG complete! ---"
+echo "When the workflow is green, publish its deployments by hand: https://central.sonatype.com/publishing/deployments"

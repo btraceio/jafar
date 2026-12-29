@@ -33,7 +33,9 @@ the stewardship loop around it; when the two disagree, Release.md wins.
 
 `scripts/release.sh [plane] <type>` — it tags and pushes; the tag triggers the workflow.
 Do not hand-run `git tag` (bootstrap case only, see RELEASING.md). Watch the workflow run
-to completion: publish → catalog moves → GitHub release. A plane's release tags that
+to completion: upload → catalog moves → GitHub release. **A green run has only uploaded the
+artifacts**: ask the maintainer to click Publish on each deployment at
+https://central.sonatype.com/publishing/deployments. An agent cannot do it. A plane's release tags that
 plane's artifacts only — a run that wants to publish more or less than the plane's set is
 a malfunction, not a variant.
 
@@ -45,7 +47,8 @@ a malfunction, not a variant.
   if you see it live, the version gate was bypassed by hand, and that is the finding.
 - **Catalog downgrade**: `jfr-shell-plugins.json` entries and jbang aliases must never
   move down; a plane's entries move only when that plane released.
-- **Maven Central lag**: normal up to ~2h; the scheduled sync workflow retries each plane's
+- **Maven Central lag**: first ask whether the deployments were published in the Central Portal
+  (above). After that, up to ~2h is normal; the scheduled sync workflow retries each plane's
   jbang entries (shell, mcp, core) by that plane's newest release, and can be run by hand.
   Verify with the per-plane artifact URL before escalating.
 - **API-breaking change**: every SPI-consuming plane (shell, mcp, llm-anthropic,

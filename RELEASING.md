@@ -98,9 +98,27 @@ Watch the workflow at: https://github.com/btraceio/jafar/actions
 
 The release workflow typically takes 10-15 minutes to complete all steps.
 
+#### Publish the deployments by hand
+
+**A green workflow has uploaded the artifacts, not published them.** The build calls
+`publishToMavenCentral()` without automatic release, so each upload waits in the Central Portal
+until a maintainer publishes it:
+
+1. Open https://central.sonatype.com/publishing/deployments (signed in to the account that owns the
+   `io.btrace` namespace).
+2. Check that every deployment of the run validated. One run can create several: each Gradle publish
+   command in `release.yml` uploads its own (core: the libraries and the Gradle plugin; shell: the
+   app and the backend plugins).
+3. Click **Publish** on each.
+
+Until then nothing can be installed, the JBang catalog does not move, and after 24 hours the sync
+workflow opens a "Maven Central sync failed" issue. The workflow run does not wait for validation,
+so a deployment that failed it shows up only in the portal.
+
 ### 4. JBang Catalog Update Timing
 
-The JBang catalog is updated automatically once artifacts are available on Maven Central:
+The JBang catalog is updated automatically once artifacts are available on Maven Central, which
+needs the deployments published by hand first (step 3):
 
 **Immediate (within 10 minutes):**
 - If Maven Central sync completes quickly (rare), the catalog updates during the release workflow
@@ -109,7 +127,7 @@ The JBang catalog is updated automatically once artifacts are available on Maven
 **Scheduled (30-minute intervals):**
 - If Maven Central sync is delayed (typical ~2 hours), a scheduled workflow checks every 30 minutes
 - Once artifacts are available, the catalog is updated automatically
-- No manual intervention required
+- No manual intervention required once the deployments are published
 
 **Fallback (after 24 hours):**
 - If Maven Central sync fails after 24 hours, a GitHub issue is created automatically
@@ -162,9 +180,10 @@ jbang --fresh jfr-shell@btraceio --version
 ```
 
 **Expected Timeline:**
-- **Immediately (0-15 min)**: GitHub Release created, artifacts published to Sonatype, Go module tag pushed, plugin catalog committed to `main`
-- **Within 2 hours**: Artifacts appear on Maven Central
-- **Within 2.5 hours**: JBang catalog updated automatically (if Maven Central sync completes)
+- **Immediately (0-15 min)**: GitHub Release created, artifacts uploaded to the Central Portal, Go module tag pushed, plugin catalog PR opened (shell and LLM planes; a maintainer queues it once Maven Central serves the plugins)
+- **Then, by hand**: publish the deployments in the Central Portal (step 3)
+- **Within 2 hours of that**: Artifacts appear on Maven Central
+- **Within 2.5 hours of that**: JBang catalog updated automatically (if Maven Central sync completes)
 
 There is no "prepare for next development iteration" step: main and release branches report
 `<latest tag's next minor>-SNAPSHOT` automatically as soon as the tag exists, and the release workflow opens
