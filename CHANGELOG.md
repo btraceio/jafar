@@ -53,9 +53,8 @@ attribute names each embedded module and version.
   for an unmatched dotted key now suggests the backtick form. Tab completion offers such names
   already in backticks (`groupBy(_dd` completes to `` groupBy(`_dd.trace.operation` ``), in paths,
   filters and function arguments, and completes after a backtick you type.
-- **`jfr-shell` opens VIREL recordings** (`.virl`, `.virc`), with core/v0.32.0's parser. The unified
-  `jafar-shell` does not yet: it picks the JFR module by the JFR magic only and answers
-  "No module can handle file".
+- **`jafar-shell` and `jfr-shell` open VIREL recordings** (`.virl`, `.virc`), with core/v0.32.0's
+  parser. They are recognised by their magic, whatever the file is called.
 
 ### Fixed
 - **An empty `stats()` has all its columns, in one order (pprof and OTLP shells).** With no value

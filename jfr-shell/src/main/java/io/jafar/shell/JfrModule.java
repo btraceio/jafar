@@ -1,6 +1,7 @@
 package io.jafar.shell;
 
 import io.jafar.parser.api.ParsingContext;
+import io.jafar.parser.api.VirelContainer;
 import io.jafar.shell.cli.CommandDispatcher;
 import io.jafar.shell.cli.ShellCompleter;
 import io.jafar.shell.core.QueryEvaluator;
@@ -14,6 +15,9 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import org.jline.reader.Completer;
@@ -21,7 +25,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Shell module for JFR analysis. Provides JFR file support for the Jafar shell.
+ * Shell module for JFR analysis. Provides JFR and VIREL file support for the Jafar shell.
  *
  * <p>Discovered via ServiceLoader.
  */
@@ -31,6 +35,11 @@ public final class JfrModule implements ShellModule {
 
   // JFR files start with "FLR\0" magic bytes
   private static final byte[] JFR_MAGIC = {0x46, 0x4C, 0x52, 0x00};
+
+  // VIREL native chunk files start with "VIRL"; the magic of a container is VirelContainer's
+  private static final byte[] VIRL_MAGIC = {0x56, 0x49, 0x52, 0x4C};
+
+  private static final int HEAD_SIZE = 8; // the longest magic, a container's
 
   @Override
   public String getId() {
@@ -44,7 +53,8 @@ public final class JfrModule implements ShellModule {
 
   @Override
   public Set<String> getSupportedExtensions() {
-    return Set.of("jfr");
+    // Printed by the shell: a fixed order, where Set.of's changes from run to run
+    return Collections.unmodifiableSet(new LinkedHashSet<>(List.of("jfr", "virl", "virc")));
   }
 
   @Override
@@ -54,23 +64,25 @@ public final class JfrModule implements ShellModule {
     }
     // Check magic bytes for robustness
     try (FileChannel fc = FileChannel.open(path, StandardOpenOption.READ)) {
-      if (fc.size() < JFR_MAGIC.length) {
-        return false;
-      }
-      ByteBuffer buf = ByteBuffer.allocate(JFR_MAGIC.length);
-      fc.read(buf);
-      buf.flip();
-      for (int i = 0; i < JFR_MAGIC.length; i++) {
-        if (buf.get(i) != JFR_MAGIC[i]) {
-          return false;
-        }
-      }
-      return true;
+      ByteBuffer buf = ByteBuffer.allocate(HEAD_SIZE);
+      int read;
+      do {
+        read = fc.read(buf);
+      } while (read >= 0 && buf.hasRemaining());
+      byte[] head = buf.array();
+      int length = buf.position();
+      return startsWith(head, length, JFR_MAGIC)
+          || startsWith(head, length, VIRL_MAGIC)
+          || VirelContainer.isContainer(head, length);
     } catch (IOException e) {
       LOG.debug("Failed to check magic bytes for {}: {}", path, e.getMessage());
       // Fall back to extension check
       return ShellModule.super.canHandle(path);
     }
+  }
+
+  private static boolean startsWith(byte[] head, int length, byte[] magic) {
+    return length >= magic.length && Arrays.equals(head, 0, magic.length, magic, 0, magic.length);
   }
 
   @Override
