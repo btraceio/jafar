@@ -957,10 +957,7 @@ impl std::io::Seek for Short {
 }
 
 /// Writes 20 events; the write in `end_chunk` fails after half its bytes, then works again.
-fn short_write<S: Sink>(sink: S, fail: &std::cell::Cell<u32>, streaming: bool) -> (Vec<Error>, S)
-where
-    S: Sink,
-{
+fn short_write<S: Sink>(sink: S, fail: &std::cell::Cell<u32>, streaming: bool) -> (Vec<Error>, S) {
     let (mut out, mut meta) = ([0u8; 4096], [0u8; 4096]);
     let mut errors = Vec::new();
     let mut w = Writer::new(sink, &mut out, &mut meta).unwrap();
