@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [mcp/v0.33.0] - 2026-12-29
+## [mcp/v0.33.0] - 2026-12-30
 
 The MCP server `jafar-mcp`. It embeds the updated shell-core and the core plane's parser 0.32.0,
 whose changes are listed under v0.32.0 and core/v0.32.0; the jar's `Embedded-Modules` manifest
@@ -31,7 +31,7 @@ attribute names each embedded module and version. What the tools see:
   The fixes there to shell commands, `show` options and shell variables do not concern the server
 - **The tools' query help** describes `~`, backticks and the columns `stats()` answers
 
-## [v0.32.0] - 2026-12-29
+## [v0.32.0] - 2026-12-30
 
 The shell plane: `jafar-shell` (the app), `jfr-shell-jdk` and `jfr-shell-jafar`. The app embeds
 the updated shell-core and the core plane's parser 0.32.0 (`parser-core`, `parser-codegen`,
@@ -182,7 +182,7 @@ attribute names each embedded module and version.
   `chunks --summary`, and its `formatDuration` example sorts with `top(10, by=duration)` before the
   `select()` that drops `duration`; it failed with "field 'duration' not found".
 
-## [core/v0.32.0] - 2026-12-29
+## [core/v0.32.0] - 2026-12-30
 
 The core plane: `jafar-parser` (`parser-core`, `parser-codegen`), `jafar-tools`,
 `jafar-gradle-plugin` and, for the first time, `jafar-virel-writer`, with the Go module tagged
