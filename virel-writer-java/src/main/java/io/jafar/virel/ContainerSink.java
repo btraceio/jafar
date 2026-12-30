@@ -17,7 +17,8 @@ import java.util.zip.Checksum;
  * MANIFEST (one stream, no record index) and the END record naming it. Every record is CLOSED,
  * written to the inner sink in one write, and carries its payload CRC-32C; a container cut short
  * keeps every record before the cut. The bytes are those the Rust writer ({@code virel-writer/})
- * writes for the same chunks.
+ * writes for the same chunks, where a chunk fits half the writer's buffer; larger ones may be split
+ * at other events.
  *
  * <p>A container is append only: it takes streaming chunks only ({@link #canPatch()} is false).
  */

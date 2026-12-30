@@ -62,6 +62,8 @@ pub struct ContainerSink<S: Sink> {
     stream_start: u64,
     stream_end: u64,
     times_known: bool,
+    /// Part of a record reached `inner` and stays there: nothing may follow it.
+    torn: bool,
 }
 
 impl<S: Sink> ContainerSink<S> {
@@ -126,7 +128,18 @@ impl<S: Sink> ContainerSink<S> {
             stream_start: 0,
             stream_end: 0,
             times_known: true,
+            torn: false,
         })
+    }
+
+    /// Hands `parts` to the inner sink as one write.
+    fn put(&mut self, parts: &[&[u8]]) -> Result<()> {
+        if self.torn {
+            return Err(Error::Torn);
+        }
+        let r = self.inner.write_parts(parts);
+        self.torn = r == Err(Error::Torn);
+        r
     }
 
     fn data(&mut self, parts: &[&[u8]], mut flags: u8) -> Result<()> {
@@ -152,7 +165,7 @@ impl<S: Sink> ContainerSink<S> {
         let mut all: [&[u8]; MAX_PARTS + 1] = [&[]; MAX_PARTS + 1];
         all[0] = &header;
         all[1..=parts.len()].copy_from_slice(parts);
-        self.inner.write_parts(&all[..=parts.len()])?;
+        self.put(&all[..=parts.len()])?;
         if resync {
             self.resync = false; // only once written: a retried record keeps it
         }
@@ -198,7 +211,7 @@ impl<S: Sink> ContainerSink<S> {
         let mh = record_header(KIND_MANIFEST, 0, 0, 0, n as u64, crc32c(&m[..n]), 0, 0);
         let end = manifest_at.to_be_bytes();
         let eh = record_header(KIND_END, 0, 0, 0, end.len() as u64, crc32c(&end), 0, 0);
-        self.inner.write_parts(&[&mh, &m[..n], &eh, &end])?;
+        self.put(&[&mh, &m[..n], &eh, &end])?;
         self.offset += (2 * RECORD_HEADER + n + end.len()) as u64;
         self.finished = true;
         Ok(())

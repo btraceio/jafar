@@ -1296,8 +1296,7 @@ final class Aggregations {
         continue;
       }
       Map<String, Object> out = new LinkedHashMap<>(row);
-      Object val =
-          path.isEmpty() ? row.values().iterator().next() : Values.get(row, path.toArray());
+      Object val = path.isEmpty() ? row.values().iterator().next() : PathValues.rowValue(row, path);
       if (val instanceof Number n) {
         String formatted = TimeFormats.formatDuration(n.longValue());
         if (key != null) {

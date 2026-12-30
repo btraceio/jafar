@@ -441,4 +441,46 @@ class VirelContainerRobustnessTest {
     IOException e = assertThrows(IOException.class, () -> runs.get(1).decodedBytes(1 << 20));
     assertTrue(e.getMessage().contains("after a gap"), e.getMessage());
   }
+
+  /** async-profiler's placeholder header: a chunk still being written. */
+  private static byte[] unfinishedJfrChunk() {
+    java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(100);
+    b.put(new byte[] {'F', 'L', 'R', 0}).putShort((short) 2);
+    b.putLong(8, 1L << 30).putLong(32, 1L).putLong(48, 1L).putLong(56, 1_000_000_000L);
+    b.putInt(64, 1);
+    return b.array();
+  }
+
+  /** The unfinished chunk ended the whole parse: the streams after its own were not read. */
+  @Test
+  void anUnfinishedChunkEndsOnlyItsOwnStream() throws Exception {
+    byte[] fin = fixture("fin.virl");
+    byte[] d =
+        new VircBuilder()
+            .stream(1, "format", "jfr").data(1, 0, true, unfinishedJfrChunk()).stream(
+                    2, "format", "virel")
+                .data(2, 0, true, fin)
+                .end()
+                .bytes();
+    assertEquals(counts(write("fin.virl", fin)), counts(write("unfinished.virc", d)));
+  }
+
+  /** The error listed every stream of a container in words: 100,000 of them took gigabytes. */
+  @Test
+  void theErrorForNothingReadableListsAFewStreams() throws Exception {
+    VircBuilder v = new VircBuilder();
+    for (int i = 1; i <= 2000; i++) {
+      v.stream(i, "format", "x-notes")
+          .data(i, 0, false, new byte[] {1})
+          .data(i, 5000, true, new byte[] {1});
+    }
+    Path p = write("notes.virc", v.end().bytes());
+    Throwable e = assertThrows(Exception.class, () -> counts(p));
+    while (e.getCause() != null && !String.valueOf(e.getMessage()).contains("holds no readable")) {
+      e = e.getCause();
+    }
+    assertTrue(e.getMessage().contains("stream 1: "), e.getMessage());
+    assertTrue(e.getMessage().contains("and 1990 more"), e.getMessage());
+    assertTrue(e.getMessage().length() < 4000, "length " + e.getMessage().length());
+  }
 }

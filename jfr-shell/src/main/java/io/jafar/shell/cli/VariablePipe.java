@@ -84,7 +84,8 @@ public final class VariablePipe {
     if (ops == null || ops.isEmpty()) {
       return null;
     }
-    return new JfrPathEvaluator(listMatchMode).applyToRows(rows, ops);
+    return new JfrPathEvaluator(listMatchMode)
+        .applyToRows(rows, ops, definedAs == null ? List.of() : definedAs.pipeline);
   }
 
   /** One {@code value} row per value. */

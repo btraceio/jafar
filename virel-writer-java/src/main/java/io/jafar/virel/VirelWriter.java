@@ -533,7 +533,9 @@ public final class VirelWriter implements Closeable {
    * STREAMING cleared last, so a concurrent reader never sees size 0 with STREAMING clear (spec
    * section 3.9.6). Set {@code finalChunk} on the last chunk only: no chunk may follow it. If the
    * sink fails, the chunk stays open but takes no more events or snapshots; calling it again
-   * retries, header patches included, without writing END_OF_PARTITION twice.
+   * retries, header patches included, without writing END_OF_PARTITION twice. An output stream
+   * cannot be retried: its failed write may have sent part of the bytes, so every later write to it
+   * fails.
    */
   public void endChunk(long durationNanos, boolean finalize, boolean finalChunk)
       throws IOException {
@@ -890,11 +892,16 @@ public final class VirelWriter implements Closeable {
     }
   }
 
+  /** Whether the last chunk's header can still be patched: a memory sink may have been reset. */
+  private boolean holdsLastChunk() {
+    return !(sink instanceof MemorySink) || ((MemorySink) sink).holds(chunkStart + 67);
+  }
+
   /**
    * Drops an unfinished event or snapshot, ends an open chunk (duration 0, finalized when the sink
    * can patch, as the final chunk), and closes the sink, also when ending the chunk fails. With no
-   * chunk open, marks the last chunk FINAL-CHUNK when it was finalized and the sink can patch, so
-   * the stream reads as ended cleanly (spec section 3.9.6, finalization). The first failure is
+   * chunk open, marks the last chunk FINAL-CHUNK when it was finalized and the sink still holds it,
+   * so the stream reads as ended cleanly (spec section 3.9.6, finalization). The first failure is
    * thrown, a later one added to it as suppressed. Later calls throw {@link IllegalStateException};
    * closing again does nothing.
    */
@@ -911,7 +918,7 @@ public final class VirelWriter implements Closeable {
         endChunk(0, true, true);
       } else {
         flushOut();
-        if (lastFinalized && !endedFinal && sink.canPatch()) {
+        if (lastFinalized && !endedFinal && sink.canPatch() && holdsLastChunk()) {
           header[67] |= FLAG_FINAL;
           sink.patch(chunkStart + 67, header, 67, 1);
           endedFinal = true;

@@ -541,7 +541,11 @@ public final class VirelContainer {
       if (m == 0) {
         return "";
       }
-      return " gaps=" + gaps() + (m > MAX_LISTED_GAPS ? " (" + m + " missing)" : "");
+      List<Long> first = gaps();
+      boolean cut = first.size() > 10;
+      return " gaps="
+          + (cut ? first.subList(0, 10) : first)
+          + (cut || m > MAX_LISTED_GAPS ? " (" + m + " missing)" : "");
     }
 
     @Override

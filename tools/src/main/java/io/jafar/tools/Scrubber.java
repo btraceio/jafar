@@ -1,6 +1,7 @@
 package io.jafar.tools;
 
 import io.jafar.parser.api.ParserContext;
+import io.jafar.parser.api.VirelContainer;
 import io.jafar.parser.impl.UntypedParserContextFactory;
 import io.jafar.parser.internal_api.ChunkHeader;
 import io.jafar.parser.internal_api.ChunkParserListener;
@@ -14,6 +15,7 @@ import io.jafar.parser.internal_api.metadata.MetadataField;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Comparator;
@@ -23,6 +25,7 @@ import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -113,6 +116,10 @@ public final class Scrubber {
 
   private static class ScrubbingInfo {
     long chunkOffset;
+
+    /** The end of the chunk's END_OF_PARTITION event, from the chunk's start; 0: not seen. */
+    volatile long partitionEnd;
+
     Set<SkipInfo> skipInfo;
     Map<Long, TypeScrubbing> targetClassMap;
   }
@@ -120,18 +127,44 @@ public final class Scrubber {
   /**
    * Scrub the given file by replacing the specified fields with a string of 'x' bytes.
    *
+   * <p>Nothing is written unless every byte of the input was read: a VIREL container ({@code
+   * .virc}), whose chunks lie inside checksummed and perhaps compressed records, a chunk of a
+   * format version the parser does not read, and a chunk cut short or still being written are
+   * refused. They would be copied with their values in clear.
+   *
    * @param input the input file to scrub
    * @param output the output file to write the scrubbed content to
    * @param scrubDefinition a function that defines which fields to scrub.
+   * @throws IOException if part of the input cannot be scrubbed; the output is not touched
    * @throws Exception if an error occurs during parsing or writing
    */
   public static void scrubFile(
       Path input, Path output, Function<String, ScrubField> scrubDefinition) throws Exception {
+    if (VirelContainer.isContainer(input)) {
+      throw new IOException(
+          "Cannot scrub a VIREL container: "
+              + input
+              + ". Extract its streams (VirelContainer) and scrub each one");
+    }
     ParserContextFactory contextFactory = new UntypedParserContextFactory();
     SkipInfoCollector collector = new SkipInfoCollector(scrubDefinition);
 
     try (StreamingChunkParser parser = new StreamingChunkParser(contextFactory)) {
       parser.parse(input, collector);
+    }
+
+    long size = Files.size(input);
+    long covered = coveredBytes(input, size, collector.chunks);
+    if (covered < size) {
+      throw new IOException(
+          "Cannot scrub "
+              + input
+              + ": bytes "
+              + covered
+              + ".."
+              + size
+              + " are not all in chunks the parser reads (cut short, still being written, or of"
+              + " another format version) and would be copied unscrubbed");
     }
 
     Set<SkipInfo> globalSkipInfo = new TreeSet<>(Comparator.comparingLong(o -> o.endPos));
@@ -140,6 +173,37 @@ public final class Scrubber {
     }
 
     scrubFile(input, output, globalSkipInfo);
+  }
+
+  /**
+   * How far the chunks read, by offset, follow each other from the start of the input. A chunk ends
+   * where its header's size says or, for a VIREL streaming chunk (size 0), after its
+   * END_OF_PARTITION event.
+   */
+  private static long coveredBytes(Path input, long size, Map<Long, ScrubbingInfo> chunks)
+      throws IOException {
+    long covered = 0;
+    try (FileChannel in = FileChannel.open(input, StandardOpenOption.READ)) {
+      ByteBuffer field = ByteBuffer.allocate(Long.BYTES);
+      ScrubbingInfo chunk;
+      while (covered < size && (chunk = chunks.get(covered)) != null) {
+        field.clear();
+        while (field.hasRemaining()) {
+          if (in.read(field, covered + 8 + field.position()) < 0) {
+            return covered;
+          }
+        }
+        long length = field.getLong(0);
+        if (length == 0) {
+          length = chunk.partitionEnd;
+        }
+        if (length <= 0 || length > size - covered) {
+          return covered; // cut short
+        }
+        covered += length;
+      }
+    }
+    return covered;
   }
 
   static void scrubFile(Path input, Path output, Set<SkipInfo> skipRanges) throws Exception {
@@ -261,9 +325,15 @@ public final class Scrubber {
     }
   }
 
+  /** The type id of the event that ends a VIREL native chunk (VIREL spec section 3.9). */
+  private static final long END_OF_PARTITION = 8;
+
   private static class SkipInfoCollector implements ChunkParserListener {
     private final Function<String, ScrubField> scrubDefinition;
     final Queue<Set<SkipInfo>> chunkResults = new ConcurrentLinkedQueue<>();
+
+    /** The chunks read, by offset. */
+    final Map<Long, ScrubbingInfo> chunks = new ConcurrentHashMap<>();
 
     SkipInfoCollector(Function<String, ScrubField> scrubDefinition) {
       this.scrubDefinition = scrubDefinition;
@@ -274,6 +344,7 @@ public final class Scrubber {
       ScrubbingInfo info = new ScrubbingInfo();
       context.put(SCRUBBING_INFO_KEY, ScrubbingInfo.class, info);
       info.chunkOffset = header.offset;
+      chunks.put(info.chunkOffset, info);
       info.skipInfo = new TreeSet<>(Comparator.comparingLong(o -> o.startPos));
       info.targetClassMap = new HashMap<>();
 
@@ -321,6 +392,9 @@ public final class Scrubber {
       ScrubbingInfo info = context.get(SCRUBBING_INFO_KEY, ScrubbingInfo.class);
       if (info == null) {
         throw new IllegalStateException("invalid parser state, no scrubbing info found");
+      }
+      if (typeId == END_OF_PARTITION) {
+        info.partitionEnd = eventStartPos + rawSize;
       }
 
       TypeScrubbing targetScrub = info.targetClassMap.get(typeId);

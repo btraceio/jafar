@@ -3,8 +3,9 @@
 [VIREL](https://github.com/btraceio/virel) (spec:
 [`doc/TraceContainerFormat.md`](https://github.com/btraceio/virel/blob/main/doc/TraceContainerFormat.md),
 draft 0.1) defines
-two file kinds. Jafar reads both, in the Java parser (typed and untyped), the jfr-shell, and the Go
-untyped parser. Nothing has to be configured: the parser tells them apart from JFR by their magic.
+two file kinds. Jafar reads both, in the Java parser (typed and untyped), `jafar-shell` and
+`jfr-shell`, and the Go untyped parser. Nothing has to be configured: the parser tells them apart
+from JFR by their magic.
 
 | File | Magic | What Jafar does |
 |------|-------|-----------------|

@@ -185,6 +185,6 @@ public final class LiveQuery {
    *     ...)
    */
   public List<Map<String, Object>> aggregate() {
-    return evaluator.applyToRows(rows, overRows);
+    return evaluator.applyToRows(rows, overRows, perEvent);
   }
 }

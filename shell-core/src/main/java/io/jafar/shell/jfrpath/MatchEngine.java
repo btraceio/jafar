@@ -85,25 +85,25 @@ final class MatchEngine {
       switch (n) {
         case "contains" -> {
           ensureArgs(args, 2);
-          Object s = resolveArg(root, args.get(0));
+          Object s = resolveText(root, args.get(0));
           String sub = String.valueOf(resolveArg(root, args.get(1)));
           return s != null && String.valueOf(s).contains(sub);
         }
         case "startswith" -> {
           ensureArgs(args, 2);
-          Object s = resolveArg(root, args.get(0));
+          Object s = resolveText(root, args.get(0));
           String pre = String.valueOf(resolveArg(root, args.get(1)));
           return s != null && String.valueOf(s).startsWith(pre);
         }
         case "endswith" -> {
           ensureArgs(args, 2);
-          Object s = resolveArg(root, args.get(0));
+          Object s = resolveText(root, args.get(0));
           String suf = String.valueOf(resolveArg(root, args.get(1)));
           return s != null && String.valueOf(s).endsWith(suf);
         }
         case "matches" -> {
           ensureArgsMin(args, 2);
-          Object s = resolveArg(root, args.get(0));
+          Object s = resolveText(root, args.get(0));
           String re = String.valueOf(resolveArg(root, args.get(1)));
           int flags = 0;
           if (args.size() >= 3
@@ -120,7 +120,7 @@ final class MatchEngine {
         }
         case "empty" -> {
           ensureArgs(args, 1);
-          Object v = resolveArg(root, args.get(0));
+          Object v = resolveText(root, args.get(0));
           if (v == null) return true;
           if (v instanceof CharSequence cs) return cs.length() == 0;
           Object arr = PathValues.unwrapArrayLike(v);
@@ -204,6 +204,16 @@ final class MatchEngine {
       }
     }
     return null;
+  }
+
+  /**
+   * {@link #resolveArg} for a function that reads text: a string constant ({@code {string=...}}, a
+   * thread state's {@code {name=...}}) is its string, as {@code ~} and {@code =} read it. The text
+   * of the map let {@code matches(state, "R.*")} match nothing.
+   */
+  private static Object resolveText(
+      Map<String, Object> root, io.jafar.shell.jfrpath.JfrPath.Arg arg) {
+    return PathValues.unwrapSimpleType(resolveArg(root, arg));
   }
 
   static Object resolveArg(Map<String, Object> root, io.jafar.shell.jfrpath.JfrPath.Arg arg) {

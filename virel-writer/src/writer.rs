@@ -21,6 +21,10 @@ pub enum Error {
     /// A value out of range (a size past 2^28, an empty name, an undeclared or duplicate type
     /// id, ...).
     Invalid = 6,
+    /// The sink took part of a write and cannot take it back (a pipe, a socket, an append-only
+    /// file, a container over a callback): writing on would corrupt what it holds, so the writer
+    /// takes no more. What was written before that write reads back.
+    Torn = 7,
 }
 
 pub type Result<T> = core::result::Result<T, Error>;
@@ -130,6 +134,8 @@ pub struct Writer<'a, S: Sink> {
     /// A field value was written outside an event or pool entry (and ignored); reported as
     /// [`Error::State`] by the next call that returns a result.
     misuse: bool,
+    /// The sink failed with [`Error::Torn`]: it is sent nothing more.
+    torn: bool,
     /// A chunk was ended as the final one: no chunk may follow.
     ended_final: bool,
     /// END_OF_PARTITION of the open chunk is written: no record may follow it, and a retried
@@ -193,6 +199,7 @@ impl<'a, S: Sink> Writer<'a, S> {
             entries: 0,
             error: None,
             misuse: false,
+            torn: false,
             ended_final: false,
             end_written: false,
             last_finalized: false,
@@ -448,8 +455,13 @@ impl<'a, S: Sink> Writer<'a, S> {
     // ---------------------------------------------------------------- output
 
     fn flush_out(&mut self) -> Result<()> {
+        if self.torn {
+            return Err(Error::Torn);
+        }
         if self.used > 0 {
-            self.sink.write(&self.out[..self.used])?;
+            let r = self.sink.write(&self.out[..self.used]);
+            self.torn = r == Err(Error::Torn);
+            r?;
             self.flushed += self.used as u64;
             self.used = 0;
         }
@@ -576,10 +588,17 @@ impl<'a, S: Sink> Writer<'a, S> {
         h[68..76].copy_from_slice(&o.writer_id.to_be_bytes());
         let header = self.header;
         self.put_raw(&header);
+        // the output buffer is empty before the header: a failure leaves nothing of the chunk
+        let r = self.write_metadata();
+        if r.is_err() {
+            self.used = 0;
+            self.error = None;
+            return r;
+        }
         self.in_chunk = true;
         self.end_written = false;
         self.last_finalized = false;
-        self.write_metadata()
+        Ok(())
     }
 
     fn write_metadata(&mut self) -> Result<()> {
@@ -624,7 +643,9 @@ impl<'a, S: Sink> Writer<'a, S> {
             &self.meta[s..e],
             &tail,
         ];
-        self.sink.write_parts(&parts)?;
+        let r = self.sink.write_parts(&parts);
+        self.torn = r == Err(Error::Torn);
+        r?;
         self.flushed += (self.used + rest) as u64;
         self.used = 0;
         Ok(())
@@ -636,7 +657,7 @@ impl<'a, S: Sink> Writer<'a, S> {
     /// so a concurrent reader never sees size 0 with STREAMING clear (spec §3.9.6). A chunk
     /// ended with `final_chunk` is the last: no chunk may follow it. If the sink fails, the
     /// chunk stays open but takes no more records; calling `end_chunk` again retries without
-    /// writing END_OF_PARTITION twice.
+    /// writing END_OF_PARTITION twice, unless the sink failed with [`Error::Torn`].
     pub fn end_chunk(
         &mut self,
         duration_nanos: i64,
@@ -648,6 +669,9 @@ impl<'a, S: Sink> Writer<'a, S> {
             return Err(Error::State);
         }
         if !self.end_written {
+            if self.out.len() - self.used < 3 {
+                self.flush_out()?; // a last record that ends at the end of the buffer
+            }
             self.put_raw(&[0x83, 0x00, TYPE_END_OF_PARTITION as u8]); // size 3 (padded), type 8
             self.take_error()?;
             self.end_written = true;
@@ -714,6 +738,7 @@ impl<'a, S: Sink> Writer<'a, S> {
     #[inline]
     pub fn end_event(&mut self) -> Result<()> {
         if self.frame != Frame::Event {
+            self.misuse = false; // reported here
             return Err(Error::State);
         }
         self.frame = Frame::None;
@@ -851,7 +876,10 @@ impl<'a, S: Sink> Writer<'a, S> {
         match self.frame {
             Frame::Snapshot => {}
             Frame::Pool => self.close_pool(),
-            _ => return Err(Error::State),
+            _ => {
+                self.misuse = false; // reported here
+                return Err(Error::State);
+            }
         }
         if let Err(e) = self.check_type(type_id) {
             self.error = Some(e); // the snapshot is dropped at end_snapshot
@@ -869,6 +897,7 @@ impl<'a, S: Sink> Writer<'a, S> {
     #[inline]
     pub fn pool_entry(&mut self, key: u64) -> Result<()> {
         if self.frame != Frame::Pool || key == 0 {
+            self.misuse = false; // reported here
             return Err(Error::State);
         }
         self.put_u64(key);
@@ -893,7 +922,10 @@ impl<'a, S: Sink> Writer<'a, S> {
         match self.frame {
             Frame::Snapshot => {}
             Frame::Pool => self.close_pool(),
-            _ => return Err(Error::State),
+            _ => {
+                self.misuse = false; // reported here
+                return Err(Error::State);
+            }
         }
         self.frame = Frame::None;
         let r = self.take_error().and_then(|()| {

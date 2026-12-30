@@ -58,7 +58,9 @@ one of them has never been tagged, run every dry run before the first tag and pu
 then the rest (RELEASING.md, "Several planes on one commit"). The tag pushes trigger the release
 workflow,
 which:
-- publishes **only that plane's artifacts** to Maven Central (Sonatype)
+- uploads **only that plane's artifacts** to the Central Portal (Sonatype). **A maintainer then
+  clicks Publish on each deployment** at https://central.sonatype.com/publishing/deployments; until
+  then the run is green and nothing is installable (RELEASING.md, "Publish the deployments by hand")
 - moves **only that plane's entries** in `jfr-shell-plugins.json` (never a downgrade; through a
   pull request it opens, `release-catalog/<plane>-<version>`, because `main` takes changes only
   through the merge queue) and in [btraceio/jbang-catalog](https://github.com/btraceio/jbang-catalog) (its

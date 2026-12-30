@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/binary"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -372,6 +373,74 @@ func TestVirelTypeSummaryCountThatOverflowsWhenDoubledIsRefused(t *testing.T) {
 	data = append(data, 0)                 // pool count
 	err := skipTypeSummary(newReader(data), 0, len(data))
 	if err == nil || !strings.Contains(err.Error(), "implausible type summary count") {
+		t.Fatalf("error %v", err)
+	}
+}
+
+// The unfinished chunk ended the whole walk: the streams after its own were
+// not read. Same case as the Java VirelContainerRobustnessTest.
+func TestVirelUnfinishedChunkEndsOnlyItsOwnStream(t *testing.T) {
+	fin := readVirelFixture(t, "fin.virl")
+	d := newVirc().stream(1, "format", "jfr").data(1, 0, true, placeholderChunk(32)).
+		stream(2, "format", "virel").data(2, 0, true, fin).end().b
+	if got, want := virelCounts(t, d), virelCounts(t, fin); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func gzipped(t *testing.T, b []byte) []byte {
+	t.Helper()
+	var z bytes.Buffer
+	w := gzip.NewWriter(&z)
+	if _, err := w.Write(b); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	return z.Bytes()
+}
+
+// A limit of math.MaxInt64 overflowed and decoded to nothing, without an error.
+func TestVirelDecodedBytesWithoutALimit(t *testing.T) {
+	d := newVirc().stream(1, "format", "jfr", "content-encoding", "gzip").
+		data(1, 0, true, gzipped(t, []byte("content"))).end().b
+	c, err := ReadContainer(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := c.Stream(1).DecodedBytesLimit(math.MaxInt64); err != nil || string(b) != "content" {
+		t.Fatalf("%q, error %v", b, err)
+	}
+	if b, err := c.Stream(1).DecodedBytesLimit(-1); err == nil {
+		t.Fatalf("%q, want an error", b)
+	}
+}
+
+// The limit of one stream does not bound a container of many.
+func TestVirelGzipStreamsAreCappedTogether(t *testing.T) {
+	fin := readVirelFixture(t, "fin.virl")
+	z := gzipped(t, fin)
+	v := newVirc()
+	for i := uint32(1); i <= 4; i++ {
+		v.stream(i, "format", "virel", "content-encoding", "gzip").data(i, 0, true, z)
+	}
+	d := v.end().b
+	defer func(old int64) { maxDecodedTotal = old }(maxDecodedTotal)
+	maxDecodedTotal = int64(4 * len(fin))
+	virelCounts(t, d)
+	maxDecodedTotal--
+	_, _, err := countAll(t, d)
+	if err == nil || !strings.Contains(err.Error(), "bytes together") {
+		t.Fatalf("error %v", err)
+	}
+}
+
+func TestVirelErrorForNothingReadableListsAFewStreams(t *testing.T) {
+	v := newVirc()
+	for i := uint32(1); i <= 2000; i++ {
+		v.stream(i, "format", "x-notes").data(i, 0, false, []byte{1}).data(i, 5000, true, []byte{1})
+	}
+	_, _, err := countAll(t, v.end().b)
+	if err == nil || !strings.Contains(err.Error(), "and 1990 more") || len(err.Error()) > 4000 {
 		t.Fatalf("error %v", err)
 	}
 }

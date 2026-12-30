@@ -314,7 +314,14 @@ func (p *Parser) forEachChunk(fn func(*ChunkHeader, []byte) error) error {
 		if header.isUnfinishedTail(int64(limit - offset)) {
 			// The producer is still writing this chunk; every chunk before it is complete.
 			p.unfinished = header
-			return nil
+			if p.streamEnds == nil || streamIndex == len(p.streamEnds)-1 {
+				return nil
+			}
+			// It ends its container stream, not the ones after it.
+			p.diagnose("chunk %d at offset %d is unfinished (declared size %d, %d byte(s) left) and is not read; reading on in the next stream",
+				index, offset, header.Size, limit-offset)
+			offset = limit
+			continue
 		}
 		if !header.CompressedInts() {
 			return fmt.Errorf("%s: chunk %d does not use the compressed integer encoding (features 0x%x); only varint encoded chunks are supported",

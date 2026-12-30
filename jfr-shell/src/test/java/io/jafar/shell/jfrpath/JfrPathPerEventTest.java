@@ -236,4 +236,14 @@ class JfrPathPerEventTest {
         UnsupportedPipelineOperationException.class,
         () -> evaluator.applyEventOps(crossref, event()));
   }
+
+  @Test
+  void aTransformWithoutAPathReadsTheColumnOfTheOneBefore() {
+    // a live tail runs these per event: abs() read the event's first field instead
+    var ops = JfrPathParser.parse("events/x | len(path) | abs()").pipeline;
+    Map<String, Object> out =
+        new JfrPathEvaluator().applyEventOps(ops, event("bytesRead", -10, "path", "abcde"));
+    assertEquals(-10, out.get("bytesRead"));
+    assertEquals(5, ((Number) out.get("len")).intValue());
+  }
 }
