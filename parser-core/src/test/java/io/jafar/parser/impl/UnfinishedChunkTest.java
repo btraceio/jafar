@@ -1,13 +1,18 @@
 package io.jafar.parser.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import io.jafar.parser.TimeRange;
 import io.jafar.parser.api.ParserContext;
 import io.jafar.parser.api.ParsingContext;
+import io.jafar.parser.api.RecordingIndex;
+import io.jafar.parser.api.TypedJafarParser;
 import io.jafar.parser.api.UntypedJafarParser;
 import io.jafar.parser.api.UntypedStrategy;
 import io.jafar.parser.internal_api.ChunkHeader;
@@ -108,6 +113,55 @@ class UnfinishedChunkTest {
   }
 
   @Test
+  void theTypedParserReportsTheTailBeforeTheRecordingEnds() throws Exception {
+    Path file = Files.write(dir.resolve("typed.jfr"), concat(validBase(), placeholder(0)));
+    Seen seen = new Seen();
+    try (TypedJafarParser root = ParsingContext.create().newTypedParser(file);
+        TypedJafarParser parser = root.withParserListener(seen)) {
+      parser.run();
+    }
+    seen.assertTailReported();
+  }
+
+  @Test
+  void theUntypedParserReportsTheTailWhenBuildingAnIndex() throws Exception {
+    Path file = Files.write(dir.resolve("indexed.jfr"), concat(validBase(), jvmUnfinished(150)));
+    Seen building = new Seen();
+    RecordingIndex index;
+    try (UntypedJafarParser root = ParsingContext.create().newUntypedParser(file);
+        UntypedJafarParser parser = root.withParserListener(building)) {
+      assertEquals(generatedReader(), ((UntypedJafarParserImpl) parser).usesGeneratedReader());
+      index = parser.buildIndex();
+    }
+    assertTrue(index.isPartial());
+    assertEquals(1, index.chunks().size());
+    building.assertTailReported();
+  }
+
+  @Test
+  void theTailReachesTheListenerThroughBothIndexAndTimeRangeFilters() throws Exception {
+    Path file = Files.write(dir.resolve("filtered.jfr"), concat(validBase(), placeholder(100)));
+    RecordingIndex index;
+    try (UntypedJafarParser parser = ParsingContext.create().newUntypedParser(file)) {
+      index = parser.buildIndex();
+    }
+
+    Seen reading = new Seen();
+    try (UntypedJafarParser root = ParsingContext.create().newUntypedParser(file);
+        UntypedJafarParser parser = root.withParserListener(reading)) {
+      parser.withIndex(index);
+      // A bounded range puts the pruning listener inside the index-skipping listener.
+      parser.handle(type -> true, TimeRange.since(1L), (type, event, ctl) -> {});
+      parser.run();
+    }
+    reading.assertTailReported();
+  }
+
+  boolean generatedReader() {
+    return false;
+  }
+
+  @Test
   void theStreamPathSkipsBothShapesToo() throws Exception {
     byte[] base = validBase();
     Seen whole = parseStream(base);
@@ -196,6 +250,31 @@ class UnfinishedChunkTest {
     final AtomicInteger chunks = new AtomicInteger();
     final AtomicInteger events = new AtomicInteger();
     final AtomicReference<ChunkHeader> unfinished = new AtomicReference<>();
+    private ParserContext recordingContext;
+    private ChunkHeader tailAtRecordingEnd;
+    private int recordingEnds;
+
+    @Override
+    public void onRecordingStart(ParserContext context) {
+      recordingContext = context;
+    }
+
+    @Override
+    public void onRecordingEnd(ParserContext context) {
+      assertSame(recordingContext, context);
+      recordingEnds++;
+      tailAtRecordingEnd = unfinished.get();
+    }
+
+    void assertTailReported() {
+      ChunkHeader tail = unfinished.get();
+      assertNotNull(tail);
+      assertEquals(1, recordingEnds);
+      assertSame(tail, tailAtRecordingEnd);
+      assertEquals(2, tail.order);
+      assertEquals(405, tail.offset);
+      assertEquals(1, chunks.get());
+    }
 
     @Override
     public boolean onChunkStart(ParserContext context, int chunkIndex, ChunkHeader header) {
@@ -212,6 +291,7 @@ class UnfinishedChunkTest {
 
     @Override
     public void onUnfinishedChunk(ParserContext context, ChunkHeader header) {
+      assertSame(recordingContext, context);
       if (!unfinished.compareAndSet(null, header)) {
         fail("reported twice");
       }

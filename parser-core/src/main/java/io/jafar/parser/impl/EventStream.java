@@ -57,6 +57,13 @@ public abstract class EventStream implements ChunkParserListener {
   }
 
   @Override
+  public void onUnfinishedChunk(ParserContext context, ChunkHeader header) {
+    if (delegate != null) {
+      delegate.onUnfinishedChunk(context, header);
+    }
+  }
+
+  @Override
   public final boolean onChunkStart(ParserContext context, int chunkIndex, ChunkHeader header) {
     ((ControlImpl) control.get()).setStream(context.get(RecordingStream.class));
     context.put(Control.ChunkInfo.class, new ChunkInfoImpl(header));

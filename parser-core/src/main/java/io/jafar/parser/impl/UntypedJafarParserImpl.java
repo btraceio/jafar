@@ -419,6 +419,13 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
     }
 
     @Override
+    public void onUnfinishedChunk(ParserContext context, ChunkHeader header) {
+      if (delegate != null) {
+        delegate.onUnfinishedChunk(context, header);
+      }
+    }
+
+    @Override
     public boolean onChunkStart(ParserContext context, int chunkIndex, ChunkHeader header) {
       context.put(ChunkHeader.class, header);
       return delegate == null || delegate.onChunkStart(context, chunkIndex, header);
@@ -552,6 +559,13 @@ public final class UntypedJafarParserImpl implements UntypedJafarParser {
     public void onRecordingStart(ParserContext context) {
       if (delegate != null) {
         delegate.onRecordingStart(context);
+      }
+    }
+
+    @Override
+    public void onUnfinishedChunk(ParserContext context, ChunkHeader header) {
+      if (delegate != null) {
+        delegate.onUnfinishedChunk(context, header);
       }
     }
 

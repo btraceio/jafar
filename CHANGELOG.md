@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Java parser listeners now see unfinished JFR chunks (#386).** A listener installed with
+  `withParserListener` receives `onUnfinishedChunk` before `onRecordingEnd` on both typed and
+  untyped parsers, including when building or using an index or filtering by time. The typed
+  parser now forwards `onRecordingEnd` as well.
+
 ## [mcp/v0.33.0] - 2026-12-30
 
 The MCP server `jafar-mcp`. It embeds the updated shell-core and the core plane's parser 0.32.0,

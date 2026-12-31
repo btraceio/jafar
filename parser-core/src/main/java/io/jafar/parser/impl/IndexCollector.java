@@ -174,6 +174,13 @@ final class IndexCollector {
       }
 
       @Override
+      public void onUnfinishedChunk(ParserContext context, ChunkHeader header) {
+        if (delegate != null) {
+          delegate.onUnfinishedChunk(context, header);
+        }
+      }
+
+      @Override
       public boolean onChunkStart(ParserContext context, int chunkIndex, ChunkHeader header) {
         if (chunkIndex <= reused()) {
           // Taken from the prefix index: nothing of this chunk past its header is read

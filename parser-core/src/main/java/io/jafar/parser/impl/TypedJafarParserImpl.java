@@ -346,6 +346,20 @@ public final class TypedJafarParserImpl implements TypedJafarParser {
           }
 
           @Override
+          public void onUnfinishedChunk(ParserContext context, ChunkHeader header) {
+            if (parserListener != null) {
+              parserListener.onUnfinishedChunk(context, header);
+            }
+          }
+
+          @Override
+          public void onRecordingEnd(ParserContext context) {
+            if (parserListener != null) {
+              parserListener.onRecordingEnd(context);
+            }
+          }
+
+          @Override
           public boolean onChunkStart(ParserContext context, int chunkIndex, ChunkHeader header) {
             // Set the chunk up whether or not handlers are registered: a parser listener alone
             // also has the chunk parsed, and onEvent reads the class map for every event.
