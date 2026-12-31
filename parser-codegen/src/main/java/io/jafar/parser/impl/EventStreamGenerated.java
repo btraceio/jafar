@@ -74,6 +74,13 @@ public abstract class EventStreamGenerated implements ChunkParserListener {
   }
 
   @Override
+  public void onUnfinishedChunk(ParserContext context, ChunkHeader header) {
+    if (delegate != null) {
+      delegate.onUnfinishedChunk(context, header);
+    }
+  }
+
+  @Override
   public final boolean onChunkStart(ParserContext context, int chunkIndex, ChunkHeader header) {
     if (context.get(UntypedDeserializerCache.class) == null) {
       // Without the shared cache every event would have to be skipped; fail instead of silently

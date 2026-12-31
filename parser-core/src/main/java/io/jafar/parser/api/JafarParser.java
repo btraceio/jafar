@@ -72,7 +72,8 @@ public interface JafarParser {
 
   /**
    * Returns a parser for the same recording that additionally reports chunk-level parsing events to
-   * {@code listener}.
+   * {@code listener}. If the last JFR chunk is still being written, the listener receives {@link
+   * ChunkParserListener#onUnfinishedChunk} before {@link ChunkParserListener#onRecordingEnd}.
    *
    * <p>The returned parser shares this parser's handlers: a handler registered or deregistered
    * through either one, before or after this call, is registered or deregistered for both. The
