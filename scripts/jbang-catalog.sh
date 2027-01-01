@@ -134,8 +134,18 @@ found_version() {
     esac
 }
 
+ahead_of_release() {
+    [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$(compare "$version" "$1")" = lt ]
+}
+
 set_alias() { # set_alias <alias> <artifact>: only an existing alias, keeping its other fields
-    alias_version "$1" >/dev/null
+    # The older MCP pin decides whether to sync. Its other name may already be newer.
+    local pinned
+    pinned=$(alias_version "$1") || exit 1
+    if ahead_of_release "$pinned"; then
+        echo "The $1 alias is at $pinned, newer than $version; not moving it down"
+        return 0
+    fi
     jq --arg a "$1" --arg ref "io.btrace:$2:$version" '.aliases[$a]["script-ref"] = $ref' \
         "$dir/jbang-catalog.json" > "$dir/jbang-catalog.json.tmp"
     mv "$dir/jbang-catalog.json.tmp" "$dir/jbang-catalog.json"
@@ -168,7 +178,7 @@ case "$cmd" in
         [ -n "$(latest_file)" ] || { echo current; exit 0; }
         latest=$(latest_state)
         latest_found="$(latest_file) at $(latest_base)-SNAPSHOT"
-        if [[ "$found" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$(compare "$version" "$found")" = lt ]; then
+        if ahead_of_release "$found"; then
             echo "ahead $found"
         elif [ "$found" != "$version" ]; then
             echo "behind ${found:-none}"
@@ -184,7 +194,7 @@ case "$cmd" in
         ;;
     update)
         found=$(found_version)
-        if [[ "$found" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$(compare "$version" "$found")" = lt ]; then
+        if ahead_of_release "$found"; then
             # An older line's release (a 0.29.x patch after 0.30.0), or a catalog moved ahead by
             # hand or by a release whose GitHub release is not out yet: not a reason to go down
             echo "The $plane plane's JBang entries are at $found, newer than $version; not moving them down"

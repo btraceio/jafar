@@ -204,6 +204,20 @@ expect "update says why it moved nothing" "1" "$("$script" update "$work/c" mcp 
 expect "status: a newer release (0.30.10 over 0.30.0) is behind" "behind 0.30.0" "$("$script" status "$work/c" shell 0.30.10)"
 rm -rf "$work/ahead"
 
+# A hand-edited alias can be ahead while its other name is still behind (#394).
+# Sync the older pin without lowering the newer one, whichever name it uses.
+for ahead in jafar-mcp jfr-mcp; do
+    catalog
+    jq --arg a "$ahead" '.aliases[$a]["script-ref"] = "io.btrace:jafar-mcp:0.30.10"' \
+        "$work/c/jbang-catalog.json" > "$work/x" && mv "$work/x" "$work/c/jbang-catalog.json"
+    expect "$ahead ahead: the other name still needs an update" "behind 0.29.0" \
+        "$("$script" status "$work/c" mcp 0.30.2)"
+    "$script" update "$work/c" mcp 0.30.2 >/dev/null
+    expect "$ahead stays ahead" "io.btrace:jafar-mcp:0.30.10" \
+        "$(jq -r --arg a "$ahead" '.aliases[$a]["script-ref"]' "$work/c/jbang-catalog.json")"
+    expect "$ahead ahead: the other name caught up" "current" "$("$script" status "$work/c" mcp 0.30.2)"
+done
+
 # A missing alias fails, rather than being recreated without its other fields. The mcp plane has
 # two, the name and its former name: either one missing refuses the update whole
 for missing in jafar-mcp jfr-mcp; do
