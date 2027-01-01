@@ -349,9 +349,14 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   features word) that declares more bytes than are left, or that has a payload but no metadata or
   constant pool offset and ends at the end of the data, is not read. Here `Parser.UnfinishedChunk()` returns its
   header after the walk; Java logs a warning and calls `ChunkParserListener.onUnfinishedChunk`.
-  An unfinished chunk with a chunk after it is an error on both sides. Pinned by
-  `unfinished_test.go` here and `UnfinishedChunkTest` in Java, which also covers Java's
-  `InputStream` path (Go has none).
+  Both parsers reject chunk sizes above 2,147,483,647 bytes even for an unfinished tail.
+  A chunk exactly the size of its header (68 bytes for JFR, 76 for VIREL native) gets the usual
+  chunk start and end callbacks with no events. A JFR header alone, even if marked unfinished,
+  can precede another chunk in Go and in Java's file and buffer readers. Java's raw `InputStream`
+  reader can consume the first byte of the next chunk when it checks for more data after such
+  a marked header. Go has no stream reader. An unfinished chunk with a payload and missing
+  metadata before another chunk is still an error. See `unfinished_test.go` here and
+  `UnfinishedChunkTest` in Java.
 * **Skipped VIREL container streams are silent here; incomplete ones are reported on both sides.**
   Both read an incomplete chunk stream by its runs of surviving records and resync to the next chunk
   header where a run has no readable chunk; the incomplete stream, each run that does not decode and
@@ -364,10 +369,6 @@ recordings as the Java parser's `UnindexedPoolReferenceTest`
   chunk cut before its first whole event has no metadata to decode: Go skips it, Java calls
   `onChunkStart` and `onChunkEnd` for it as for any header-only chunk. Both read every whole event
   of a cut chunk that has one.
-* **A chunk that is only a header is an error here, skipped in Java.** A JFR or VIREL native chunk
-  whose size is its header size and whose metadata offset is 0 stops the parse here ("metadata
-  offset 0 is outside the chunk"); Java delivers it through `onChunkStart` and `onChunkEnd` with no
-  events. This predates VIREL support: it was already so for JFR chunks.
 * **Unresolved VIREL pool references are reported to `Parser.Diagnostics` here, logged in Java.**
   Both read such a reference in a native chunk as nil (Java: null), report it once per pool, and
   go on parsing.
@@ -506,7 +507,7 @@ chunk is read up to its last whole event, and a foreign chunk is bridged over; s
 
 ## Not supported
 
-* Chunks that do not use the compressed (varint) integer encoding. Every
+* Chunk payloads that do not use the compressed (varint) integer encoding. Every
   JVM-written recording does; the parser reports the chunk feature flags when
   one does not.
 * Compressed recording files (gzip, LZ4, zstd). The parser detects them and says
