@@ -2,6 +2,8 @@ package jfr
 
 import (
 	"encoding/binary"
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 )
@@ -120,5 +122,76 @@ func TestAFinishedChunkCutOffIsStillAnError(t *testing.T) {
 	_, _, err := countAll(t, joined(base, base[:len(base)-10]))
 	if err == nil || !strings.Contains(err.Error(), "byte(s) are left") {
 		t.Fatalf("got %v, want the truncation rejected", err)
+	}
+}
+
+func TestUnfinishedTailSizeLimit(t *testing.T) {
+	for _, size := range []uint64{math.MaxInt32, math.MaxInt32 + 1, 1 << 62} {
+		tail := placeholderChunk(0)
+		binary.BigEndian.PutUint64(tail[8:], size)
+		p := NewParser(tail)
+		err := p.Parse(nil)
+		if size == math.MaxInt32 {
+			if err != nil || p.UnfinishedChunk() == nil {
+				t.Errorf("size %d: want an unfinished tail, got %v, %v", size, p.UnfinishedChunk(), err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "chunk 1") ||
+			!strings.Contains(err.Error(), fmt.Sprintf("declares size %d", size)) || p.UnfinishedChunk() != nil {
+			t.Errorf("size %d: want a size error, got %v, unfinished %v", size, err, p.UnfinishedChunk())
+		}
+	}
+}
+
+func TestHeaderOnlyChunksHaveNoEvents(t *testing.T) {
+	base := nodePoolFixture(t, "intact")
+	want, _, err := countAll(t, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jfr := jvmUnfinishedChunk(0)
+	binary.BigEndian.PutUint32(jfr[64:], 1) // finished, with size 68
+	raw := jvmUnfinishedChunk(0)
+	binary.BigEndian.PutUint32(raw[64:], 0) // no integers to decode
+	native := unfinishedHeader(nativeHeaderSize)
+	copy(native, "VIRL")
+	binary.BigEndian.PutUint16(native[4:], nativeMajor)
+	binary.BigEndian.PutUint64(native[8:], nativeHeaderSize)
+	native[66] = nativeSignature
+
+	for name, empty := range map[string][]byte{
+		"JFR":          jfr,
+		"marked":       jvmUnfinishedChunk(0),
+		"uncompressed": raw,
+		"VIREL":        native,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := NewParser(joined(empty, base, empty))
+			var starts, ends, events int
+			opts := Options{
+				OnError: FailOnError,
+				OnChunkStart: func(info *ChunkInfo, md *Metadata) error {
+					starts++
+					if info.Header.Order != starts || starts != ends+1 || md == nil || (starts != 2 && len(md.Classes) != 0) {
+						t.Fatalf("unexpected chunk start %d after %d ends: %v", starts, ends, info.Header)
+					}
+					return nil
+				},
+				OnChunkEnd: func(*ChunkInfo) error { ends++; return nil },
+			}
+			if err := p.ParseWith(opts, func(*Event) error {
+				if starts != 2 || ends != 1 {
+					t.Fatalf("event outside chunk 2: starts=%d ends=%d", starts, ends)
+				}
+				events++
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if starts != 3 || ends != 3 || events != want || p.UnfinishedChunk() != nil {
+				t.Fatalf("starts=%d ends=%d events=%d (want %d) unfinished=%v", starts, ends, events, want, p.UnfinishedChunk())
+			}
+		})
 	}
 }

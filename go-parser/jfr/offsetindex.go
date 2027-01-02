@@ -68,7 +68,7 @@ func (x *offsetIndex) add(id int64, offset int) bool {
 		}
 	}
 	if x.sparse == nil {
-		x.sparse = make(map[int64]int, x.hint-x.n+1)
+		x.sparse = make(map[int64]int, max(0, x.hint-x.n+1))
 	}
 	x.sparse[id] = offset
 	return true

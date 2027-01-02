@@ -96,6 +96,10 @@ func (h *ChunkHeader) HeaderSize() int {
 	return chunkHeaderSize
 }
 
+func (h *ChunkHeader) headerOnly() bool {
+	return h.Size == int64(h.HeaderSize())
+}
+
 // tickOrigin is the tick value that corresponds to StartNanos. JFR ticks are
 // absolute on the producer's counter, so it is StartTicks; VIREL native ticks
 // are chunk-relative, so it is 0 (spec §4.2).
@@ -253,6 +257,10 @@ func readChunkHeader(r *reader, index int, offset int64) (*ChunkHeader, error) {
 	headerSize := int64(h.HeaderSize())
 	if h.Size < headerSize {
 		return nil, fmt.Errorf("chunk %d: size %d is smaller than the chunk header (%d bytes)", index, h.Size, headerSize)
+	}
+	// Match Java's ChunkHeader before considering an unfinished tail.
+	if h.Size > math.MaxInt32 {
+		return nil, fmt.Errorf("chunk %d at offset %d declares size %d, maximum is %d", index, offset, h.Size, math.MaxInt32)
 	}
 	// Zero is kept: an unfinished chunk has no metadata or checkpoint yet, and
 	// the code that follows the offset decides whether that is acceptable.

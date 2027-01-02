@@ -114,6 +114,7 @@ type Options struct {
 	// OnChunkStart, when set, is called once per chunk after its metadata and
 	// constant pools have been read and before any of its events are decoded.
 	// Returning ErrStop ends parsing successfully; any other error aborts it.
+	// A header-only chunk has empty metadata.
 	// It is not called for a chunk skipped because of StartTime.
 	OnChunkStart func(*ChunkInfo, *Metadata) error
 
@@ -323,7 +324,7 @@ func (p *Parser) forEachChunk(fn func(*ChunkHeader, []byte) error) error {
 			offset = limit
 			continue
 		}
-		if !header.CompressedInts() {
+		if !header.CompressedInts() && !header.headerOnly() {
 			return fmt.Errorf("%s: chunk %d does not use the compressed integer encoding (features 0x%x); only varint encoded chunks are supported",
 				p.name, index, uint32(header.Features))
 		}
@@ -472,6 +473,10 @@ type chunkParser struct {
 }
 
 func (c *chunkParser) readChunkMetadata() error {
+	if c.header.headerOnly() {
+		c.md = &Metadata{native: c.header.Native}
+		return nil
+	}
 	if c.header.MetadataOffset <= 0 || c.header.MetadataOffset >= int64(len(c.data)) {
 		return fmt.Errorf("metadata offset %d is outside the chunk", c.header.MetadataOffset)
 	}
@@ -504,7 +509,7 @@ func (c *chunkParser) checkpointFailure(err error) error {
 // is reported through Options.OnError and leaves the pools read so far in
 // place, rather than failing the chunk.
 func (c *chunkParser) readCheckpoints() error {
-	if c.header.Native && c.header.ConstantPoolOffset == 0 {
+	if c.header.headerOnly() || (c.header.Native && c.header.ConstantPoolOffset == 0) {
 		// A VIREL native chunk need not hold a state snapshot (spec §3.9.2).
 		return nil
 	}
